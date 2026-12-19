@@ -1883,11 +1883,11 @@ class Panneau:
                 font=("Segoe UI Semibold", 9), fill=TEXT)
             cibles = [ids["fond"], ids["nom"]]
             if service:
-                ids["piste"] = arrondi(self.canvas, x + 58, 256, x + 86, 270,
-                                       7, fill=INTER_RUE, outline="")
-                ids["bouton"] = self.canvas.create_oval(
-                    x + 60, 258, x + 70, 268, fill=INTER_BOUTON, outline="")
-                cibles += [ids["piste"], ids["bouton"]]
+                # Bouton play/stop à la place de l'interrupteur :
+                # ▶ démarrer, ■ arrêter (toute la pastille est cliquable).
+                ids["action"] = self.canvas.create_text(
+                    x + 80, 262, text="▶", font=("Segoe UI", 9), fill=MUTED)
+                cibles.append(ids["action"])
             ids["point"] = self.canvas.create_oval(
                 x + 10, 259, x + 16, 265, fill=MUTED, outline="")
             ids["statut"] = self.canvas.create_text(
@@ -1977,9 +1977,13 @@ class Panneau:
                 px[xx, yy] = c
         self._halo_base = petit.resize((w // 4, h // 4),
                                        Image.BICUBIC).convert("RGBA")
-        # sprites de halo radiaux (une fois par thème)
-        self._sprite_accent = self._sprite_halo(ImageColor.getrgb(ACCENT), 170)
-        self._sprite_vert = self._sprite_halo(ImageColor.getrgb(VERT), 200)
+        # sprites de halo radiaux texturés (nuage), une palette multicolore
+        self._sprites_halos = [
+            self._sprite_halo((124, 139, 255), 170, 1),   # violet
+            self._sprite_halo((76, 201, 240), 190, 2),    # cyan
+            self._sprite_halo((240, 114, 182), 160, 3),   # rose
+            self._sprite_halo((63, 191, 143), 180, 4),    # turquoise
+        ]
         masque = Image.new("L", (w, h), 0)
         ImageDraw.Draw(masque).rounded_rectangle(
             (2, 2, w - 3, h - 3), 24, fill=255)
@@ -1988,16 +1992,26 @@ class Panneau:
                                                       image="")
         self._composer_halos(time.time())
 
-    def _sprite_halo(self, couleur, diametre):
-        """Sprite RGBA : halo radial doux (alpha maximal au centre)."""
-        s = diametre
+    def _sprite_halo(self, couleur, diametre, seed=0):
+        """Sprite RGBA : halo radial dont l'alpha est modulé par un bruit
+        lisse (sommes de sinus) — aspect nuage volumétrique, pas un disque
+        parfait. Généré en demi-résolution puis agrandi (léger)."""
+        s = max(16, diametre // 2)
         img = Image.new("RGBA", (s, s), (0, 0, 0, 0))
-        d = ImageDraw.Draw(img)
-        r = s // 2
-        for i in range(r, 0, -2):
-            a = int(255 * (1 - i / r) ** 2)
-            d.ellipse((r - i, r - i, r + i, r + i), fill=couleur + (a,))
-        return img
+        px = img.load()
+        r = s / 2
+        for y in range(s):
+            for x in range(s):
+                dx, dy = (x - r) / r, (y - r) / r
+                d = math.sqrt(dx * dx + dy * dy)
+                if d >= 1:
+                    continue
+                base = (1 - d) ** 2
+                n = (math.sin(dx * 5 + seed) * math.cos(dy * 4 - seed)
+                     + math.sin((dx + dy) * 3 + seed * 2)) / 2
+                a = int(255 * base * (0.65 + 0.35 * (n * 0.5 + 0.5)))
+                px[x, y] = couleur + (max(0, min(255, a)),)
+        return img.resize((diametre, diametre), Image.BICUBIC)
 
     def _composer_halos(self, t):
         """Compose une image de fond avec les halos à leur position animée
@@ -2011,14 +2025,24 @@ class Panneau:
             s.putalpha(s.getchannel("A").point(lambda v: v * alpha // 255))
             img.alpha_composite(
                 s, (int(cx - s.width / 2), int(cy - s.height / 2)))
-        pose(self._sprite_accent,
-             (60 + 45 * math.sin(t * 0.10)) / 4,
-             (40 + 35 * math.cos(t * 0.08)) / 4,
-             int(60 * (0.75 + 0.25 * math.sin(t * 0.23))))
-        pose(self._sprite_vert,
-             (w - 40 + 55 * math.cos(t * 0.07)) / 4,
-             (h - 60 + 45 * math.sin(t * 0.11)) / 4,
-             int(42 * (0.75 + 0.25 * math.cos(t * 0.19))))
+        # 4 nuages multicolores : dérive lente, rotation et pulsation
+        # propres à chacun — effet nuage volumétrique discret.
+        blobs = [
+            (0, 60 + 45 * math.sin(t * 0.10), 40 + 35 * math.cos(t * 0.08),
+             95, t * 3.0),
+            (1, w - 70 + 50 * math.cos(t * 0.08), 60 + 40 * math.sin(t * 0.09),
+             85, -t * 2.5),
+            (2, 90 + 40 * math.cos(t * 0.06), h - 80 + 40 * math.sin(t * 0.07),
+             80, t * 2.0),
+            (3, w - 90 + 45 * math.sin(t * 0.09), h - 70 + 35 * math.cos(t * 0.06),
+             85, -t * 3.0),
+        ]
+        for indice, cx, cy, alpha, rot in blobs:
+            sprite = self._sprites_halos[indice]
+            if rot:
+                sprite = sprite.rotate(rot, resample=Image.BICUBIC)
+            pose(sprite, cx / 4, cy / 4,
+                 int(alpha * (0.75 + 0.25 * math.sin(t * 0.2 + indice))))
         grand = img.resize((w, h), Image.BICUBIC)
         fond = Image.new("RGBA", (w, h), (1, 2, 3, 255))  # couleur-clé opaque
         fond.paste(grand, (0, 0), self._masque_arrondi)
@@ -2978,11 +3002,11 @@ class Panneau:
             service = ids["service"]
             if service:
                 on = services.get(service)
-                piste, bouton = ids["piste"], ids["bouton"]
                 self.canvas.itemconfigure(
-                    piste, fill=VERT if on else INTER_RUE)
-                cx = ids["x"] + (79 if on else 65)
-                self.canvas.coords(bouton, cx - 5, 258, cx + 5, 268)
+                    ids["action"], text="■" if on else "▶",
+                    fill=VERT if on else MUTED)
+                self.canvas.itemconfigure(
+                    ids["fond"], outline=VERT if on else LINE)
             else:
                 on = sante.get(cle)
             if on is None:
