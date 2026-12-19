@@ -539,6 +539,8 @@ _module_ecran = None
 def demarrer_ecran() -> None:
     """Lance (silencieusement) l'affichage de l'écran du boîtier (lcd-soeyi)."""
     global _module_ecran
+    if _module_ecran is not None:
+        return  # déjà démarré dans ce processus
     try:
         import importlib.util
         chemin = os.path.join(os.path.dirname(os.path.abspath(__file__)), "lcd-soeyi.py")
@@ -585,6 +587,14 @@ def main() -> None:
     except KeyboardInterrupt:
         pass
     finally:
+        # Arrêter le thread écran AVANT de rendre la main : sans cela, il
+        # continue d'écrire en arrière-plan avec l'ancien code et entre en
+        # concurrence avec le thread du redémarrage (clignotement LCD).
+        if _module_ecran is not None:
+            try:
+                _module_ecran.arreter()
+            except Exception:
+                pass
         serveur.server_close()
         ecrire_log("Service stockage arrêté.")
 

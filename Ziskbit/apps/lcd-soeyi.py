@@ -72,6 +72,7 @@ SOURCES_4_CHIFFRES = {
 CONFIG_DEFAUT = {"actif": True, "haut": "cpu_temp", "quatre": "cpu_mhz", "bas": "gpu_temp"}
 
 _stop = threading.Event()
+_fil = None
 _verrou_relance = threading.Lock()
 _verrou_etat = threading.Lock()
 _etat = {"connecte": False, "ecriture_ok": True, "derniere": "", "mesures": {}, "config": dict(CONFIG_DEFAUT)}
@@ -529,6 +530,7 @@ def _boucle() -> None:
 
 def demarrer() -> bool:
     """Démarre le thread d'affichage ; False si l'écran n'est pas détecté."""
+    global _fil
     handle = ouvrir_peripherique()
     if not handle:
         ecrire_log("Écran du boîtier non détecté (VID 0x5131, PID 0x2007).")
@@ -536,12 +538,18 @@ def demarrer() -> bool:
     fermer_peripherique(handle)
     _maj_etat(config=charger_config())
     _stop.clear()
-    threading.Thread(target=_boucle, name="ziskbit-lcd-soeyi", daemon=True).start()
+    _fil = threading.Thread(target=_boucle, name="ziskbit-lcd-soeyi", daemon=True)
+    _fil.start()
     return True
 
 
 def arreter() -> None:
+    """Arrête le thread d'affichage et attend sa fin (évite deux écrivains
+    en concurrence après un redémarrage du service)."""
     _stop.set()
+    fil = _fil
+    if fil is not None and fil.is_alive():
+        fil.join(timeout=5)
 
 
 if __name__ == "__main__":
