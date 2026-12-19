@@ -368,54 +368,35 @@ _cache_temperatures = {"t": 0.0, "cpu": -1, "gpu": -1, "gpu_util": -1}
 _verrou_temperatures = threading.Lock()
 
 
-def temperatures() -> tuple[int, int]:
-    """Températures CPU/GPU sans LibreHardwareMonitor.
+def temperature_coretemp_live() -> int:
+    """Température CPU Core Temp (max des cœurs, °C), -1 si indisponible.
 
-    CPU : Core Temp (mémoire partagée), relue À CHAQUE appel — la lecture
-    est peu coûteuse et le panneau doit afficher la même température que
-    l'écran du boîtier, sans décalage. Repli zones thermiques ACPI (plus
-    coûteux) mis en cache 30 s. GPU : nvidia-smi en cache 30 s.
+    Lue à chaque appel : la mémoire partagée est peu coûteuse à lire, et
+    le panneau doit afficher la même température que l'écran du boîtier,
+    sans décalage de cache.
     """
-    cpu = -1
-    if lire_temperature_coretemp:
-        try:
-            temp_ct = lire_temperature_coretemp()
-        except Exception:
-            temp_ct = None
-        if temp_ct is not None and temp_ct > 0:
-            cpu = temp_ct
+    if not lire_temperature_coretemp:
+        return -1
+    try:
+        temp = lire_temperature_coretemp()
+    except Exception:
+        return -1
+    return temp if temp is not None and temp > 0 else -1
+
+
+def temperatures() -> None:
+    """Rafraîchit les mesures GPU en arrière-plan (nvidia-smi, lent).
+
+    La température CPU est lue en direct par /systeme (Core Temp). Le
+    repli ACPI a été retiré : la zone fournie sur ce PC (16,9 °C) ne
+    correspond pas au processeur et faussait l'affichage.
+    """
     with _verrou_temperatures:
         if time.time() - _cache_temperatures["t"] < 30:
-            # Cache encore frais : seul le repli ACPI (ou le GPU) est figé.
-            if cpu < 0:
-                cpu = _cache_temperatures["cpu"]
-            return cpu, _cache_temperatures["gpu"]
+            return
         _cache_temperatures["t"] = time.time()
-        if cpu < 0:
-            # Repli : zones thermiques ACPI (presentes sur la plupart des
-            # cartes meres recentes ; valeur approximative du package CPU).
-            # Les zones desactivees renvoient 0 : on ne garde qu'une
-            # valeur plausible pour un processeur.
-            try:
-                sortie = subprocess.run(
-                    ["powershell", "-NoProfile", "-Command",
-                     "(Get-CimInstance -Namespace root/wmi -ClassName "
-                     "MSAcpi_ThermalZoneTemperature | "
-                     "Measure-Object -Property CurrentTemperature -Maximum).Maximum"],
-                    capture_output=True, text=True, timeout=8,
-                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-                ).stdout
-                dixieme_kelvin = float(sortie.strip())
-                celsius = int(round(dixieme_kelvin / 10.0 - 273.15))
-                if 10 <= celsius <= 110:
-                    cpu = celsius
-            except Exception:
-                pass
-        _cache_temperatures["cpu"] = cpu
-        _cache_temperatures["gpu"] = -1
-        # nvidia-smi renseigne aussi la temperature GPU dans le cache.
-        _cache_temperatures["gpu_util"] = gpu_utilisation_nvidia()
-        return _cache_temperatures["cpu"], _cache_temperatures["gpu"]
+    _cache_temperatures["gpu"] = -1
+    _cache_temperatures["gpu_util"] = gpu_utilisation_nvidia()
 
 
 def gpu_utilisation_nvidia() -> int:
@@ -490,10 +471,11 @@ class ServiceHandler(BaseHTTPRequestHandler):
             self._send(200, corps_meteo(), "text/plain; charset=utf-8")
         elif path == "/systeme":
             if time.time() - _cache_temperatures["t"] >= 30:
-                # Releve en arriere-plan (PowerShell + nvidia-smi prennent
-                # plusieurs secondes) : la reponse reste instantanee.
+                # Releve GPU en arriere-plan (PowerShell + nvidia-smi
+                # prennent plusieurs secondes) : la reponse reste
+                # instantanee. Le CPU, lui, est lu en direct (Core Temp).
                 threading.Thread(target=temperatures, daemon=True).start()
-            cpu = _cache_temperatures["cpu"]
+            cpu = temperature_coretemp_live()
             gpu = _cache_temperatures["gpu"]
             gpu_util = _cache_temperatures.get("gpu_util", -1)
             self._send(200, f"cpu_temp={cpu};gpu_temp={gpu};gpu_util={gpu_util}".encode("utf-8"), "text/plain; charset=utf-8")
