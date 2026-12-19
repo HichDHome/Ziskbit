@@ -71,8 +71,17 @@ DOSSIER_ICONES = _trouver_icones()
 URL_SYSTEME = "http://127.0.0.1:8415/systeme"
 URL_SANTE = "http://127.0.0.1:8420/sante"
 URL_ETAT = "http://127.0.0.1:8420/etat"
-# Services supervisés par ziskbit-services.py (interrupteur du bandeau).
-SERVICES_GLOBAUX = ("stockage", "nfc", "midi", "camera", "telephone")
+# Bandeau : (clé, nom affiché, service supervisé ou None).
+# Lanceur et C411 ne sont pas supervisés : pastille simple sans interrupteur.
+ITEMS_BANDEAU = (
+    ("lanceur", "Lanceur", None),
+    ("reseau", "Réseau", "stockage"),
+    ("midi", "MIDI", "midi"),
+    ("nfc", "NFC", "nfc"),
+    ("c411", "C411", None),
+    ("camera", "Caméra", "camera"),
+    ("telephone", "Téléphone", "telephone"),
+)
 URL_METEO = "http://127.0.0.1:8415/meteo"
 URL_STOCKAGE = "http://127.0.0.1:8415/stockage"
 URL_C411 = "http://127.0.0.1:8412/panneau"
@@ -108,6 +117,25 @@ def journaliser(message):
             flux.write(time.strftime("%d/%m/%Y %H:%M:%S  ") + str(message) + "\n")
     except OSError:
         pass
+
+
+def _ram_services_mo():
+    """RAM totale (Mo) du processus ziskbit-services, None s'il est absent.
+
+    Les services supervisés tournent en threads dans CE processus unique :
+    seule la RAM globale du processus est mesurable, pas par service.
+    """
+    try:
+        for proc in psutil.process_iter(["cmdline"]):
+            try:
+                ligne = " ".join(proc.info["cmdline"] or []).lower()
+                if "ziskbit-services.py" in ligne:
+                    return round(proc.memory_info().rss / 1048576)
+            except (psutil.NoSuchProcess, psutil.AccessDenied):
+                continue
+    except Exception:
+        pass
+    return None
 
 
 # --- Bascule vers une fenêtre déjà ouverte -----------------------------
@@ -190,7 +218,9 @@ class Etat:
         self.temp_cpu = None
         self.temp_gpu = None
         self.sante = {}          # nom -> bool
-        self.services_on = False  # au moins un service supervisé actif
+        self.services = {}       # service supervisé -> bool (interrupteurs)
+        self.ram_services = None  # RAM totale du processus services (Mo)
+        self.ram_services_t = 0.0
         self.meteo_txt = None
         self.meteo_cond = None
         self.disques = []        # jalon 3 : [{nom, txt, calc, rouge, chemin}]
@@ -266,12 +296,13 @@ def boucle_mesures():
         try:
             etat = json.loads(_get_texte(URL_ETAT, timeout=2))
             with ETAT.verrou:
-                ETAT.services_on = isinstance(etat, dict) and any(
-                    isinstance(v, dict) and v.get("supervise")
-                    for v in etat.values())
+                ETAT.services = {
+                    nom: bool(v.get("supervise"))
+                    for nom, v in etat.items() if isinstance(v, dict)
+                } if isinstance(etat, dict) else {}
         except (OSError, ValueError):
             with ETAT.verrou:
-                ETAT.services_on = False
+                ETAT.services = {}
         try:
             champs = dict(p.split("=", 1)
                           for p in _get_texte(URL_METEO).strip().split(";") if "=" in p)
@@ -1785,36 +1816,33 @@ class Panneau:
         self.jauge_ram = Jauge(self.canvas, 380, 166, "RAM")
         self.jauge_gpu = Jauge(self.canvas, 570, 166, "GPU")
 
-        # Pastilles services (compactées pour laisser la place à
-        # l'interrupteur ON/OFF des services, à droite du bandeau)
-        self.pastille_ids = {}
-        x = 34
-        for nom in PASTILLES:
-            id_fond = arrondi(self.canvas, x, 230, x + 112, 258, 14,
-                              fill=BG, outline=LINE)
-            id_point = self.canvas.create_oval(
-                x + 12, 238, x + 22, 248, fill=MUTED, outline="")
-            id_texte = self.canvas.create_text(
-                x + 30, 244, anchor="w", text=NOMS_PASTILLES[nom],
-                font=("Segoe UI Semibold", 10), fill=MUTED)
-            self.pastille_ids[nom] = (id_fond, id_point, id_texte)
-            x += 122
-
-        # Interrupteur ON/OFF des services Ziskbit (superviseur 8420).
-        self._inter_x = 700
-        id_inter_texte = self.canvas.create_text(
-            648, 244, anchor="w", text="Services",
-            font=("Segoe UI", 9), fill=MUTED)
-        id_inter_piste = arrondi(self.canvas, self._inter_x, 232,
-                                 self._inter_x + 46, 256, 12,
-                                 fill="#c3c9d4", outline="")
-        id_inter_bouton = self.canvas.create_oval(
-            self._inter_x + 3, 235, self._inter_x + 21, 253,
-            fill="#ffffff", outline=LINE)
-        self.interrupteur_ids = (id_inter_piste, id_inter_bouton)
+        # Bandeau : tuiles services. Les services supervisés ont leur
+        # interrupteur individuel ; Lanceur et C411 restent de simples
+        # pastilles d'état (non supervisés).
+        self.bandeau_ids = {}
         self._bascule_en_cours = False
-        self._cible((id_inter_piste, id_inter_bouton, id_inter_texte),
-                    self._basculer_services)
+        for i, (cle, nom, service) in enumerate(ITEMS_BANDEAU):
+            x = 34 + i * 102
+            ids = {"cle": cle, "service": service, "x": x}
+            ids["fond"] = arrondi(self.canvas, x, 230, x + 96, 274, 14,
+                                  fill=BG, outline=LINE)
+            ids["nom"] = self.canvas.create_text(
+                x + 8, 244, anchor="w", text=nom,
+                font=("Segoe UI Semibold", 8), fill=TEXT)
+            cibles = [ids["fond"], ids["nom"]]
+            if service:
+                ids["piste"] = arrondi(self.canvas, x + 62, 236, x + 88, 252,
+                                       8, fill="#c3c9d4", outline="")
+                ids["bouton"] = self.canvas.create_oval(
+                    x + 64, 238, x + 76, 250, fill="#ffffff", outline=LINE)
+                cibles += [ids["piste"], ids["bouton"]]
+            ids["statut"] = self.canvas.create_text(
+                x + 8, 262, anchor="w", text="",
+                font=("Segoe UI", 8), fill=MUTED)
+            cibles.append(ids["statut"])
+            self.bandeau_ids[cle] = ids
+            if service:
+                self._cible(cibles, lambda s=service: self._basculer_item(s))
 
         # Accès unique aux Paramètres (remplace la rangée d'outils
         # rapides : tout le reste vit dans la fenêtre Paramètres).
@@ -1825,6 +1853,10 @@ class Panneau:
             LARGEUR - 227, 54, text="⚙  Paramètres",
             font=("Segoe UI Semibold", 10), fill=TEXT)
         self._cible((id_pill, id_pill_txt), self._ouvrir_parametres)
+
+        # RAM totale du processus des services (affichage global).
+        self.id_ram_services = self.canvas.create_text(
+            220, 54, anchor="w", text="", font=("Segoe UI", 10), fill=MUTED)
 
         self.pictos_animee = PictosVifs()
         self.pictos_ids = {}        # nom -> item canvas (tuile animée)
@@ -2438,37 +2470,33 @@ class Panneau:
         except OSError as exc:
             journaliser("Échec ouverture Paramètres : %s" % exc)
 
-    def _basculer_services(self):
-        """Interrupteur du bandeau : arrête ou relance les services Ziskbit."""
+    def _basculer_item(self, service):
+        """Interrupteur individuel d'un service supervisé du bandeau."""
         if self._bascule_en_cours:
             return
         with ETAT.verrou:
-            activer = not ETAT.services_on
+            activer = not ETAT.services.get(service, False)
         self._bascule_en_cours = True
-        threading.Thread(target=self._appliquer_services, args=(activer,),
-                         daemon=True).start()
+        threading.Thread(target=self._appliquer_service,
+                         args=(service, activer), daemon=True).start()
 
-    def _appliquer_services(self, activer):
+    def _appliquer_service(self, nom, activer):
         try:
             if activer:
                 try:
-                    for nom in SERVICES_GLOBAUX:
-                        _get_texte("http://127.0.0.1:8420/demarrer/%s" % nom,
-                                   timeout=2)
+                    _get_texte("http://127.0.0.1:8420/demarrer/%s" % nom,
+                               timeout=2)
                 except OSError:
-                    # Superviseur absent : on le relance, qui démarre
-                    # tous les services.
+                    # Superviseur absent : on le relance pour CE service.
                     script = Path(__file__).with_name("ziskbit-services.py")
-                    subprocess.Popen(
-                        [sys.executable, str(script)],
-                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                    subprocess.Popen([sys.executable, str(script), nom],
+                                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             else:
-                for nom in SERVICES_GLOBAUX:
-                    try:
-                        _get_texte("http://127.0.0.1:8420/arreter/%s" % nom,
-                                   timeout=2)
-                    except OSError:
-                        pass
+                try:
+                    _get_texte("http://127.0.0.1:8420/arreter/%s" % nom,
+                               timeout=2)
+                except OSError:
+                    pass
         finally:
             self._bascule_en_cours = False
 
@@ -2779,26 +2807,36 @@ class Panneau:
         self.jauge_cpu.mettre(cpu, "%d°" % t_cpu if t_cpu else "")
         self.jauge_ram.mettre(ram)
         self.jauge_gpu.mettre(gpu, "%d°" % t_gpu if t_gpu else "")
-        for nom, ids in self.pastille_ids.items():
-            ok = sante.get(nom)
-            id_fond, id_point, id_texte = ids
-            if ok is None:
-                self.canvas.itemconfigure(id_point, fill=MUTED)
-                self.canvas.itemconfigure(id_texte, fill=MUTED)
-            elif ok:
-                self.canvas.itemconfigure(id_point, fill=VERT)
-                self.canvas.itemconfigure(id_texte, fill=TEXT)
-            else:
-                self.canvas.itemconfigure(id_point, fill=DANGER)
-                self.canvas.itemconfigure(id_texte, fill=DANGER)
         with ETAT.verrou:
-            services_on = ETAT.services_on
-        if hasattr(self, "interrupteur_ids"):
-            piste, bouton = self.interrupteur_ids
-            self.canvas.itemconfigure(
-                piste, fill=VERT if services_on else "#c3c9d4")
-            cx = self._inter_x + (34 if services_on else 12)
-            self.canvas.coords(bouton, cx - 9, 235, cx + 9, 253)
+            services = dict(ETAT.services)
+        for cle, ids in self.bandeau_ids.items():
+            service = ids["service"]
+            if service:
+                on = services.get(service)
+                piste, bouton = ids["piste"], ids["bouton"]
+                self.canvas.itemconfigure(
+                    piste, fill=VERT if on else "#c3c9d4")
+                cx = ids["x"] + (80 if on else 70)
+                self.canvas.coords(bouton, cx - 6, 238, cx + 6, 250)
+            else:
+                on = sante.get(cle)
+            if on is None:
+                statut, coul = "—", MUTED
+            elif on:
+                statut, coul = "Actif", VERT
+            else:
+                statut, coul = ("Arrêté" if service else "Inactif"), DANGER
+            self.canvas.itemconfigure(ids["statut"], text=statut, fill=coul)
+        with ETAT.verrou:
+            ram_services, ram_t = ETAT.ram_services, ETAT.ram_services_t
+        if time.time() - ram_t > 5:
+            ram_services = _ram_services_mo()
+            with ETAT.verrou:
+                ETAT.ram_services = ram_services
+                ETAT.ram_services_t = time.time()
+        texte_ram = (("RAM services : %d Mo" % ram_services)
+                     if ram_services else "Services : arrêtés")
+        self.canvas.itemconfigure(self.id_ram_services, text=texte_ram)
         if meteo_txt is None:
             self.canvas.itemconfigure(self.id_meteo_txt, text="—", fill=MUTED)
         else:
