@@ -41,8 +41,8 @@ except ImportError:
 
 VID = 0x5131
 PID = 0x2007
-INTERVALLE_ECRITURE = 1.0
-INTERVALLE_MESURES = 5.0
+INTERVALLE_ECRITURE = 2.0
+INTERVALLE_MESURES = 10.0
 FICHIER_LOG = os.path.join(
     os.environ.get("TEMP", os.path.expanduser("~")), "ziskbit-lcd-soeyi.log"
 )
