@@ -55,6 +55,40 @@ TRANSPARENCE = "#010203"
 # SetLayeredWindowAttributes(LWA_COLORKEY | LWA_ALPHA).
 ALPHA_PANNEAU = 238
 
+# --- Thèmes jour / nuit ---------------------------------------------------
+THEMES = {
+    "jour": {
+        "BG": "#eff1f7", "PANEL": "#ffffff", "TEXT": "#202943",
+        "MUTED": "#78829a", "ACCENT": "#5868f5", "DANGER": "#d65e7c",
+        "LINE": "#e1e5ef", "VERT": "#2e9e6b",
+        "OMBRE1": "#e7eaf5", "OMBRE2": "#f0f2fa",
+        "INTER_RUE": "#c3c9d4", "INTER_BOUTON": "#ffffff",
+        "FOND_HAUT": "#e3e9ff", "FOND_MIL": "#f3e9ff", "FOND_BAS": "#e2f5ec",
+    },
+    "nuit": {
+        "BG": "#1b1f2e", "PANEL": "#232838", "TEXT": "#e8eaf2",
+        "MUTED": "#9aa3b8", "ACCENT": "#7c8bff", "DANGER": "#f0798f",
+        "LINE": "#363e55", "VERT": "#3fbf8f",
+        "OMBRE1": "#12141d", "OMBRE2": "#181b26",
+        "INTER_RUE": "#3a4154", "INTER_BOUTON": "#e8eaf2",
+        "FOND_HAUT": "#10121c", "FOND_MIL": "#1a1430", "FOND_BAS": "#0f1d1a",
+    },
+}
+
+
+def _appliquer_theme(nom):
+    """Applique la palette du thème aux couleurs globales du panneau."""
+    p = THEMES.get(nom, THEMES["nuit"])
+    global BG, PANEL, TEXT, MUTED, ACCENT, DANGER, LINE, VERT
+    global OMBRE1, OMBRE2, INTER_RUE, INTER_BOUTON
+    global FOND_HAUT, FOND_MIL, FOND_BAS
+    BG, PANEL, TEXT, MUTED = p["BG"], p["PANEL"], p["TEXT"], p["MUTED"]
+    ACCENT, DANGER, LINE, VERT = p["ACCENT"], p["DANGER"], p["LINE"], p["VERT"]
+    OMBRE1, OMBRE2 = p["OMBRE1"], p["OMBRE2"]
+    INTER_RUE, INTER_BOUTON = p["INTER_RUE"], p["INTER_BOUTON"]
+    FOND_HAUT, FOND_MIL, FOND_BAS = p["FOND_HAUT"], p["FOND_MIL"], p["FOND_BAS"]
+
+
 LARGEUR = 760
 HAUTEUR = 1112
 
@@ -1790,6 +1824,12 @@ class Panneau:
         self.essai_au_dessus = essai_au_dessus
         self._au_dessus_temporaire = False
         self.racine = racine
+        try:
+            cfg = json.loads(FICHIER_CONFIG.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            cfg = {}
+        self.theme = cfg.get("theme", "nuit")   # mode nuit par défaut
+        _appliquer_theme(self.theme)
         racine.overrideredirect(True)
         racine.configure(bg=TRANSPARENCE)
         try:
@@ -1836,22 +1876,22 @@ class Panneau:
         for i, (cle, nom, service) in enumerate(ITEMS_BANDEAU):
             x = 34 + i * 102
             ids = {"cle": cle, "service": service, "x": x}
-            ids["fond"] = arrondi(self.canvas, x, 230, x + 96, 274, 14,
+            ids["fond"] = arrondi(self.canvas, x, 226, x + 96, 278, 14,
                                   fill=BG, outline=LINE)
             ids["nom"] = self.canvas.create_text(
-                x + 8, 244, anchor="w", text=nom,
-                font=("Segoe UI Semibold", 8), fill=TEXT)
+                x + 48, 242, text=nom,
+                font=("Segoe UI Semibold", 9), fill=TEXT)
             cibles = [ids["fond"], ids["nom"]]
             if service:
-                ids["piste"] = arrondi(self.canvas, x + 62, 236, x + 88, 252,
-                                       8, fill="#c3c9d4", outline="")
+                ids["piste"] = arrondi(self.canvas, x + 58, 256, x + 86, 270,
+                                       7, fill=INTER_RUE, outline="")
                 ids["bouton"] = self.canvas.create_oval(
-                    x + 64, 238, x + 76, 250, fill="#ffffff", outline=LINE)
+                    x + 60, 258, x + 70, 268, fill=INTER_BOUTON, outline="")
                 cibles += [ids["piste"], ids["bouton"]]
             ids["point"] = self.canvas.create_oval(
-                x + 8, 259, x + 14, 265, fill=MUTED, outline="")
+                x + 10, 259, x + 16, 265, fill=MUTED, outline="")
             ids["statut"] = self.canvas.create_text(
-                x + 18, 262, anchor="w", text="",
+                x + 20, 262, anchor="w", text="",
                 font=("Segoe UI", 8), fill=MUTED)
             cibles.append(ids["statut"])
             self.bandeau_ids[cle] = ids
@@ -1867,6 +1907,16 @@ class Panneau:
             LARGEUR - 227, 54, text="⚙  Paramètres",
             font=("Segoe UI Semibold", 10), fill=TEXT)
         self._cible((id_pill, id_pill_txt), self._ouvrir_parametres)
+
+        # Bascule jour / nuit (mode nuit par défaut).
+        self.id_theme_fond = arrondi(
+            self.canvas, LARGEUR - 332, 40, LARGEUR - 300, 68, 14,
+            fill=BG, outline=LINE)
+        self.id_theme_txt = self.canvas.create_text(
+            LARGEUR - 316, 53, text="☾" if self.theme == "nuit" else "☀",
+            font=("Segoe UI Symbol", 17), fill=TEXT)
+        self._cible((self.id_theme_fond, self.id_theme_txt),
+                    self._basculer_theme)
 
         # RAM totale du processus des services (affichage global).
         self.id_ram_services = self.canvas.create_text(
@@ -1894,6 +1944,7 @@ class Panneau:
         self.ancrage = None
 
         self._place()
+        self.racine.after(400, self._animer_halos)
         self._tick_midi_rapide()          # MIDI temps réel (10 Hz)
         self.racine.after(200, self._tick_pictos)
         if not self.essai_au_dessus:
@@ -1903,37 +1954,88 @@ class Panneau:
 
     # --- jalon 3 : cartes -------------------------------------------------
     def _fond_degrade(self):
-        """Fond du panneau : dégradé vertical très clair + halos de couleur
-        doux dans les coins, coins arrondis (le pourtour reste transparent
-        via la couleur-clé de la fenêtre)."""
+        """Fond du panneau : dégradé diagonal aux couleurs du thème + halos
+        animés. Le pourtour hors coins arrondis est peint avec la couleur-clé
+        OPAQUE (TRANSPARENCE) pour être rendu transparent par Windows."""
         w, h = LARGEUR, HAUTEUR
-        grad = Image.linear_gradient("L").resize((w, h))
-        img = ImageOps.colorize(grad, black="#edf0ff", white="#ffffff"
-                                ).convert("RGBA")
-        def halo(cx, cy, r, couleur, alpha):
-            couche = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-            d = ImageDraw.Draw(couche)
-            for i in range(r, 0, -4):
-                a = int(alpha * (1 - i / r) ** 2)
-                d.ellipse((cx - i, cy - i, cx + i, cy + i),
-                          fill=couleur + (a,))
-            img.alpha_composite(couche)
-        halo(60, 40, 340, (88, 104, 245), 40)
-        halo(w - 40, h - 60, 400, (46, 158, 107), 28)
+        self._w_fond, self._h_fond = w, h
+        # dégradé diagonal basse résolution (lissé à l'agrandissement)
+        petit = Image.new("RGB", (48, 48))
+        px = petit.load()
+        c1 = ImageColor.getrgb(FOND_HAUT)
+        c2 = ImageColor.getrgb(FOND_MIL)
+        c3 = ImageColor.getrgb(FOND_BAS)
+        for yy in range(48):
+            for xx in range(48):
+                t = (xx + yy) / 94.0
+                if t < 0.5:
+                    u = t * 2
+                    c = tuple(int(c1[k] * (1 - u) + c2[k] * u) for k in range(3))
+                else:
+                    u = (t - 0.5) * 2
+                    c = tuple(int(c2[k] * (1 - u) + c3[k] * u) for k in range(3))
+                px[xx, yy] = c
+        self._halo_base = petit.resize((w // 4, h // 4),
+                                       Image.BICUBIC).convert("RGBA")
+        # sprites de halo radiaux (une fois par thème)
+        self._sprite_accent = self._sprite_halo(ImageColor.getrgb(ACCENT), 170)
+        self._sprite_vert = self._sprite_halo(ImageColor.getrgb(VERT), 200)
         masque = Image.new("L", (w, h), 0)
         ImageDraw.Draw(masque).rounded_rectangle(
             (2, 2, w - 3, h - 3), 24, fill=255)
-        img.putalpha(ImageChops.multiply(img.getchannel("A"), masque))
-        self._image_fond = ImageTk.PhotoImage(img)   # référence anti-GC
-        self.canvas.create_image(0, 0, anchor="nw", image=self._image_fond)
+        self._masque_arrondi = masque
+        self.id_image_fond = self.canvas.create_image(0, 0, anchor="nw",
+                                                      image="")
+        self._composer_halos(time.time())
+
+    def _sprite_halo(self, couleur, diametre):
+        """Sprite RGBA : halo radial doux (alpha maximal au centre)."""
+        s = diametre
+        img = Image.new("RGBA", (s, s), (0, 0, 0, 0))
+        d = ImageDraw.Draw(img)
+        r = s // 2
+        for i in range(r, 0, -2):
+            a = int(255 * (1 - i / r) ** 2)
+            d.ellipse((r - i, r - i, r + i, r + i), fill=couleur + (a,))
+        return img
+
+    def _composer_halos(self, t):
+        """Compose une image de fond avec les halos à leur position animée
+        (dérive lente + pulsation douce), en basse résolution puis agrandi."""
+        w, h = self._w_fond, self._h_fond
+        img = self._halo_base.copy()
+        def pose(sprite, cx, cy, alpha):
+            if alpha <= 0:
+                return
+            s = sprite.copy()
+            s.putalpha(s.getchannel("A").point(lambda v: v * alpha // 255))
+            img.alpha_composite(
+                s, (int(cx - s.width / 2), int(cy - s.height / 2)))
+        pose(self._sprite_accent,
+             (60 + 45 * math.sin(t * 0.10)) / 4,
+             (40 + 35 * math.cos(t * 0.08)) / 4,
+             int(60 * (0.75 + 0.25 * math.sin(t * 0.23))))
+        pose(self._sprite_vert,
+             (w - 40 + 55 * math.cos(t * 0.07)) / 4,
+             (h - 60 + 45 * math.sin(t * 0.11)) / 4,
+             int(42 * (0.75 + 0.25 * math.cos(t * 0.19))))
+        grand = img.resize((w, h), Image.BICUBIC)
+        fond = Image.new("RGBA", (w, h), (1, 2, 3, 255))  # couleur-clé opaque
+        fond.paste(grand, (0, 0), self._masque_arrondi)
+        self._image_fond = ImageTk.PhotoImage(fond)   # référence anti-GC
+        self.canvas.itemconfigure(self.id_image_fond, image=self._image_fond)
+
+    def _animer_halos(self):
+        self._composer_halos(time.time())
+        self.racine.after(200, self._animer_halos)
 
     def _carte(self, x1, y1, x2, y2, rayon=24):
         """Carte blanche avec ombre douce : deux liserés décalés vers le
         bas simulent une ombre floue sous la carte."""
         arrondi(self.canvas, x1, y1 + 5, x2, y2 + 5, rayon,
-                fill="#e7eaf5", outline="")
+                fill=OMBRE1, outline="")
         arrondi(self.canvas, x1, y1 + 2, x2, y2 + 2, rayon,
-                fill="#f0f2fa", outline="")
+                fill=OMBRE2, outline="")
         return arrondi(self.canvas, x1, y1, x2, y2, rayon,
                        fill=PANEL, outline=LINE)
 
@@ -2773,10 +2875,32 @@ class Panneau:
     def _sauver_position(self):
         try:
             DOSSIER_CONFIG.mkdir(parents=True, exist_ok=True)
-            FICHIER_CONFIG.write_text(
-                json.dumps({"x": self.x, "y": self.y}), encoding="utf-8")
+            try:
+                cfg = json.loads(FICHIER_CONFIG.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                cfg = {}
+            cfg.update({"x": self.x, "y": self.y})
+            cfg.setdefault("theme", self.theme)
+            FICHIER_CONFIG.write_text(json.dumps(cfg), encoding="utf-8")
         except OSError:
             pass
+
+    def _basculer_theme(self):
+        """Bascule jour / nuit : sauvegarde le choix et relance le panneau
+        avec la nouvelle palette."""
+        nouveau = "jour" if self.theme == "nuit" else "nuit"
+        try:
+            cfg = json.loads(FICHIER_CONFIG.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            cfg = {}
+        cfg.update({"theme": nouveau, "x": self.x, "y": self.y})
+        try:
+            FICHIER_CONFIG.write_text(json.dumps(cfg), encoding="utf-8")
+        except OSError:
+            pass
+        subprocess.Popen([sys.executable, str(Path(__file__).resolve())]
+                         + sys.argv[1:])
+        self.racine.destroy()
 
     def _hwnd(self):
         return ctypes.windll.user32.GetParent(self.racine.winfo_id())
@@ -2856,9 +2980,9 @@ class Panneau:
                 on = services.get(service)
                 piste, bouton = ids["piste"], ids["bouton"]
                 self.canvas.itemconfigure(
-                    piste, fill=VERT if on else "#c3c9d4")
-                cx = ids["x"] + (80 if on else 70)
-                self.canvas.coords(bouton, cx - 6, 238, cx + 6, 250)
+                    piste, fill=VERT if on else INTER_RUE)
+                cx = ids["x"] + (79 if on else 65)
+                self.canvas.coords(bouton, cx - 5, 258, cx + 5, 268)
             else:
                 on = sante.get(cle)
             if on is None:
