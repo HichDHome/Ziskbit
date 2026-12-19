@@ -93,7 +93,7 @@ SOURCES_4_CHIFFRES = {
 }
 CONFIG_DEFAUT = {"actif": True, "haut": "cpu_temp", "quatre": "cpu_mhz", "bas": "gpu_temp",
                  "intervalle_mesures": INTERVALLE_MESURES, "demo_quatre": False,
-                 "sablier_minutes": 0, "sablier_debut": 0}
+                 "sablier_minutes": 0, "sablier_debut": 0, "sablier_unique": False}
 
 _stop = threading.Event()
 _fil = None
@@ -528,7 +528,8 @@ def _boucle() -> None:
             config = charger_config()
             sablier_minutes = float(config.get("sablier_minutes", 0) or 0)
             sablier_debut = float(config.get("sablier_debut", 0) or 0)
-            cle_sablier = (sablier_minutes, sablier_debut)
+            cle_sablier = (sablier_minutes, sablier_debut,
+                           bool(config.get("sablier_unique")))
             if cle_sablier != cle_sablier_active:
                 # Nouvel sablier (ou modification) : on repart de zéro.
                 cle_sablier_active = cle_sablier
@@ -552,11 +553,15 @@ def _boucle() -> None:
                         duree = sablier_minutes * 60.0
                         t = maintenant - sablier_debut
                         if t < duree:
-                            demi = duree / 2
-                            if t <= demi:
-                                valeur = int(round(9999 * t / demi))
+                            if config.get("sablier_unique"):
+                                # Compte à rebours simple : 9999 → 0.
+                                valeur = int(round(9999 * max(0.0, 1 - t / duree)))
                             else:
-                                valeur = int(round(9999 * (duree - t) / demi))
+                                demi = duree / 2
+                                if t <= demi:
+                                    valeur = int(round(9999 * t / demi))
+                                else:
+                                    valeur = int(round(9999 * (duree - t) / demi))
                         else:
                             # Fin du timer : 5 clignotements (0,4 s éteint /
                             # 0,4 s allumé), puis retour à l'affichage normal.
