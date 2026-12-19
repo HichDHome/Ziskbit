@@ -95,6 +95,30 @@ class OutilEcran:
                        lambda _e, b=boite, inv=inverse, c=cle: self._change_zone(c, inv, b))
             self.zones.append((cle, sources, valeur))
 
+        ligne = ui.rangee(panneau)
+        tk.Label(ligne, text="Vitesse de rafraîchissement", bg=ui.CHAMP, fg=ui.ENCRE,
+                 font=ui.F_TEXTE, width=22, anchor="w").pack(side="left",
+                                                              padx=(10, 0), pady=6)
+        correspondances = dict(LCD.VITESSE_PRESETS)
+        intervalle = float(self.config.get("intervalle_mesures", LCD.INTERVALLE_MESURES))
+        libelles = [texte for texte, _s in LCD.VITESSE_PRESETS]
+        courant = next((t for t, s in LCD.VITESSE_PRESETS if abs(s - intervalle) < 0.01), None)
+        if courant is None:
+            courant = "Personnalisé (%g s)" % intervalle
+            libelles.append(courant)
+            correspondances[courant] = intervalle
+        boite_vitesse = ttk.Combobox(ligne, state="readonly", width=26, values=libelles)
+        boite_vitesse.set(courant)
+        boite_vitesse.pack(side="left", padx=(8, 10), pady=6)
+        self._vitesse_correspondances = correspondances
+        boite_vitesse.bind("<<ComboboxSelected>>",
+                           lambda _e: self._change_vitesse(boite_vitesse))
+        tk.Label(panneau, text="L'écran ne clignote pas : une trame n'est écrite que si sa "
+                              "valeur change. « Rapide » pour voir les valeurs bouger plus "
+                              "souvent, « Calme » pour un affichage stable.",
+                 bg=ui.CHAMP, fg=ui.ATTENUE, font=ui.F_SOUS_TITRE, wraplength=500,
+                 justify="left").pack(anchor="w", padx=14, pady=(0, 4))
+
         self.actif = tk.BooleanVar(value=bool(self.config.get("actif", True)))
         ttk.Checkbutton(panneau, text="Écran activé (sinon toutes les zones affichent 0)",
                         variable=self.actif, command=self.enregistrer).pack(
@@ -112,6 +136,11 @@ class OutilEcran:
         self._rafraichir()
 
     # --- actions -----------------------------------------------------------
+
+    def _change_vitesse(self, boite: ttk.Combobox) -> None:
+        self.config["intervalle_mesures"] = self._vitesse_correspondances.get(
+            boite.get(), LCD.INTERVALLE_MESURES)
+        self.enregistrer()
 
     def _change_zone(self, cle: str, inverse: dict, boite: ttk.Combobox) -> None:
         self.config[cle] = inverse[boite.get()]

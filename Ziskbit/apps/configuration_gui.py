@@ -571,6 +571,28 @@ class Parametres:
             valeur.pack(side="left", padx=(12, 0))
             zone_valeurs[cle] = valeur
 
+        vitesse_presets = (("Rapide (3 s)", 3.0), ("Normal (5 s)", 5.0),
+                           ("Calme (10 s)", 10.0), ("Très calme (20 s)", 20.0))
+        try:
+            intervalle_actuel = float(config.get("intervalle_mesures", 10.0))
+        except (TypeError, ValueError):
+            intervalle_actuel = 10.0
+        correspondances_vitesse = dict(vitesse_presets)
+        libelles_vitesse = [t for t, _s in vitesse_presets]
+        courant_vitesse = next((t for t, s in vitesse_presets
+                                if abs(s - intervalle_actuel) < 0.01), None)
+        if courant_vitesse is None:
+            courant_vitesse = "Personnalisé (%g s)" % intervalle_actuel
+            libelles_vitesse.append(courant_vitesse)
+            correspondances_vitesse[courant_vitesse] = intervalle_actuel
+        rangee_vitesse = tk.Frame(carte.content, bg=PANEL)
+        rangee_vitesse.pack(anchor="w", pady=2)
+        tk.Label(rangee_vitesse, text="Vitesse de rafraîchissement", bg=PANEL, fg=MUTED,
+                 font=("Segoe UI", 9), width=22, anchor="w").pack(side="left")
+        self.var_boitier_vitesse = tk.StringVar(value=courant_vitesse)
+        ttk.Combobox(rangee_vitesse, textvariable=self.var_boitier_vitesse, state="readonly",
+                     values=libelles_vitesse, width=26).pack(side="left")
+
         self.etat_boitier = tk.Label(carte.content, text="", bg=PANEL, fg=MUTED,
                                      font=("Segoe UI", 8))
         self.etat_boitier.pack(anchor="w", pady=(6, 0))
@@ -583,6 +605,8 @@ class Parametres:
         def appliquer():
             data = lire_json(FICHIER_BOITIER)
             data["actif"] = bool(self.case_boitier_actif.get())
+            data["intervalle_mesures"] = correspondances_vitesse.get(
+                self.var_boitier_vitesse.get(), 10.0)
             for cle, var in (("haut", self.var_boitier_haut),
                              ("quatre", self.var_boitier_quatre),
                              ("bas", self.var_boitier_bas)):

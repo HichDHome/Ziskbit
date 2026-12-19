@@ -43,6 +43,17 @@ VID = 0x5131
 PID = 0x2007
 INTERVALLE_ECRITURE = 2.0
 INTERVALLE_MESURES = 10.0
+# Vitesse de rafraîchissement choissifiable dans l'interface : bornée pour
+# que l'écran supporte le rythme sans clignoter (l'écriture n'a de toute
+# façon lieu que si la trame change).
+INTERVALLE_MIN = 3.0
+INTERVALLE_MAX = 60.0
+VITESSE_PRESETS = (
+    ("Rapide (3 s)", INTERVALLE_MIN),
+    ("Normal (5 s)", 5.0),
+    ("Calme (10 s)", INTERVALLE_MESURES),
+    ("Très calme (20 s)", 20.0),
+)
 FICHIER_LOG = os.path.join(
     os.environ.get("TEMP", os.path.expanduser("~")), "ziskbit-lcd-soeyi.log"
 )
@@ -69,7 +80,8 @@ SOURCES_4_CHIFFRES = {
     "net_up": "Réseau montant (Mb/s)",
     "heure": "Heure (HH:MM)",
 }
-CONFIG_DEFAUT = {"actif": True, "haut": "cpu_temp", "quatre": "cpu_mhz", "bas": "gpu_temp"}
+CONFIG_DEFAUT = {"actif": True, "haut": "cpu_temp", "quatre": "cpu_mhz", "bas": "gpu_temp",
+                 "intervalle_mesures": INTERVALLE_MESURES}
 
 _stop = threading.Event()
 _fil = None
@@ -418,6 +430,11 @@ def charger_config() -> dict:
     if config.get("bas") not in SOURCES_2_CHIFFRES:
         config["bas"] = "gpu_temp"
     config["actif"] = bool(config.get("actif", True))
+    try:
+        intervalle = float(config.get("intervalle_mesures", INTERVALLE_MESURES))
+    except (TypeError, ValueError):
+        intervalle = INTERVALLE_MESURES
+    config["intervalle_mesures"] = min(INTERVALLE_MAX, max(INTERVALLE_MIN, intervalle))
     return config
 
 
@@ -492,10 +509,11 @@ def _boucle() -> None:
             else:
                 if mesures is None or maintenant >= prochaine_mesure:
                     mesures = lire_mesures()
-                    prochaine_mesure = maintenant + INTERVALLE_MESURES
+                    prochaine_mesure = maintenant + config["intervalle_mesures"]
                 mesures["heure"] = int(time.strftime("%H%M"))  # ex. 17:15 → 1715
                 trame = construire_trame(mesures, config)
-            _maj_etat(config={k: config[k] for k in ("actif", "haut", "quatre", "bas")})
+            _maj_etat(config={k: config[k] for k in
+                              ("actif", "haut", "quatre", "bas", "intervalle_mesures")})
             if mesures:
                 _maj_etat(mesures=mesures)
             if handle is None:
