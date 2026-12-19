@@ -123,10 +123,23 @@ class OutilEcran:
         ttk.Checkbutton(panneau, text="Écran activé (sinon toutes les zones affichent 0)",
                         variable=self.actif, command=self.enregistrer).pack(
             anchor="w", padx=14, pady=(8, 2))
-        self.demo = tk.BooleanVar(value=bool(self.config.get("demo_quatre", False)))
-        ttk.Checkbutton(panneau, text="Animation décorative (4 chiffres : 1 → 9999 puis inverse, au plus vite)",
-                        variable=self.demo, command=self.enregistrer).pack(
-            anchor="w", padx=14, pady=(2, 2))
+        ligne = ui.rangee(panneau)
+        tk.Label(ligne, text="Animation zone 4 chiffres", bg=ui.CHAMP, fg=ui.ENCRE,
+                 font=ui.F_TEXTE, width=22, anchor="w").pack(side="left",
+                                                              padx=(10, 0), pady=6)
+        modes = LCD.MODES_ZONE_QUATRE
+        if self.config.get("sablier_minutes"):
+            courant = next((t for t, d, s in modes
+                            if not d and s == self.config["sablier_minutes"]), "Normal")
+        elif self.config.get("demo_quatre"):
+            courant = "Défilement continu"
+        else:
+            courant = "Normal"
+        boite_mode = ttk.Combobox(ligne, state="readonly", width=26,
+                                  values=[t for t, _d, _s in modes])
+        boite_mode.set(courant)
+        boite_mode.pack(side="left", padx=(8, 10), pady=6)
+        boite_mode.bind("<<ComboboxSelected>>", lambda _e: self._change_mode(boite_mode))
 
         boutons = tk.Frame(panneau, bg=ui.CARTE)
         boutons.pack(fill="x", padx=14, pady=(10, 12))
@@ -150,9 +163,18 @@ class OutilEcran:
         self.config[cle] = inverse[boite.get()]
         self.enregistrer()
 
+    def _change_mode(self, boite: ttk.Combobox) -> None:
+        for libelle, demo, sablier in LCD.MODES_ZONE_QUATRE:
+            if libelle == boite.get():
+                self.config["demo_quatre"] = demo
+                self.config["sablier_minutes"] = sablier
+                # Nouveau sablier : on repart de zéro à la sélection.
+                self.config["sablier_debut"] = time.time() if sablier else 0
+                break
+        self.enregistrer()
+
     def enregistrer(self) -> None:
         self.config["actif"] = bool(self.actif.get())
-        self.config["demo_quatre"] = bool(self.demo.get())
         try:
             enregistrer_config(self.config)
         except OSError as exc:

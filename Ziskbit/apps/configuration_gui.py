@@ -549,9 +549,23 @@ class Parametres:
         self.case_boitier_actif = tk.BooleanVar(value=bool(config.get("actif", True)))
         ttk.Checkbutton(carte.content, text="Écran activé (sinon toutes les zones affichent 0)",
                         variable=self.case_boitier_actif).pack(anchor="w", pady=(0, 2))
-        self.case_boitier_demo = tk.BooleanVar(value=bool(config.get("demo_quatre", False)))
-        ttk.Checkbutton(carte.content, text="Animation décorative (4 chiffres : 1 → 9999 puis inverse, au plus vite)",
-                        variable=self.case_boitier_demo).pack(anchor="w", pady=(0, 2))
+        modes_zone = (("Normal", False, 0), ("Défilement continu", True, 0),
+                      ("Sablier 3 min", False, 3), ("Sablier 8 min", False, 8),
+                      ("Sablier 12 min", False, 12))
+        if config.get("sablier_minutes"):
+            mode_courant = next((t for t, d, s in modes_zone
+                                 if not d and s == config["sablier_minutes"]), "Normal")
+        elif config.get("demo_quatre"):
+            mode_courant = "Défilement continu"
+        else:
+            mode_courant = "Normal"
+        rangee_mode = tk.Frame(carte.content, bg=PANEL)
+        rangee_mode.pack(anchor="w", pady=2)
+        tk.Label(rangee_mode, text="Animation zone 4 chiffres", bg=PANEL, fg=MUTED,
+                 font=("Segoe UI", 9), width=22, anchor="w").pack(side="left")
+        self.var_boitier_mode = tk.StringVar(value=mode_courant)
+        ttk.Combobox(rangee_mode, textvariable=self.var_boitier_mode, state="readonly",
+                     values=[t for t, _d, _s in modes_zone], width=26).pack(side="left")
 
         zone_valeurs = {}
         for texte, cle, var_nom, sources, defaut in (
@@ -611,7 +625,15 @@ class Parametres:
             data["actif"] = bool(self.case_boitier_actif.get())
             data["intervalle_mesures"] = correspondances_vitesse.get(
                 self.var_boitier_vitesse.get(), 10.0)
-            data["demo_quatre"] = bool(self.case_boitier_demo.get())
+            for libelle, demo, sablier in modes_zone:
+                if libelle == self.var_boitier_mode.get():
+                    if sablier and data.get("sablier_minutes") != sablier:
+                        data["sablier_debut"] = time.time()  # nouveau sablier
+                    elif not sablier:
+                        data["sablier_debut"] = 0
+                    data["demo_quatre"] = demo
+                    data["sablier_minutes"] = sablier
+                    break
             for cle, var in (("haut", self.var_boitier_haut),
                              ("quatre", self.var_boitier_quatre),
                              ("bas", self.var_boitier_bas)):
