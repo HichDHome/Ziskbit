@@ -56,15 +56,7 @@ VITESSE_PRESETS = (
     ("Calme (10 s)", INTERVALLE_MESURES),
     ("Très calme (20 s)", 20.0),
 )
-# Modes de la zone 4 chiffres : (libellé interface, défilement continu,
-# durée du sablier en minutes — cycle complet 0→9999→0, 0 = désactivé).
-MODES_ZONE_QUATRE = (
-    ("Normal", False, 0),
-    ("Défilement continu", True, 0),
-    ("Sablier 3 min", False, 3),
-    ("Sablier 8 min", False, 8),
-    ("Sablier 12 min", False, 12),
-)
+
 FICHIER_LOG = os.path.join(
     os.environ.get("TEMP", os.path.expanduser("~")), "ziskbit-lcd-soeyi.log"
 )
@@ -93,14 +85,15 @@ SOURCES_4_CHIFFRES = {
 }
 CONFIG_DEFAUT = {"actif": True, "haut": "cpu_temp", "quatre": "cpu_mhz", "bas": "gpu_temp",
                  "intervalle_mesures": INTERVALLE_MESURES, "demo_quatre": False,
-                 "sablier_minutes": 0, "sablier_debut": 0, "sablier_unique": False}
+                 "minuteur_duree": 0, "minuteur_debut": 0}
 
 _stop = threading.Event()
 _fil = None
 _verrou_relance = threading.Lock()
 _verrou_etat = threading.Lock()
 _etat = {"connecte": False, "ecriture_ok": True, "derniere": "", "mesures": {},
-         "config": dict(CONFIG_DEFAUT), "demo_valeur": 0}
+         "config": dict(CONFIG_DEFAUT), "demo_valeur": 0,
+         "minuteur": {"actif": False, "reste": 0, "duree": 0}}
 
 
 def ecrire_log(message: str) -> None:
@@ -503,7 +496,27 @@ def etat() -> dict:
             "mesures": dict(_etat["mesures"]),
             "config": dict(_etat["config"]),
             "demo_valeur": _etat["demo_valeur"],
+            "minuteur": dict(_etat.get("minuteur") or {}),
         }
+
+
+# Mesures en arrière-plan pendant un minuteur : lire_mesures() bloque
+# ~0,8 s (nvidia-smi + WMI), incompatible avec une animation continue.
+_verrou_mesures_fond = threading.Lock()
+_mesures_fond = None
+_arret_mesures_fond = threading.Event()
+
+
+def _boucle_mesures_fond() -> None:
+    global _mesures_fond
+    while not _arret_mesures_fond.is_set() and not _stop.is_set():
+        try:
+            mesures_nouvelles = lire_mesures()
+            with _verrou_mesures_fond:
+                _mesures_fond = mesures_nouvelles
+        except Exception as exc:
+            ecrire_log(f"Mesures minuteur en échec : {exc}")
+        _arret_mesures_fond.wait(2.0)
 
 
 def _boucle() -> None:
@@ -515,88 +528,117 @@ def _boucle() -> None:
     derniere_trame = None
     demo_valeur = 1
     demo_sens = 1
-    cle_sablier_active = None
-    sablier_fini = False
-    sablier_fin_debut = None
-    sablier_minutes = 0.0
-    sablier_debut = 0.0
+    cle_minuteur_active = None
+    minuteur_fini = False
+    minuteur_fin_debut = None
+    minuteur_duree = 0.0
+    minuteur_debut = 0.0
+    thread_mesures = None
     while not _stop.is_set():
         try:
             maintenant = time.time()
             # La config est relue à chaque tour : les changements de
             # l'interface s'appliquent en une seconde, sans redémarrage.
             config = charger_config()
-            sablier_minutes = float(config.get("sablier_minutes", 0) or 0)
-            sablier_debut = float(config.get("sablier_debut", 0) or 0)
-            cle_sablier = (sablier_minutes, sablier_debut,
-                           bool(config.get("sablier_unique")))
-            if cle_sablier != cle_sablier_active:
-                # Nouvel sablier (ou modification) : on repart de zéro.
-                cle_sablier_active = cle_sablier
-                sablier_fini = False
-                sablier_fin_debut = None
+            minuteur_duree = float(config.get("minuteur_duree", 0) or 0)
+            minuteur_debut = float(config.get("minuteur_debut", 0) or 0)
+            cle_minuteur = (minuteur_duree, minuteur_debut)
+            if cle_minuteur != cle_minuteur_active:
+                # Nouveau minuteur (ou arrêt) : on repart de zéro.
+                cle_minuteur_active = cle_minuteur
+                minuteur_fini = False
+                minuteur_fin_debut = None
+                if thread_mesures is not None:
+                    _arret_mesures_fond.set()
+                    thread_mesures = None
+                if not minuteur_duree:
+                    _maj_etat(minuteur={"actif": False, "reste": 0, "duree": 0})
             if config.get("test_jusqua", 0) > maintenant:
                 trame = construire_trame_test()
             else:
-                if config.get("demo_quatre") or (sablier_minutes and not sablier_fini):
-                    # Animations décoratives : pas de relevé ici,
-                    # lire_mesures() bloque ~0,8 s (nvidia-smi + WMI) et
-                    # briderait le défilement ; les autres zones gardent
-                    # leurs dernières valeurs pendant l'animation.
-                    if mesures is None:
-                        mesures = lire_mesures()
+                if minuteur_duree and not minuteur_fini:
+                    # Minuteur : les mesures tournent dans un thread de fond
+                    # (lire_mesures() bloque ~0,8 s, incompatible avec une
+                    # animation continue) ; les autres zones restent à jour.
+                    if thread_mesures is None:
+                        _arret_mesures_fond.clear()
+                        thread_mesures = threading.Thread(
+                            target=_boucle_mesures_fond, daemon=True)
+                        thread_mesures.start()
+                    with _verrou_mesures_fond:
+                        fond = _mesures_fond
+                    if fond is not None:
+                        mesures = fond
+                    elif mesures is None:
+                        mesures = {"cpu_mhz": 0, "cpu_w": 0, "gpu_w": 0}
+                    duree = minuteur_duree
+                    t = maintenant - minuteur_debut
+                    _maj_etat(minuteur={"actif": True, "reste": max(0.0, duree - t),
+                                        "duree": duree})
                     valeur = None
-                    if sablier_minutes and not sablier_fini:
-                        # Sablier : cycle complet 0→9999→0 en `duree`
-                        # secondes, calculé sur l'horloge (pas sur les pas,
-                        # pour tenir la durée quelle que soit la cadence).
-                        duree = sablier_minutes * 60.0
-                        t = maintenant - sablier_debut
-                        if t < duree:
-                            if config.get("sablier_unique"):
-                                # Compte à rebours simple : 9999 → 0.
-                                valeur = int(round(9999 * max(0.0, 1 - t / duree)))
+                    if t < duree:
+                        if duree > 60:
+                            # Plus d'une minute : cycle complet 0→9999→0,
+                            # calculé sur l'horloge pour tenir la durée.
+                            demi = duree / 2
+                            if t <= demi:
+                                valeur = int(round(9999 * t / demi))
                             else:
-                                demi = duree / 2
-                                if t <= demi:
-                                    valeur = int(round(9999 * t / demi))
-                                else:
-                                    valeur = int(round(9999 * (duree - t) / demi))
+                                valeur = int(round(9999 * (duree - t) / demi))
                         else:
-                            # Fin du timer : 5 clignotements (0,4 s éteint /
-                            # 0,4 s allumé), puis retour à l'affichage normal.
-                            if sablier_fin_debut is None:
-                                sablier_fin_debut = maintenant
-                                ecrire_log("Sablier %g min terminé : 5 clignotements."
-                                           % sablier_minutes)
-                            tfin = maintenant - sablier_fin_debut
-                            if tfin >= 4.0:
-                                sablier_fini = True
-                            else:
-                                valeur = 9999 if (tfin % 0.8) >= 0.4 else 0
-                    elif config.get("demo_quatre"):
-                        # Défilement continu au plus vite que l'écran suit.
-                        demo_valeur += demo_sens
-                        if demo_valeur >= 9999:
-                            demo_sens = -1
-                        elif demo_valeur <= 1:
-                            demo_sens = 1
-                        valeur = demo_valeur
+                            # Une minute ou moins : compte à rebours 9999→0.
+                            valeur = int(round(9999 * max(0.0, 1 - t / duree)))
+                    else:
+                        # Fin : 5 clignotements (0,4 s éteint / 0,4 s allumé)
+                        # + pastille « Minuteur terminé » comme les signaux MIDI.
+                        if minuteur_fin_debut is None:
+                            minuteur_fin_debut = maintenant
+                            ecrire_log("Minuteur terminé : 5 clignotements + pastille.")
+                            try:
+                                import surcouche
+                                surcouche.SURCOUCHE.afficher("⏰", None,
+                                                             "Minuteur terminé")
+                            except Exception:
+                                pass
+                            if thread_mesures is not None:
+                                _arret_mesures_fond.set()
+                                thread_mesures = None
+                        tfin = maintenant - minuteur_fin_debut
+                        if tfin >= 4.0:
+                            minuteur_fini = True
+                            _maj_etat(minuteur={"actif": False, "reste": 0,
+                                                "duree": duree})
+                        else:
+                            valeur = 9999 if (tfin % 0.8) >= 0.4 else 0
                     if valeur is None:
-                        # Sablier vient de se terminer : affichage normal.
+                        # Minuteur terminé : affichage normal.
                         if mesures is None or maintenant >= prochaine_mesure:
                             mesures = lire_mesures()
                             prochaine_mesure = maintenant + config["intervalle_mesures"]
-                        mesures["heure"] = int(time.strftime("%H%M"))
                         mesures_trame = mesures
                         config_trame = config
                     else:
-                        mesures["heure"] = int(time.strftime("%H%M"))
                         mesures_trame = dict(mesures)
                         mesures_trame["_demo_quatre"] = valeur
+                        mesures_trame["heure"] = int(time.strftime("%H%M"))
                         config_trame = dict(config)
                         config_trame["quatre"] = "_demo_quatre"
                         _maj_etat(demo_valeur=valeur)
+                elif config.get("demo_quatre"):
+                    # Défilement continu au plus vite que l'écran suit.
+                    if mesures is None:
+                        mesures = lire_mesures()
+                    demo_valeur += demo_sens
+                    if demo_valeur >= 9999:
+                        demo_sens = -1
+                    elif demo_valeur <= 1:
+                        demo_sens = 1
+                    mesures_trame = dict(mesures)
+                    mesures_trame["_demo_quatre"] = demo_valeur
+                    mesures_trame["heure"] = int(time.strftime("%H%M"))
+                    config_trame = dict(config)
+                    config_trame["quatre"] = "_demo_quatre"
+                    _maj_etat(demo_valeur=demo_valeur)
                 else:
                     if mesures is None or maintenant >= prochaine_mesure:
                         mesures = lire_mesures()
@@ -632,13 +674,17 @@ def _boucle() -> None:
                             handle = None
                             derniere_trame = None
                             ecrire_log("Écritures en échec : reconnexion prévue.")
-            elif mesures and mesures["cpu_temp"] < 0 and mesures["gpu_temp"] < 0:
+            elif (mesures and mesures.get("cpu_temp", -1) < 0
+                  and mesures.get("gpu_temp", -1) < 0):
                 ecrire_log("Aucune mesure disponible (ni Core Temp ni nvidia-smi).")
         except Exception as exc:
             ecrire_log(f"Erreur boucle écran : {exc}")
-        if config.get("demo_quatre") or (sablier_minutes and not sablier_fini):
-            # Animation : écrire en continu, au plus vite que le WriteFile
-            # synchrone le permet (~60 trames/s sur ce périphérique).
+        if minuteur_duree and not minuteur_fini:
+            # Minuteur : ~50 trames/s suffisent (la valeur suit l'horloge).
+            _stop.wait(0.02)
+        elif config.get("demo_quatre"):
+            # Défilement continu : au plus vite que le WriteFile synchrone
+            # le permet (~60 trames/s sur ce périphérique).
             _stop.wait(0.001)
         else:
             # L'attente s'adapte à la vitesse choissie : sans cela, la boucle

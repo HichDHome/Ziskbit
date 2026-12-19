@@ -13,7 +13,8 @@ Contenu :
   - cartes : Éclairage, Climat, Caméra, Lanceur, C411 (vitesse live), MIDI
     (banque/profil, badges M-Audio et Arturia, 4 faders, 4 knobs) ;
   - Gestion réseau : 4 disques (8415/stockage, cliquables) + débit réseau ;
-  - Fiches-révision (interface.py et glossaire_gui.py).
+  - Fiches-révision (interface.py et glossaire_gui.py) ;
+  - Minuteur de l'écran LCD du boîtier (lcd-soeyi.json + 8415/lcd).
   Les actions passent par apps/launch.py (dispatcher) via lance-silencieux.exe.
 
 Journal : %TEMP%\\ziskbit-panel.log. Réglages (position) :
@@ -90,10 +91,12 @@ def _appliquer_theme(nom):
 
 
 LARGEUR = 760
-HAUTEUR = 1112
+HAUTEUR = 1192
 
 DOSSIER_CONFIG = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "Ziskbit"
 FICHIER_CONFIG = DOSSIER_CONFIG / "ziskbit-panel.json"
+# Minuteur de l'écran LCD du boîtier (lu en direct par lcd-soeyi.py).
+FICHIER_MINUTEUR = DOSSIER_CONFIG / "lcd-soeyi.json"
 FICHIER_LOG = Path(os.environ.get("TEMP", str(DOSSIER_CONFIG))) / "ziskbit-panel.log"
 def _trouver_icones():
     """Dossier d'icônes météo embarqué à côté de l'application."""
@@ -120,6 +123,7 @@ URL_METEO = "http://127.0.0.1:8415/meteo"
 URL_STOCKAGE = "http://127.0.0.1:8415/stockage"
 URL_C411 = "http://127.0.0.1:8412/panneau"
 URL_MIDI = "http://127.0.0.1:8416/panneau"
+URL_LCD = "http://127.0.0.1:8415/lcd"
 
 # Actions des cartes : dispatcher apps/launch.py via lance-silencieux.exe.
 LANCEUR = r"C:\Ziskbit\lanceur\lance-silencieux.exe"
@@ -263,6 +267,7 @@ class Etat:
         self.net_txt = None      # "↓ … ↑ …" (psutil, delta entre passages)
         self.net_prev = None     # (bytes_recv, bytes_sent) du passage précédent
         self.net_prev_t = 0.0
+        self.minuteur = None     # « minuteur » de 8415/lcd : actif/reste/duree
 
 
 ETAT = Etat()
@@ -394,6 +399,20 @@ def boucle_midi():
         except (OSError, ValueError):
             pass          # on garde le dernier état MIDI connu
         time.sleep(0.25)
+
+
+def boucle_minuteur():
+    """Minuteur de l'écran LCD : lit 8415/lcd chaque seconde (état partagé,
+    sans toucher à tkinter)."""
+    while True:
+        try:
+            etat = _get_json(URL_LCD, timeout=1)
+            with ETAT.verrou:
+                ETAT.minuteur = (etat.get("minuteur")
+                                 if isinstance(etat, dict) else None)
+        except (OSError, ValueError):
+            pass          # service arrêté : on garde le dernier état connu
+        time.sleep(1.0)
 
 
 def attendre_affichage(h_event, courant):
@@ -1826,6 +1845,7 @@ class Panneau:
     def __init__(self, racine, essai_au_dessus=False):
         self.essai_au_dessus = essai_au_dessus
         self._au_dessus_temporaire = False
+        self._edition_minuteur = False   # un champ HH/MM/SS a le focus clavier
         self.redemarrer = False
         self.racine = racine
         try:
@@ -2139,6 +2159,21 @@ class Panneau:
         c.create_rectangle(x + 16, y + 34, x + 24, y + 36,
                            fill=ACCENT, outline="")
 
+    def _icone_minuteur(self, x, y):
+        """Petite horloge dessinée (tuile 40x40) pour la carte Minuteur :
+        cadran cerclé, bouton de rappel et deux aiguilles."""
+        c = self.canvas
+        arrondi(c, x, y, x + 40, y + 40, 16, fill="#eef0ff", outline="")
+        c.create_rectangle(x + 17, y + 5, x + 23, y + 10,
+                           fill=ACCENT, outline="")
+        c.create_oval(x + 8, y + 10, x + 32, y + 34,
+                      outline=ACCENT, width=2, fill="")
+        cx, cy = x + 20, y + 22
+        c.create_line(cx, cy, cx - 5, cy - 5, fill=ACCENT, width=2)
+        c.create_line(cx, cy, cx + 6, cy - 2, fill=ACCENT, width=2)
+        c.create_oval(cx - 1.5, cy - 1.5, cx + 1.5, cy + 1.5,
+                      fill=ACCENT, outline="")
+
 
     def _icone_animee(self, x, y, nom, action=None):
         """Tuile 40 px animée (PictosVifs) : le picto vit en boucle
@@ -2196,6 +2231,7 @@ class Panneau:
         self._carte_midi()
         self._carte_stockage()
         self._carte_fiches()
+        self._carte_minuteur()
 
         # Note de version discrète, en bas à droite (comme le skin).
         version, datemaj = self._lire_version()
@@ -2413,6 +2449,138 @@ class Panneau:
         self._pilule(self.XR + 71, y + 75, 130, "Ouvrir les fiches  ›",
                      TEAL, lambda: self._lancer_python(
                          FICHES_REVISION / "interface.py"))
+
+    def _carte_minuteur(self):
+        """Minuteur de l'écran LCD du boîtier : champs HH/MM/SS, boutons
+        Démarrer/Arrêter et temps restant. Le service lcd-soeyi.py lit
+        %LOCALAPPDATA%\\Ziskbit\\lcd-soeyi.json (clés minuteur_duree en
+        secondes, minuteur_debut timestamp) et expose 8415/lcd."""
+        x, y = self.XR, 1032
+        self._carte(x, y, x + 340, y + 132)
+        self._icone_minuteur(x + 17, y + 18)
+        self._titre_carte(x, y, "Minuteur", "Heures · minutes · secondes")
+        # Trois champs Heures / Minutes / Secondes (00 / 05 / 00 par défaut).
+        # La fenêtre du panneau étant NOACTIVATE, un clic dans un champ
+        # lui rend temporairement le focus clavier (voir _minuteur_edition_debut).
+        self.entrees_minuteur = []
+        for defaut, cx in (("00", x + 89), ("05", x + 139), ("00", x + 189)):
+            entree = tk.Entry(
+                self.canvas, width=3, justify="center",
+                font=("Segoe UI", 10), relief="flat",
+                bg=PANEL, fg=TEXT, insertbackground=TEXT,
+                selectbackground=ACCENT, selectforeground="#ffffff",
+                highlightthickness=1, highlightbackground=LINE,
+                highlightcolor=ACCENT)
+            entree.insert(0, defaut)
+            entree.bind("<Button-1>",
+                        lambda e, w=entree: self._minuteur_edition_debut(w))
+            entree.bind("<FocusIn>",
+                        lambda e, w=entree: self._minuteur_edition_debut(w))
+            entree.bind("<FocusOut>", lambda e: self._minuteur_edition_fin())
+            self.canvas.create_window(cx, y + 72, window=entree)
+            self.entrees_minuteur.append(entree)
+        for cx in (x + 114, x + 164):
+            self.canvas.create_text(cx, y + 72, text=":",
+                                    font=("Segoe UI Semibold", 12), fill=MUTED)
+        # Temps restant, mis à jour chaque seconde depuis 8415/lcd.
+        self.id_minuteur_reste = self.canvas.create_text(
+            x + 323, y + 72, anchor="e", text="—",
+            font=("Segoe UI", 9), fill=MUTED)
+        self._pilule(x + 71, y + 90, 104, "Démarrer", ACCENT,
+                     self._minuteur_demarrer)
+        self._pilule(x + 183, y + 90, 92, "Arrêter", MUTED,
+                     self._minuteur_arret)
+        # La désactivation de la fenêtre termine l'édition du minuteur.
+        self.racine.bind("<Deactivate>",
+                         lambda e: self._minuteur_edition_terminee())
+
+    # --- minuteur : focus clavier temporaire (fenêtre NOACTIVATE) --------
+    def _minuteur_edition_debut(self, entree):
+        """Clic dans un champ HH/MM/SS : retire NOACTIVATE, active la
+        fenêtre et donne le focus clavier au champ (sinon la saisie est
+        impossible tant que le panneau reste « sans alt-tab »)."""
+        self._edition_minuteur = True
+        hwnd = self._hwnd()
+        if hwnd:
+            user32 = ctypes.windll.user32
+            style = user32.GetWindowLongPtrW(hwnd, -20)   # GWL_EXSTYLE
+            user32.SetWindowLongPtrW(hwnd, -20, style & ~0x08000000)
+            user32.SetForegroundWindow(hwnd)
+        entree.focus_set()
+
+    def _minuteur_edition_fin(self):
+        """FocusOut d'un champ : vérifie en différé si le focus a quitté
+        les champs (il peut être passé d'un champ à l'autre)."""
+        if self._edition_minuteur:
+            self.racine.after_idle(self._minuteur_edition_verifier)
+
+    def _minuteur_edition_verifier(self):
+        if self.racine.focus_get() in self.entrees_minuteur:
+            return          # focus passé à un autre champ : on reste en édition
+        self._minuteur_edition_terminee()
+
+    def _minuteur_edition_terminee(self):
+        """Fin d'édition : rétablit NOACTIVATE et renvoie le panneau au
+        fond du bureau, comme le fait _fond_bureau."""
+        if not self._edition_minuteur:
+            return
+        self._edition_minuteur = False
+        hwnd = self._hwnd()
+        if hwnd:
+            user32 = ctypes.windll.user32
+            style = user32.GetWindowLongPtrW(hwnd, -20)   # GWL_EXSTYLE
+            user32.SetWindowLongPtrW(hwnd, -20, style | 0x08000000 | 0x00000080)
+            user32.SetWindowPos(hwnd, 1, 0, 0, 0, 0, 0x0013)
+            # HWND_BOTTOM|NOMOVE|NOSIZE|NOACTIVATE
+
+    # --- minuteur : écriture de lcd-soeyi.json ---------------------------
+    def _minuteur_lire_json(self):
+        """Contenu de lcd-soeyi.json ({} s'il est absent ou illisible)."""
+        try:
+            donnees = json.loads(FICHIER_MINUTEUR.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        return donnees if isinstance(donnees, dict) else {}
+
+    def _minuteur_ecrire_json(self, cle_valeur):
+        """Fusionne cle_valeur dans lcd-soeyi.json en conservant les
+        autres clés du fichier."""
+        donnees = self._minuteur_lire_json()
+        donnees.update(cle_valeur)
+        try:
+            DOSSIER_CONFIG.mkdir(parents=True, exist_ok=True)
+            FICHIER_MINUTEUR.write_text(
+                json.dumps(donnees, ensure_ascii=False, indent=2),
+                encoding="utf-8")
+        except OSError as exc:
+            journaliser("Minuteur : écriture impossible : %s" % exc)
+
+    def _minuteur_demarrer(self):
+        """Arme le minuteur de l'écran LCD depuis les champs HH/MM/SS
+        (heures 0-99, minutes/secondes 0-59)."""
+        valeurs = []
+        for entree, maximum in zip(self.entrees_minuteur, (99, 59, 59)):
+            try:
+                valeurs.append(max(0, min(maximum, int(entree.get() or 0))))
+            except ValueError:
+                valeurs.append(0)
+        total = valeurs[0] * 3600 + valeurs[1] * 60 + valeurs[2]
+        if total <= 0:
+            self.canvas.itemconfigure(self.id_minuteur_reste,
+                                      text="Durée nulle", fill=DANGER)
+            return
+        self._minuteur_ecrire_json(
+            {"minuteur_duree": total, "minuteur_debut": time.time()})
+        self.canvas.itemconfigure(
+            self.id_minuteur_reste,
+            text="Reste : %02d:%02d:%02d" % (
+                total // 3600, total % 3600 // 60, total % 60),
+            fill=TEXT)
+
+    def _minuteur_arret(self):
+        """Éteint le minuteur de l'écran LCD."""
+        self._minuteur_ecrire_json({"minuteur_duree": 0, "minuteur_debut": 0})
+        self.canvas.itemconfigure(self.id_minuteur_reste, text="—", fill=MUTED)
 
     def _icone_pil(self, x, y, taille, dessinateur, action=None, fond=None):
         """Tuile PIL antialiasée : fond bien arrondi + picto dessiné.
@@ -2759,6 +2927,32 @@ class Panneau:
             texte = ETAT.net_txt
         self.canvas.itemconfigure(self.id_net, text=texte or "")
 
+    def _maj_minuteur(self):
+        """Temps restant du minuteur LCD, lu par boucle_minuteur (8415/lcd).
+        Service injoignable : on garde le dernier texte affiché."""
+        with ETAT.verrou:
+            minuteur = ETAT.minuteur
+        if not isinstance(minuteur, dict):
+            return
+        try:
+            actif = bool(minuteur.get("actif"))
+            reste = max(0, int(minuteur.get("reste") or 0))
+            duree = max(0, int(minuteur.get("duree") or 0))
+        except (TypeError, ValueError):
+            return
+        if actif:
+            self.canvas.itemconfigure(
+                self.id_minuteur_reste,
+                text="Reste : %02d:%02d:%02d" % (
+                    reste // 3600, reste % 3600 // 60, reste % 60),
+                fill=TEXT)
+        elif duree > 0 and reste <= 0:
+            self.canvas.itemconfigure(self.id_minuteur_reste,
+                                      text="Terminé", fill=VERT)
+        else:
+            self.canvas.itemconfigure(self.id_minuteur_reste,
+                                      text="—", fill=MUTED)
+
     def _rendre_anneau(self, taille, frac, couleur, trait=5):
         """Petit anneau 280° antialiasé (PIL), pour les knobs MIDI."""
         ech = 4
@@ -2898,6 +3092,10 @@ class Panneau:
             pass
         self.x = int(position.get("x", 3519))
         self.y = int(position.get("y", 60))
+        # Panneau de 1192 px de haut : on le garde à l'écran, barre des
+        # tâches comprise (sur un écran 1440 px, y est borné à 200).
+        self.y = max(0, min(self.y,
+                            self.racine.winfo_screenheight() - HAUTEUR - 48))
         self.racine.geometry("+%d+%d" % (self.x, self.y))
 
     def _sauver_position(self):
@@ -2942,7 +3140,9 @@ class Panneau:
 
     def _fond_bureau(self):
         """Envoie la fenêtre tout au fond, sans jamais voler le focus."""
-        if self._au_dessus_temporaire:
+        if self._au_dessus_temporaire or self._edition_minuteur:
+            # Pendant l'édition du minuteur, on ne touche ni au style
+            # NOACTIVATE ni à la position : la fenêtre a le focus.
             self.racine.after(500, self._fond_bureau)
             return
         hwnd = self._hwnd()
@@ -3040,6 +3240,7 @@ class Panneau:
         self._maj_disques()
         self._maj_c411()
         self._maj_net()
+        self._maj_minuteur()
         self.racine.after(1000, self._tick_seconde)
 
     def _tick_demi(self):
@@ -3048,7 +3249,7 @@ class Panneau:
         self.racine.after(5000, self._tick_demi)
 
     def _fond_bureau_once(self):
-        if self._au_dessus_temporaire:
+        if self._au_dessus_temporaire or self._edition_minuteur:
             return
         hwnd = self._hwnd()
         if hwnd:
@@ -3148,6 +3349,7 @@ def main():
                          args=(h_affichage, courant), daemon=True).start()
     threading.Thread(target=boucle_mesures, daemon=True).start()
     threading.Thread(target=boucle_midi, daemon=True).start()
+    threading.Thread(target=boucle_minuteur, daemon=True).start()
     while True:
         racine = tk.Tk()
         panneau = Panneau(racine, essai_au_dessus=essai_au_dessus)
