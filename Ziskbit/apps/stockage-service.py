@@ -371,22 +371,26 @@ _verrou_temperatures = threading.Lock()
 def temperatures() -> tuple[int, int]:
     """Températures CPU/GPU sans LibreHardwareMonitor.
 
-    CPU : Core Temp (mémoire partagée), repli zones thermiques ACPI.
-    GPU : nvidia-smi, qui renseigne aussi l'utilisation (voir
-    gpu_utilisation_nvidia). Résultat mis en cache 30 s.
+    CPU : Core Temp (mémoire partagée), relue À CHAQUE appel — la lecture
+    est peu coûteuse et le panneau doit afficher la même température que
+    l'écran du boîtier, sans décalage. Repli zones thermiques ACPI (plus
+    coûteux) mis en cache 30 s. GPU : nvidia-smi en cache 30 s.
     """
+    cpu = -1
+    if lire_temperature_coretemp:
+        try:
+            temp_ct = lire_temperature_coretemp()
+        except Exception:
+            temp_ct = None
+        if temp_ct is not None and temp_ct > 0:
+            cpu = temp_ct
     with _verrou_temperatures:
         if time.time() - _cache_temperatures["t"] < 30:
-            return _cache_temperatures["cpu"], _cache_temperatures["gpu"]
+            # Cache encore frais : seul le repli ACPI (ou le GPU) est figé.
+            if cpu < 0:
+                cpu = _cache_temperatures["cpu"]
+            return cpu, _cache_temperatures["gpu"]
         _cache_temperatures["t"] = time.time()
-        cpu = -1
-        if lire_temperature_coretemp:
-            try:
-                temp_ct = lire_temperature_coretemp()
-            except Exception:
-                temp_ct = None
-            if temp_ct is not None and temp_ct > 0:
-                cpu = temp_ct
         if cpu < 0:
             # Repli : zones thermiques ACPI (presentes sur la plupart des
             # cartes meres recentes ; valeur approximative du package CPU).
@@ -500,6 +504,11 @@ class ServiceHandler(BaseHTTPRequestHandler):
                 self._json(200, _module_ecran.etat())
         elif path == "/status":
             self._json(200, {"service": "stockage", "ok": True, "disques": len(self.config["disques"])})
+        elif path == "/arret":
+            # Le superviseur appelle /arret en GET ; POST reste supporté.
+            self._json(200, {"ok": True, "arret": True})
+            ecrire_log("Arrêt demandé via /arret (GET).")
+            threading.Thread(target=self.serveur.shutdown, daemon=True).start()
         else:
             self._json(404, {"ok": False, "error": "Introuvable."})
 
