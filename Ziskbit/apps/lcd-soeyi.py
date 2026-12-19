@@ -89,7 +89,8 @@ _stop = threading.Event()
 _fil = None
 _verrou_relance = threading.Lock()
 _verrou_etat = threading.Lock()
-_etat = {"connecte": False, "ecriture_ok": True, "derniere": "", "mesures": {}, "config": dict(CONFIG_DEFAUT)}
+_etat = {"connecte": False, "ecriture_ok": True, "derniere": "", "mesures": {},
+         "config": dict(CONFIG_DEFAUT), "demo_valeur": 0}
 
 
 def ecrire_log(message: str) -> None:
@@ -491,6 +492,7 @@ def etat() -> dict:
             "derniere": _etat["derniere"],
             "mesures": dict(_etat["mesures"]),
             "config": dict(_etat["config"]),
+            "demo_valeur": _etat["demo_valeur"],
         }
 
 
@@ -512,24 +514,33 @@ def _boucle() -> None:
             if config.get("test_jusqua", 0) > maintenant:
                 trame = construire_trame_test()
             else:
-                if mesures is None or maintenant >= prochaine_mesure:
-                    mesures = lire_mesures()
-                    prochaine_mesure = maintenant + config["intervalle_mesures"]
-                mesures["heure"] = int(time.strftime("%H%M"))  # ex. 17:15 → 1715
-                config_trame = config
-                mesures_trame = mesures
                 if config.get("demo_quatre"):
                     # Animation décorative : la zone 4 chiffres compte de 1 à
-                    # 9999 puis redescend, à chaque passage de boucle.
+                    # 9999 puis redescend, au plus vite que l'écran suit.
+                    # Pas de relevé ici : lire_mesures() bloque ~0,8 s
+                    # (nvidia-smi + WMI) et briderait le défilement ; les
+                    # autres zones gardent leurs dernières valeurs pendant
+                    # l'animation et reprennent dès qu'elle s'arrête.
+                    if mesures is None:
+                        mesures = lire_mesures()
                     demo_valeur += demo_sens
                     if demo_valeur >= 9999:
                         demo_sens = -1
                     elif demo_valeur <= 1:
                         demo_sens = 1
+                    mesures["heure"] = int(time.strftime("%H%M"))
                     mesures_trame = dict(mesures)
                     mesures_trame["_demo_quatre"] = demo_valeur
                     config_trame = dict(config)
                     config_trame["quatre"] = "_demo_quatre"
+                    _maj_etat(demo_valeur=demo_valeur)
+                else:
+                    if mesures is None or maintenant >= prochaine_mesure:
+                        mesures = lire_mesures()
+                        prochaine_mesure = maintenant + config["intervalle_mesures"]
+                    mesures["heure"] = int(time.strftime("%H%M"))  # ex. 17:15 → 1715
+                    mesures_trame = mesures
+                    config_trame = config
                 trame = construire_trame(mesures_trame, config_trame)
             _maj_etat(config={k: config[k] for k in
                               ("actif", "haut", "quatre", "bas", "intervalle_mesures",
@@ -563,9 +574,9 @@ def _boucle() -> None:
         except Exception as exc:
             ecrire_log(f"Erreur boucle écran : {exc}")
         if config.get("demo_quatre"):
-            # Animation décorative : nouvelle trame à chaque passage, au plus
-            # vite que l'écran suit (≈ 100 pas/s).
-            _stop.wait(0.01)
+            # Animation décorative : écrire en continu, au plus vite que le
+            # WriteFile synchrone le permet (~60 trames/s sur ce périphérique).
+            _stop.wait(0.001)
         else:
             # L'attente s'adapte à la vitesse choissie : sans cela, la boucle
             # d'attente de 2 s plafonnerait la fréquence de mesure à 2 s.
