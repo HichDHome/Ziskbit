@@ -83,7 +83,7 @@ SOURCES_4_CHIFFRES = {
     "heure": "Heure (HH:MM)",
 }
 CONFIG_DEFAUT = {"actif": True, "haut": "cpu_temp", "quatre": "cpu_mhz", "bas": "gpu_temp",
-                 "intervalle_mesures": INTERVALLE_MESURES}
+                 "intervalle_mesures": INTERVALLE_MESURES, "demo_quatre": False}
 
 _stop = threading.Event()
 _fil = None
@@ -501,6 +501,8 @@ def _boucle() -> None:
     prochaine_mesure = 0.0
     echecs = 0
     derniere_trame = None
+    demo_valeur = 1
+    demo_sens = 1
     while not _stop.is_set():
         try:
             maintenant = time.time()
@@ -514,9 +516,24 @@ def _boucle() -> None:
                     mesures = lire_mesures()
                     prochaine_mesure = maintenant + config["intervalle_mesures"]
                 mesures["heure"] = int(time.strftime("%H%M"))  # ex. 17:15 → 1715
-                trame = construire_trame(mesures, config)
+                config_trame = config
+                mesures_trame = mesures
+                if config.get("demo_quatre"):
+                    # Animation décorative : la zone 4 chiffres compte de 1 à
+                    # 9999 puis redescend, à chaque passage de boucle.
+                    demo_valeur += demo_sens
+                    if demo_valeur >= 9999:
+                        demo_sens = -1
+                    elif demo_valeur <= 1:
+                        demo_sens = 1
+                    mesures_trame = dict(mesures)
+                    mesures_trame["_demo_quatre"] = demo_valeur
+                    config_trame = dict(config)
+                    config_trame["quatre"] = "_demo_quatre"
+                trame = construire_trame(mesures_trame, config_trame)
             _maj_etat(config={k: config[k] for k in
-                              ("actif", "haut", "quatre", "bas", "intervalle_mesures")})
+                              ("actif", "haut", "quatre", "bas", "intervalle_mesures",
+                               "demo_quatre")})
             if mesures:
                 _maj_etat(mesures=mesures)
             if handle is None:
@@ -545,9 +562,14 @@ def _boucle() -> None:
                 ecrire_log("Aucune mesure disponible (ni Core Temp ni nvidia-smi).")
         except Exception as exc:
             ecrire_log(f"Erreur boucle écran : {exc}")
-        # L'attente s'adapte à la vitesse choissie : sans cela, la boucle
-        # d'attente de 2 s plafonnerait la fréquence de mesure à 2 s.
-        _stop.wait(max(0.1, min(INTERVALLE_ECRITURE, config["intervalle_mesures"] / 2)))
+        if config.get("demo_quatre"):
+            # Animation décorative : nouvelle trame à chaque passage, au plus
+            # vite que l'écran suit (≈ 100 pas/s).
+            _stop.wait(0.01)
+        else:
+            # L'attente s'adapte à la vitesse choissie : sans cela, la boucle
+            # d'attente de 2 s plafonnerait la fréquence de mesure à 2 s.
+            _stop.wait(max(0.1, min(INTERVALLE_ECRITURE, config["intervalle_mesures"] / 2)))
     fermer_peripherique(handle)
 
 

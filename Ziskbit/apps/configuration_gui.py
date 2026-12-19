@@ -549,6 +549,9 @@ class Parametres:
         self.case_boitier_actif = tk.BooleanVar(value=bool(config.get("actif", True)))
         ttk.Checkbutton(carte.content, text="Écran activé (sinon toutes les zones affichent 0)",
                         variable=self.case_boitier_actif).pack(anchor="w", pady=(0, 2))
+        self.case_boitier_demo = tk.BooleanVar(value=bool(config.get("demo_quatre", False)))
+        ttk.Checkbutton(carte.content, text="Animation décorative (4 chiffres : 1 → 9999 puis inverse, au plus vite)",
+                        variable=self.case_boitier_demo).pack(anchor="w", pady=(0, 2))
 
         zone_valeurs = {}
         for texte, cle, var_nom, sources, defaut in (
@@ -608,6 +611,7 @@ class Parametres:
             data["actif"] = bool(self.case_boitier_actif.get())
             data["intervalle_mesures"] = correspondances_vitesse.get(
                 self.var_boitier_vitesse.get(), 10.0)
+            data["demo_quatre"] = bool(self.case_boitier_demo.get())
             for cle, var in (("haut", self.var_boitier_haut),
                              ("quatre", self.var_boitier_quatre),
                              ("bas", self.var_boitier_bas)):

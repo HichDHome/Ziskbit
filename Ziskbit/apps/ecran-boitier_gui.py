@@ -123,6 +123,10 @@ class OutilEcran:
         ttk.Checkbutton(panneau, text="Écran activé (sinon toutes les zones affichent 0)",
                         variable=self.actif, command=self.enregistrer).pack(
             anchor="w", padx=14, pady=(8, 2))
+        self.demo = tk.BooleanVar(value=bool(self.config.get("demo_quatre", False)))
+        ttk.Checkbutton(panneau, text="Animation décorative (4 chiffres : 1 → 9999 puis inverse, au plus vite)",
+                        variable=self.demo, command=self.enregistrer).pack(
+            anchor="w", padx=14, pady=(2, 2))
 
         boutons = tk.Frame(panneau, bg=ui.CARTE)
         boutons.pack(fill="x", padx=14, pady=(10, 12))
@@ -148,6 +152,7 @@ class OutilEcran:
 
     def enregistrer(self) -> None:
         self.config["actif"] = bool(self.actif.get())
+        self.config["demo_quatre"] = bool(self.demo.get())
         try:
             enregistrer_config(self.config)
         except OSError as exc:
