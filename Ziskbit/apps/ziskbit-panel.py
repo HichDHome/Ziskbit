@@ -396,14 +396,17 @@ def boucle_midi():
         time.sleep(0.25)
 
 
-def attendre_affichage(h_event, racine, panneau):
-    """Attend le signal du menu tray du lanceur (clic sur « Panneau du
-    bureau » alors que le panneau tourne) et demande au panneau de
-    venir au premier plan."""
+def attendre_affichage(h_event, courant):
+    """Attend le signal du menu tray du lanceur et demande à la fenêtre
+    COURANTE de venir au premier plan (reconstruite à chaque changement
+    de thème)."""
     kernel32 = ctypes.windll.kernel32
     while True:
         kernel32.WaitForSingleObject(h_event, 0xFFFFFFFF)  # INFINITE
-        racine.after(0, panneau.afficher_au_premier_plan)
+        racine = courant.get("racine")
+        panneau = courant.get("panneau")
+        if racine is not None and panneau is not None:
+            racine.after(0, panneau.afficher_au_premier_plan)
 
 
 # --- Dessin -------------------------------------------------------------
@@ -1823,6 +1826,7 @@ class Panneau:
     def __init__(self, racine, essai_au_dessus=False):
         self.essai_au_dessus = essai_au_dessus
         self._au_dessus_temporaire = False
+        self.redemarrer = False
         self.racine = racine
         try:
             cfg = json.loads(FICHIER_CONFIG.read_text(encoding="utf-8"))
@@ -2910,8 +2914,9 @@ class Panneau:
             pass
 
     def _basculer_theme(self):
-        """Bascule jour / nuit : sauvegarde le choix et relance le panneau
-        avec la nouvelle palette."""
+        """Bascule jour / nuit : sauvegarde le choix puis demande la
+        reconstruction de la fenêtre dans le MÊME processus (pas de
+        double instance, pas de conflit de mutex)."""
         nouveau = "jour" if self.theme == "nuit" else "nuit"
         try:
             cfg = json.loads(FICHIER_CONFIG.read_text(encoding="utf-8"))
@@ -2922,8 +2927,7 @@ class Panneau:
             FICHIER_CONFIG.write_text(json.dumps(cfg), encoding="utf-8")
         except OSError:
             pass
-        subprocess.Popen([sys.executable, str(Path(__file__).resolve())]
-                         + sys.argv[1:])
+        self.redemarrer = True
         self.racine.destroy()
 
     def _hwnd(self):
@@ -3134,21 +3138,28 @@ def main():
         ctypes.windll.shcore.SetProcessDpiAwareness(1)
     except Exception:
         pass
-    racine = tk.Tk()
-    panneau = Panneau(racine, essai_au_dessus=essai_au_dessus)
     # Événement partagé avec le menu tray du lanceur : « Panneau du
     # bureau » y fait venir le widget au premier plan à la demande.
     h_affichage = ctypes.windll.kernel32.CreateEventW(
         None, False, False, "Local\\ZiskbitPanelAfficher")
+    courant = {}          # fenêtre courante (reconstruite au changement de thème)
     if h_affichage:
         threading.Thread(target=attendre_affichage,
-                         args=(h_affichage, racine, panneau), daemon=True).start()
-    if essai_au_dessus:
-        racine.attributes("-topmost", True)
-        racine.after(400, panneau._appliquer_alpha)
+                         args=(h_affichage, courant), daemon=True).start()
     threading.Thread(target=boucle_mesures, daemon=True).start()
     threading.Thread(target=boucle_midi, daemon=True).start()
-    racine.mainloop()
+    while True:
+        racine = tk.Tk()
+        panneau = Panneau(racine, essai_au_dessus=essai_au_dessus)
+        courant["racine"] = racine
+        courant["panneau"] = panneau
+        if essai_au_dessus:
+            racine.attributes("-topmost", True)
+            racine.after(400, panneau._appliquer_alpha)
+        racine.mainloop()
+        if not getattr(panneau, "redemarrer", False):
+            break
+        journaliser("Redémarrage du panneau (changement de thème).")
     journaliser("Panneau fermé.")
     return 0
 
