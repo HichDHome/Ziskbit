@@ -479,6 +479,7 @@ def _boucle() -> None:
     mesures = None
     prochaine_mesure = 0.0
     echecs = 0
+    derniere_trame = None
     while not _stop.is_set():
         try:
             maintenant = time.time()
@@ -500,18 +501,24 @@ def _boucle() -> None:
                 handle = ouvrir_peripherique()
                 _maj_etat(connecte=bool(handle))
                 if handle:
+                    derniere_trame = None  # forcer une écriture sur le nouveau périphérique
                     ecrire_log("Écran du boîtier connecté (VID 0x5131, PID 0x2007).")
             if handle is not None:
-                if ecrire_trame(handle, trame):
-                    echecs = 0
-                    _maj_etat(ecriture_ok=True, derniere=time.strftime("%H:%M:%S"))
-                else:
-                    echecs += 1
-                    _maj_etat(ecriture_ok=False)
-                    if echecs >= 3:
-                        fermer_peripherique(handle)
-                        handle = None
-                        ecrire_log("Écritures en échec : reconnexion prévue.")
+                # N'écrire que si le contenu a changé : réécrire une trame
+                # identique fait clignoter le LCD sans raison.
+                if trame != derniere_trame:
+                    if ecrire_trame(handle, trame):
+                        derniere_trame = trame
+                        echecs = 0
+                        _maj_etat(ecriture_ok=True, derniere=time.strftime("%H:%M:%S"))
+                    else:
+                        echecs += 1
+                        _maj_etat(ecriture_ok=False)
+                        if echecs >= 3:
+                            fermer_peripherique(handle)
+                            handle = None
+                            derniere_trame = None
+                            ecrire_log("Écritures en échec : reconnexion prévue.")
             elif mesures and mesures["cpu_temp"] < 0 and mesures["gpu_temp"] < 0:
                 ecrire_log("Aucune mesure disponible (ni Core Temp ni nvidia-smi).")
         except Exception as exc:
