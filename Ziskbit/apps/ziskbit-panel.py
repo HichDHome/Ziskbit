@@ -35,7 +35,7 @@ from pathlib import Path
 
 import psutil
 import tkinter as tk
-from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter, ImageOps, ImageTk
+from PIL import Image, ImageChops, ImageColor, ImageDraw, ImageEnhance, ImageFilter, ImageOps, ImageTk
 
 sys.path.insert(0, str(Path(__file__).parent))
 
@@ -421,7 +421,7 @@ class Jauge:
             font=("Segoe UI", 10), fill=MUTED)
 
     def _rendre(self, valeur, couleur):
-        """Dessine l'anneau à 4x puis réduit (antialiasing)."""
+        """Anneau en dégradé avec lueur douce, rendu PIL 4x antialiasé."""
         ech = self.SUR_ECHANTILLONNAGE
         cote = self.cote * ech
         img = Image.new("RGBA", (cote, cote), (0, 0, 0, 0))
@@ -432,9 +432,22 @@ class Jauge:
         dessin.arc(boite, self.ANGLE_DEBUT, fin,
                    fill=LINE, width=self.LARGEUR_TRAIT * ech)
         if valeur > 0:
-            dessin.arc(boite, self.ANGLE_DEBUT,
-                       self.ANGLE_DEBUT + max(1.0, self.AMPLITUDE * valeur / 100.0),
-                       fill=couleur, width=self.LARGEUR_TRAIT * ech)
+            c1 = ImageColor.getrgb(couleur)
+            c2 = (154, 107, 255) if couleur == ACCENT else (240, 147, 127)
+            angle_fin = self.ANGLE_DEBUT + max(
+                1.0, self.AMPLITUDE * valeur / 100.0)
+            # lueur : arc large et translucide sous le trait
+            dessin.arc(boite, self.ANGLE_DEBUT, angle_fin,
+                       fill=c1 + (46,), width=(self.LARGEUR_TRAIT + 5) * ech)
+            # trait en dégradé, segment par segment
+            segments = 48
+            for i in range(segments):
+                a0 = self.ANGLE_DEBUT + (angle_fin - self.ANGLE_DEBUT) * i / segments
+                a1 = self.ANGLE_DEBUT + (angle_fin - self.ANGLE_DEBUT) * (i + 1) / segments + 0.6
+                t = i / max(1, segments - 1)
+                c = tuple(int(c1[k] * (1 - t) + c2[k] * t) for k in range(3))
+                dessin.arc(boite, a0, a1, fill=c + (255,),
+                           width=self.LARGEUR_TRAIT * ech)
         img = img.resize((self.cote, self.cote), Image.LANCZOS)
         self.derniere_image = ImageTk.PhotoImage(img)
         self.canvas.itemconfigure(self.id_anneau, image=self.derniere_image)
@@ -1789,8 +1802,7 @@ class Panneau:
                                 bg=TRANSPARENCE, highlightthickness=0)
         self.canvas.pack()
 
-        arrondi(self.canvas, 2, 2, LARGEUR - 2, HAUTEUR - 2, 24,
-                fill=PANEL, outline=LINE)
+        self._fond_degrade()
 
         # Horloge + date
         self.id_heure = self.canvas.create_text(
@@ -1836,8 +1848,10 @@ class Panneau:
                 ids["bouton"] = self.canvas.create_oval(
                     x + 64, 238, x + 76, 250, fill="#ffffff", outline=LINE)
                 cibles += [ids["piste"], ids["bouton"]]
+            ids["point"] = self.canvas.create_oval(
+                x + 8, 259, x + 14, 265, fill=MUTED, outline="")
             ids["statut"] = self.canvas.create_text(
-                x + 8, 262, anchor="w", text="",
+                x + 18, 262, anchor="w", text="",
                 font=("Segoe UI", 8), fill=MUTED)
             cibles.append(ids["statut"])
             self.bandeau_ids[cle] = ids
@@ -1888,6 +1902,41 @@ class Panneau:
         racine.after(1000, self._tick_seconde)
 
     # --- jalon 3 : cartes -------------------------------------------------
+    def _fond_degrade(self):
+        """Fond du panneau : dégradé vertical très clair + halos de couleur
+        doux dans les coins, coins arrondis (le pourtour reste transparent
+        via la couleur-clé de la fenêtre)."""
+        w, h = LARGEUR, HAUTEUR
+        grad = Image.linear_gradient("L").resize((w, h))
+        img = ImageOps.colorize(grad, black="#edf0ff", white="#ffffff"
+                                ).convert("RGBA")
+        def halo(cx, cy, r, couleur, alpha):
+            couche = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+            d = ImageDraw.Draw(couche)
+            for i in range(r, 0, -4):
+                a = int(alpha * (1 - i / r) ** 2)
+                d.ellipse((cx - i, cy - i, cx + i, cy + i),
+                          fill=couleur + (a,))
+            img.alpha_composite(couche)
+        halo(60, 40, 340, (88, 104, 245), 40)
+        halo(w - 40, h - 60, 400, (46, 158, 107), 28)
+        masque = Image.new("L", (w, h), 0)
+        ImageDraw.Draw(masque).rounded_rectangle(
+            (2, 2, w - 3, h - 3), 24, fill=255)
+        img.putalpha(ImageChops.multiply(img.getchannel("A"), masque))
+        self._image_fond = ImageTk.PhotoImage(img)   # référence anti-GC
+        self.canvas.create_image(0, 0, anchor="nw", image=self._image_fond)
+
+    def _carte(self, x1, y1, x2, y2, rayon=24):
+        """Carte blanche avec ombre douce : deux liserés décalés vers le
+        bas simulent une ombre floue sous la carte."""
+        arrondi(self.canvas, x1, y1 + 5, x2, y2 + 5, rayon,
+                fill="#e7eaf5", outline="")
+        arrondi(self.canvas, x1, y1 + 2, x2, y2 + 2, rayon,
+                fill="#f0f2fa", outline="")
+        return arrondi(self.canvas, x1, y1, x2, y2, rayon,
+                       fill=PANEL, outline=LINE)
+
     XL, XR = 28, 392           # colonnes gauche / droite (comme le skin)
     FOND_TUILE = (232, 236, 253, 255)      # fond des tuiles PIL (#e8ecfd)
     ENCRE = (88, 104, 245, 255)            # encre des pictos PIL (ACCENT)
@@ -2028,8 +2077,7 @@ class Panneau:
 
     def _carte_eclairage(self):
         y = self.Y1
-        arrondi(self.canvas, self.XL, y, self.XL + 340, y + 132, 24,
-                fill=PANEL, outline=LINE)
+        self._carte(self.XL, y, self.XL + 340, y + 132)
         self._icone_animee(self.XL + 17, y + 18, "eclairage")
         self._titre_carte(self.XL, y, "Éclairage",
                           "Lampes, pièces, couleurs et scènes")
@@ -2038,8 +2086,7 @@ class Panneau:
 
     def _carte_climat(self):
         y = self.Y1
-        arrondi(self.canvas, self.XR, y, self.XR + 340, y + 132, 24,
-                fill=PANEL, outline=LINE)
+        self._carte(self.XR, y, self.XR + 340, y + 132)
         self._icone_animee(self.XR + 17, y + 18, "climat")
         self._titre_carte(self.XR, y, "Climatisation",
                           "Splits Daikin et programmes ONECTA")
@@ -2048,8 +2095,7 @@ class Panneau:
 
     def _carte_camera(self):
         y = self.Y1 + 152
-        arrondi(self.canvas, self.XL, y, self.XL + 340, y + 132, 24,
-                fill=PANEL, outline=LINE)
+        self._carte(self.XL, y, self.XL + 340, y + 132)
         self._icone_animee(self.XL + 17, y + 18, "camera")
         self._titre_carte(self.XL, y, "Caméra IP",
                           "Flux local sécurisé, lecture VLC")
@@ -2058,8 +2104,7 @@ class Panneau:
 
     def _carte_lanceur(self):
         y = self.Y1 + 152
-        arrondi(self.canvas, self.XR, y, self.XR + 340, y + 132, 24,
-                fill=PANEL, outline=LINE)
+        self._carte(self.XR, y, self.XR + 340, y + 132)
         self._icone_animee(self.XR + 17, y + 18, "lanceur")
         self._titre_carte(self.XR, y, "Lanceur",
                           "Disquettes, NFC, QR code et générateur")
@@ -2072,8 +2117,7 @@ class Panneau:
 
     def _carte_c411(self):
         y = self.Y1 + 304
-        arrondi(self.canvas, self.XL, y, self.XL + 340, y + 148, 24,
-                fill=PANEL, outline=LINE)
+        self._carte(self.XL, y, self.XL + 340, y + 148)
         self._icone_animee(self.XL + 17, y + 18, "c411")
         self._titre_carte(self.XL, y, "Surveillance C411",
                           "qBittorrent, ratio, filtres et favoris")
@@ -2096,8 +2140,7 @@ class Panneau:
     def _carte_midi(self):
         y = self.Y1 + 468
         x = self.XL
-        arrondi(self.canvas, x, y, x + 340, y + 320, 24,
-                fill=PANEL, outline=LINE)
+        self._carte(x, y, x + 340, y + 320)
         # Interface photoréaliste plein cadre : le panneau M-Audio occupe
         # la carte de haut en bas — knobs, faders, boutons.
         self.id_fond_midi = None
@@ -2209,8 +2252,7 @@ class Panneau:
     def _carte_stockage(self):
         y = self.Y1 + 304
         x = self.XR
-        ids_carte = [arrondi(self.canvas, x, y, x + 340, y + 258, 24,
-                             fill=PANEL, outline=LINE)]
+        ids_carte = [self._carte(x, y, x + 340, y + 258)]
         self._icone_animee(x + 17, y + 18, "reseau")
         self._titre_carte(x, y, "Gestion réseau", "Disques réseau et locaux")
         self._icone_telephone(x + 235, y + 18,
@@ -2226,8 +2268,7 @@ class Panneau:
 
     def _carte_fiches(self):
         y = self.Y1 + 582
-        arrondi(self.canvas, self.XR, y, self.XR + 340, y + 132, 24,
-                fill=PANEL, outline=LINE)
+        self._carte(self.XR, y, self.XR + 340, y + 132)
         self._icone_animee(self.XR + 17, y + 18, "fiches")
         self._titre_carte(self.XR, y, "Fiches-révision",
                           "Wikipédia — fiches de révision")
@@ -2827,6 +2868,7 @@ class Panneau:
             else:
                 statut, coul = ("Arrêté" if service else "Inactif"), DANGER
             self.canvas.itemconfigure(ids["statut"], text=statut, fill=coul)
+            self.canvas.itemconfigure(ids["point"], fill=coul)
         with ETAT.verrou:
             ram_services, ram_t = ETAT.ram_services, ETAT.ram_services_t
         if time.time() - ram_t > 5:
