@@ -571,7 +571,8 @@ class Parametres:
             valeur.pack(side="left", padx=(12, 0))
             zone_valeurs[cle] = valeur
 
-        vitesse_presets = (("Rapide (3 s)", 3.0), ("Normal (5 s)", 5.0),
+        vitesse_presets = (("Rapide (500 ms)", 0.5), ("Rapide (1 s)", 1.0),
+                           ("Normal (3 s)", 3.0), ("Normal (5 s)", 5.0),
                            ("Calme (10 s)", 10.0), ("Très calme (20 s)", 20.0))
         try:
             intervalle_actuel = float(config.get("intervalle_mesures", 10.0))

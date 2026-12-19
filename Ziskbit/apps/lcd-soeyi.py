@@ -46,10 +46,12 @@ INTERVALLE_MESURES = 10.0
 # Vitesse de rafraîchissement choissifiable dans l'interface : bornée pour
 # que l'écran supporte le rythme sans clignoter (l'écriture n'a de toute
 # façon lieu que si la trame change).
-INTERVALLE_MIN = 3.0
+INTERVALLE_MIN = 0.5
 INTERVALLE_MAX = 60.0
 VITESSE_PRESETS = (
-    ("Rapide (3 s)", INTERVALLE_MIN),
+    ("Rapide (500 ms)", INTERVALLE_MIN),
+    ("Rapide (1 s)", 1.0),
+    ("Normal (3 s)", 3.0),
     ("Normal (5 s)", 5.0),
     ("Calme (10 s)", INTERVALLE_MESURES),
     ("Très calme (20 s)", 20.0),
@@ -495,6 +497,7 @@ def etat() -> dict:
 def _boucle() -> None:
     handle = None
     mesures = None
+    config = dict(CONFIG_DEFAUT)
     prochaine_mesure = 0.0
     echecs = 0
     derniere_trame = None
@@ -542,7 +545,9 @@ def _boucle() -> None:
                 ecrire_log("Aucune mesure disponible (ni Core Temp ni nvidia-smi).")
         except Exception as exc:
             ecrire_log(f"Erreur boucle écran : {exc}")
-        _stop.wait(INTERVALLE_ECRITURE)
+        # L'attente s'adapte à la vitesse choissie : sans cela, la boucle
+        # d'attente de 2 s plafonnerait la fréquence de mesure à 2 s.
+        _stop.wait(max(0.1, min(INTERVALLE_ECRITURE, config["intervalle_mesures"] / 2)))
     fermer_peripherique(handle)
 
 
