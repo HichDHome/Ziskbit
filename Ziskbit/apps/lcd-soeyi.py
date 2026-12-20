@@ -533,6 +533,7 @@ def _boucle() -> None:
     minuteur_fin_debut = None
     minuteur_duree = 0.0
     minuteur_debut = 0.0
+    minuteur_zero = 0.0
     thread_mesures = None
     while not _stop.is_set():
         try:
@@ -551,6 +552,15 @@ def _boucle() -> None:
                 if thread_mesures is not None:
                     _arret_mesures_fond.set()
                     thread_mesures = None
+                # Calage de l'affichage sur minuteur_zero : si le minuteur
+                # vient d'être lancé (quelques secondes), la première trame
+                # affichée doit montrer 9999, pas un compte déjà entamé par
+                # le délai entre le clic et la première écriture. Un minuteur
+                # en cours (redémarrage du service) garde sa valeur réelle.
+                if minuteur_duree and 0 <= maintenant - minuteur_debut < 5:
+                    minuteur_zero = maintenant
+                else:
+                    minuteur_zero = minuteur_debut
                 if not minuteur_duree:
                     _maj_etat(minuteur={"actif": False, "reste": 0, "duree": 0})
             if config.get("test_jusqua", 0) > maintenant:
@@ -572,7 +582,7 @@ def _boucle() -> None:
                     elif mesures is None:
                         mesures = {"cpu_mhz": 0, "cpu_w": 0, "gpu_w": 0}
                     duree = minuteur_duree
-                    t = maintenant - minuteur_debut
+                    t = maintenant - minuteur_zero
                     _maj_etat(minuteur={"actif": True, "reste": max(0.0, duree - t),
                                         "duree": duree})
                     valeur = None
