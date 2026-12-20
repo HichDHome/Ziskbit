@@ -303,20 +303,21 @@ def _boucle(surc):
         Mesure le texte avec Pillow (police Segoe UI bold) pour déterminer
         où couper. Retourne une liste de 1 ou 2 chaînes.
         """
-        from PIL import ImageFont
+        from tkinter import font as tkfont
         titre = (titre or "").strip()
         if not titre:
             return [""]
+        # Mesurer avec la police Tk elle-même : Pillow mesure en pixels alors
+        # que Tk dessine en points, ce qui sous-estimait la largeur et
+        # tronquait les lignes à l'écran.
         try:
-            font = ImageFont.truetype("segoeui.ttf", int(taille_police * s))
-            font_bold = ImageFont.truetype("segoeuib.ttf", int(taille_police * s))
+            font_bold = tkfont.Font(family="Segoe UI", size=int(taille_police),
+                                    weight="bold")
         except Exception:
-            font = ImageFont.load_default()
-            font_bold = font
+            font_bold = tkfont.Font(size=int(taille_police), weight="bold")
 
         def mesure(texte):
-            bbox = font_bold.getbbox(texte)
-            return bbox[2] - bbox[0]
+            return font_bold.measure(texte)
 
         # Si le texte tient sur une ligne, on s'arrête là.
         if mesure(titre) <= largeur_max:
@@ -389,7 +390,7 @@ def _boucle(surc):
         s = cfg["echelle"]
         # Hauteur dynamique : une ligne de texte supplémentaire ajoute ~22*s px.
         H = int(H_BASE * s) + (nb_lignes - 1) * int(22 * s)
-        L = int(L_BASE * s)
+        L = etat.get("largeur") or int(L_BASE * s)
         ec_w = root.winfo_screenwidth()
         ec_h = root.winfo_screenheight()
         pos = etat.get("position", "bas")
@@ -419,10 +420,21 @@ def _boucle(surc):
         taille_police = max(8, int(16 * s))
         tx = int(100 * s)
         L_base = int(L_BASE * s)
+        marge_droite = int(20 * s)
         # Largeur disponible pour le texte : de tx jusqu'à la marge droite.
-        largeur_max = L_base - tx - int(20 * s)
+        largeur_max = L_base - tx - marge_droite
         lignes_titre = _wrapper_texte(etat["titre"], taille_police,
                                       largeur_max, 1.0)
+        # Si le titre a encore besoin d'une ellipse (mot très long), élargis
+        # la pastille jusqu'à 85 % de l'écran pour afficher le texte entier.
+        L_max = int(root.winfo_screenwidth() * 0.85)
+        largeur_max_abs = L_max - tx - marge_droite
+        while (any(l.endswith("…") for l in lignes_titre)
+               and largeur_max < largeur_max_abs):
+            largeur_max = min(largeur_max_abs, largeur_max + int(60 * s))
+            lignes_titre = _wrapper_texte(etat["titre"], taille_police,
+                                          largeur_max, 1.0)
+        etat["largeur"] = min(L_max, max(L_base, tx + largeur_max + marge_droite))
         nb_lignes = len([l for l in lignes_titre if l])
         nb_lignes = max(1, min(2, nb_lignes))
         etat["lignes_titre"] = lignes_titre
@@ -527,7 +539,7 @@ def _boucle(surc):
         from PIL import Image, ImageDraw
         s = cfg["echelle"]
         nb_lignes = etat.get("nb_lignes", 1)
-        L = int(L_BASE * s)
+        L = etat.get("largeur") or int(L_BASE * s)
         H = int(H_BASE * s) + (nb_lignes - 1) * int(22 * s)
         img = etat["img_ss"]
         if img is None:
