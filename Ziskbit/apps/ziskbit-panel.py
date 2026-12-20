@@ -94,7 +94,7 @@ def _appliquer_theme(nom):
 
 
 LARGEUR = 760
-HAUTEUR = 1240
+HAUTEUR = 1300
 
 DOSSIER_CONFIG = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "Ziskbit"
 FICHIER_CONFIG = DOSSIER_CONFIG / "ziskbit-panel.json"
@@ -111,16 +111,21 @@ DOSSIER_ICONES = _trouver_icones()
 URL_SYSTEME = "http://127.0.0.1:8415/systeme"
 URL_SANTE = "http://127.0.0.1:8420/sante"
 URL_ETAT = "http://127.0.0.1:8420/etat"
-# Bandeau : (clé, nom affiché, service supervisé ou None).
-# Lanceur et C411 ont une bascule On/Off ; celle du Lanceur agit sur sa carte.
+# Bandeau : (clé, nom affiché, service supervisé ou None, carte associée ou None).
+# Les cartes sans service ont une bascule d'affichage ; les cartes de service
+# suivent aussi l'état du service. NFC et Téléphone restent des services seuls.
 ITEMS_BANDEAU = (
-    ("lanceur", "Lanceur", None),
-    ("reseau", "Réseau", "stockage"),
-    ("midi", "MIDI", "midi"),
-    ("nfc", "NFC", "nfc"),
-    ("c411", "C411", None),
-    ("camera", "Caméra", "camera"),
-    ("telephone", "Téléphone", "telephone"),
+    ("lanceur", "Lanceur", None, "lanceur"),
+    ("reseau", "Réseau", "stockage", "stockage"),
+    ("midi", "MIDI", "midi", "midi"),
+    ("nfc", "NFC", "nfc", None),
+    ("c411", "C411", None, "c411"),
+    ("camera", "Caméra", "camera", "camera"),
+    ("telephone", "Téléphone", "telephone", None),
+    ("eclairage", "Éclairage", None, "eclairage"),
+    ("climat", "Climat", None, "climat"),
+    ("fiches", "Fiches", None, "fiches"),
+    ("minuteur", "Minuteur", "monitoring_lcd", "minuteur"),
 )
 URL_METEO = "http://127.0.0.1:8415/meteo"
 URL_STOCKAGE = "http://127.0.0.1:8415/stockage"
@@ -1986,38 +1991,40 @@ class Panneau:
         self.jauge_ram = Jauge(self.canvas, 380, 166, "RAM")
         self.jauge_gpu = Jauge(self.canvas, 570, 166, "GPU")
 
-        # Bandeau : tuiles services. Les services supervisés, C411 et le
-        # Lanceur ont leur bascule ; celle du Lanceur agit sur sa carte.
+        # Bandeau : deux rangées de tuiles. Chaque carte a sa bascule ;
+        # les services sans carte (NFC, Téléphone) conservent la leur.
         self.bandeau_ids = {}
         self._bascule_en_cours = False
-        for i, (cle, nom, service) in enumerate(ITEMS_BANDEAU):
-            x = 34 + i * 102
-            ids = {"cle": cle, "service": service, "x": x}
-            ids["fond"] = arrondi(self.canvas, x, 226, x + 96, 278, 14,
+        for i, (cle, nom, service, carte) in enumerate(ITEMS_BANDEAU):
+            rangee, colonne = divmod(i, 6)
+            x = 34 + colonne * 102
+            y = 226 + rangee * 60
+            ids = {"cle": cle, "service": service, "carte": carte, "x": x}
+            ids["fond"] = arrondi(self.canvas, x, y, x + 96, y + 52, 14,
                                   fill=BG, outline=LINE)
             ids["nom"] = self.canvas.create_text(
-                x + 48, 242, text=nom,
+                x + 48, y + 16, text=nom,
                 font=("Segoe UI Semibold", 9), fill=TEXT)
             cibles = [ids["fond"], ids["nom"]]
-            if service or cle in ("c411", "lanceur"):
+            if service or carte:
                 # Bouton play/stop à la place de l'interrupteur :
-                # ▶ démarrer, ■ arrêter (toute la pastille est cliquable).
+                # ▶ démarrer/afficher, ■ arrêter/masquer.
                 ids["action"] = self.canvas.create_text(
-                    x + 80, 262, text="▶", font=("Segoe UI", 9), fill=MUTED)
+                    x + 80, y + 36, text="▶", font=("Segoe UI", 9), fill=MUTED)
                 cibles.append(ids["action"])
             ids["point"] = self.canvas.create_oval(
-                x + 10, 259, x + 16, 265, fill=MUTED, outline="")
+                x + 10, y + 33, x + 16, y + 39, fill=MUTED, outline="")
             ids["statut"] = self.canvas.create_text(
-                x + 20, 262, anchor="w", text="",
+                x + 20, y + 36, anchor="w", text="",
                 font=("Segoe UI", 8), fill=MUTED)
             cibles.append(ids["statut"])
             self.bandeau_ids[cle] = ids
-            if service:
-                self._cible(cibles, lambda s=service: self._basculer_item(s))
-            elif cle == "c411":
+            if cle == "c411":
                 self._cible(cibles, self._basculer_c411)
-            elif cle == "lanceur":
-                self._cible(cibles, self._basculer_carte_lanceur)
+            elif service:
+                self._cible(cibles, lambda s=service: self._basculer_item(s))
+            elif carte:
+                self._cible(cibles, lambda c=carte: self._basculer_carte(c))
 
         # Accès unique aux Paramètres (remplace la rangée d'outils
         # rapides : tout le reste vit dans la fenêtre Paramètres).
@@ -2248,11 +2255,10 @@ class Panneau:
     XL, XR = 28, 392           # colonnes gauche / droite (comme le skin)
     FOND_TUILE = (232, 236, 253, 255)      # fond des tuiles PIL (#e8ecfd)
     ENCRE = (88, 104, 245, 255)            # encre des pictos PIL (ACCENT)
-    Y1 = 304                   # haut de la grille (sous l'en-tête)
+    Y1 = 364                   # haut de la grille (sous les deux rangées du bandeau)
 
-    # Cartes masquées lorsque leur service est explicitement arrêté.
-    # Les autres cartes restent visibles : elles ne dépendent pas d'un
-    # service pilotable par le bandeau.
+    # Cartes dont la visibilité dépend aussi d'un service.
+    # Les autres cartes sont pilotées uniquement par leur préférence Visible.
     CARTE_SERVICE = {
         "camera": "camera",
         "c411": "c411",
@@ -2456,10 +2462,13 @@ class Panneau:
         return services, valides, c411_state
 
     def _carte_visible(self, nom, services, services_valides, c411_state):
+        # La case Visible peut masquer n'importe quelle carte. Pour une carte
+        # liée à un service, l'arrêt du service la masque également.
+        if not self.cartes_visibles.get(nom, True):
+            return False
         service = self.CARTE_SERVICE.get(nom)
         if service is None:
-            # Préférence manuelle pour les cartes sans service (dont Lanceur).
-            return self.cartes_visibles.get(nom, True)
+            return True
         if service == "c411":
             # None = état pas encore connu : on ne masque pas la carte.
             # La pause C411 compte comme un service désactivé.
@@ -3160,12 +3169,15 @@ class Panneau:
         except OSError as exc:
             journaliser("Échec ouverture Paramètres : %s" % exc)
 
-    def _basculer_carte_lanceur(self):
-        """Masque/affiche la carte Lanceur sans arrêter le lanceur."""
-        self.cartes_visibles["lanceur"] = not self.cartes_visibles.get(
-            "lanceur", True)
+    def _basculer_carte(self, nom):
+        """Masque/affiche une carte sans modifier son service."""
+        self.cartes_visibles[nom] = not self.cartes_visibles.get(nom, True)
         self._ecrire_cartes_config()
         self._reconstruire_grille_dynamique()
+
+    def _basculer_carte_lanceur(self):
+        """Compatibilité : bascule de la carte Lanceur."""
+        self._basculer_carte("lanceur")
 
     def _basculer_c411(self):
         """Inverse C411 sans bloquer l'interface ni redémarrer HTTP."""
@@ -3629,16 +3641,17 @@ class Panneau:
             c411_state = ETAT.c411_state
         for cle, ids in self.bandeau_ids.items():
             service = ids["service"]
+            carte = ids["carte"]
             if service:
                 on = services.get(service)
             elif cle == "c411":
                 on = (c411_state in c411_control.ETATS_ACTIFS
                       if c411_state is not None else None)
-            elif cle == "lanceur":
-                on = self.cartes_visibles.get("lanceur", True)
+            elif carte:
+                on = self.cartes_visibles.get(carte, True)
             else:
                 on = sante.get(cle)
-            if service or cle in ("c411", "lanceur"):
+            if service or carte:
                 self.canvas.itemconfigure(
                     ids["action"], text="■" if on else "▶",
                     fill=VERT if on else MUTED)
@@ -3647,11 +3660,12 @@ class Panneau:
             if on is None:
                 statut, coul = "—", MUTED
             elif on:
-                statut = "Visible" if cle == "lanceur" else "Actif"
+                statut = ("Visible" if carte and not service and cle != "c411"
+                          else "Actif")
                 coul = VERT
             elif cle == "c411" and c411_state in c411_control.ETATS_PAUSE:
                 statut, coul = "Pause", MUTED
-            elif cle == "lanceur":
+            elif carte and not service and cle != "c411":
                 statut, coul = "Masquée", MUTED
             else:
                 statut, coul = ("Arrêté" if (service or cle == "c411") else "Inactif"), DANGER

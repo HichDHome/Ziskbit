@@ -2292,8 +2292,13 @@ class Parametres:
         CARTE_VISIBILITE = [
             ("eclairage", "Éclairage"),
             ("climat", "Climatisation"),
+            ("camera", "Caméra IP"),
             ("lanceur", "Lanceur"),
+            ("c411", "Surveillance C411"),
+            ("midi", "MIDI"),
+            ("stockage", "Gestion réseau"),
             ("fiches", "Fiches-révision"),
+            ("minuteur", "Minuteur"),
         ]
         PORT_CONTROLE = 8420
 
@@ -2504,9 +2509,9 @@ class Parametres:
                 "write", lambda *_a, f=_sur_changement_carte: f())
 
         tk.Label(carte.content,
-                 text="Ces cases masquent ou affichent les cartes sans arrêter "
-                      "de service. La pastille Lanceur du panneau fait de même "
-                      "pour sa carte.",
+                 text="Ces cases masquent ou affichent les cartes sans arrêter de service. "
+                      "Pour une carte liée à un service, l'arrêt du service la masque aussi. "
+                      "La pastille Lanceur du bandeau fait de même pour sa carte.",
                  bg=PANEL, fg=MUTED, font=("Segoe UI", 8), wraplength=620,
                  justify="left").pack(anchor="w", pady=(4, 0))
 
