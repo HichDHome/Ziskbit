@@ -40,6 +40,9 @@ from PIL import Image, ImageChops, ImageColor, ImageDraw, ImageEnhance, ImageFil
 
 sys.path.insert(0, str(Path(__file__).parent))
 
+import c411_control
+import erreurs
+
 # --- Palette : identique aux volets (configuration_gui.py) --------------
 BG = "#eff1f7"
 PANEL = "#ffffff"
@@ -109,7 +112,7 @@ URL_SYSTEME = "http://127.0.0.1:8415/systeme"
 URL_SANTE = "http://127.0.0.1:8420/sante"
 URL_ETAT = "http://127.0.0.1:8420/etat"
 # Bandeau : (clé, nom affiché, service supervisé ou None).
-# Lanceur et C411 ne sont pas supervisés : pastille simple sans interrupteur.
+# Lanceur reste une pastille simple ; C411 a son propre interrupteur On/Off.
 ITEMS_BANDEAU = (
     ("lanceur", "Lanceur", None),
     ("reseau", "Réseau", "stockage"),
@@ -263,6 +266,9 @@ class Etat:
         self.meteo_cond = None
         self.disques = []        # jalon 3 : [{nom, txt, calc, rouge, chemin}]
         self.c411_txt = None     # vitesse qBittorrent (8412)
+        self.c411_state = None   # état du moteur C411 (8412/status)
+        self.c411_message = None # retour court d'une action On/Off
+        self.c411_message_t = 0.0
         self.midi = {}           # banque, profil, maudio, arturia, f1t..k4v
         self.net_txt = None      # "↓ … ↑ …" (psutil, delta entre passages)
         self.net_prev = None     # (bytes_recv, bytes_sent) du passage précédent
@@ -380,8 +386,9 @@ def boucle_mesures():
                           if "=" in p)
             with ETAT.verrou:
                 ETAT.c411_txt = champs.get("vitetxt") or None
+                ETAT.c411_state = champs.get("state") or None
         except (OSError, ValueError):
-            pass          # on garde la dernière vitesse connue
+            pass          # on garde les dernières valeurs connues
         time.sleep(2.0)
 
 
@@ -1893,8 +1900,8 @@ class Panneau:
         self.jauge_gpu = Jauge(self.canvas, 570, 166, "GPU")
 
         # Bandeau : tuiles services. Les services supervisés ont leur
-        # interrupteur individuel ; Lanceur et C411 restent de simples
-        # pastilles d'état (non supervisés).
+        # interrupteur individuel ; C411 utilise son contrôle On/Off local,
+        # et le Lanceur reste une simple pastille d'état.
         self.bandeau_ids = {}
         self._bascule_en_cours = False
         for i, (cle, nom, service) in enumerate(ITEMS_BANDEAU):
@@ -1921,6 +1928,8 @@ class Panneau:
             self.bandeau_ids[cle] = ids
             if service:
                 self._cible(cibles, lambda s=service: self._basculer_item(s))
+            elif cle == "c411":
+                self._cible(cibles, self._basculer_c411)
 
         # Accès unique aux Paramètres (remplace la rangée d'outils
         # rapides : tout le reste vit dans la fenêtre Paramètres).
@@ -2133,6 +2142,7 @@ class Panneau:
             x + largeur / 2, y + 14, text=texte,
             font=("Segoe UI Semibold", 10), fill="#ffffff")
         self._cible((id_fond, id_texte), action)
+        return id_fond, id_texte
 
     def _titre_carte(self, x, y, titre, sous=None, id_sous=None):
         self.canvas.create_text(x + 71, y + 18, anchor="w", text=titre,
@@ -2289,6 +2299,8 @@ class Panneau:
                           "qBittorrent, ratio, filtres et favoris")
         self._pilule(self.XL + 71, y + 75, 132, "Tableau de bord  ›",
                      ACCENT, lambda: self._lancer_module("c411-gui"))
+        self._pilule(self.XL + 211, y + 75, 106, "On / Off",
+                     VIOLET, self._basculer_c411)
         self.id_c411 = self.canvas.create_text(
             self.XL + 71, y + 116, anchor="w", text="—",
             font=("Segoe UI", 9), fill=MUTED)
@@ -2809,6 +2821,26 @@ class Panneau:
         except OSError as exc:
             journaliser("Échec ouverture Paramètres : %s" % exc)
 
+    def _basculer_c411(self):
+        """Inverse C411 sans bloquer l'interface ni redémarrer HTTP."""
+        if self._bascule_en_cours:
+            return
+        self._bascule_en_cours = True
+        threading.Thread(target=self._appliquer_c411, daemon=True).start()
+
+    def _appliquer_c411(self):
+        try:
+            try:
+                message = c411_control.basculer()
+            except Exception as exc:
+                message = erreurs.court(exc)
+            journaliser("C411 On/Off : " + message)
+            with ETAT.verrou:
+                ETAT.c411_message = message
+                ETAT.c411_message_t = time.time()
+        finally:
+            self._bascule_en_cours = False
+
     def _basculer_item(self, service):
         """Interrupteur individuel d'un service supervisé du bandeau."""
         if self._bascule_en_cours:
@@ -2920,6 +2952,10 @@ class Panneau:
     def _maj_c411(self):
         with ETAT.verrou:
             texte = ETAT.c411_txt
+            message = ETAT.c411_message
+            message_t = ETAT.c411_message_t
+        if message and time.time() - message_t < 6:
+            texte = message
         self.canvas.itemconfigure(self.id_c411, text=texte or "—")
 
     def _maj_net(self):
@@ -3202,6 +3238,8 @@ class Panneau:
         self.jauge_gpu.mettre(gpu, "%d°" % t_gpu if t_gpu else "")
         with ETAT.verrou:
             services = dict(ETAT.services)
+        with ETAT.verrou:
+            c411_state = ETAT.c411_state
         for cle, ids in self.bandeau_ids.items():
             service = ids["service"]
             if service:
@@ -3211,12 +3249,19 @@ class Panneau:
                     fill=VERT if on else MUTED)
                 self.canvas.itemconfigure(
                     ids["fond"], outline=VERT if on else LINE)
+            elif cle == "c411":
+                on = (c411_state in c411_control.ETATS_ACTIFS
+                      if c411_state is not None else None)
+                self.canvas.itemconfigure(
+                    ids["fond"], outline=VERT if on else LINE)
             else:
                 on = sante.get(cle)
             if on is None:
                 statut, coul = "—", MUTED
             elif on:
                 statut, coul = "Actif", VERT
+            elif cle == "c411" and c411_state in c411_control.ETATS_PAUSE:
+                statut, coul = "Pause", MUTED
             else:
                 statut, coul = ("Arrêté" if service else "Inactif"), DANGER
             self.canvas.itemconfigure(ids["statut"], text=statut, fill=coul)

@@ -11,13 +11,13 @@ import json
 import os
 import queue as _queue
 import re
-import subprocess
 import sys
 import threading
 import time
 import tkinter as tk
 
 import geometrie_volets
+import c411_control
 
 # Police UI choisie au lancement (Candara si disponible).
 POLICE = "Segoe UI"
@@ -169,31 +169,29 @@ def lire_config() -> dict:
 
 
 def api_get(base: str, chemin: str, timeout: float = 4.0) -> dict:
-    with urllib.request.urlopen(base.rstrip("/") + chemin, timeout=timeout) as reponse:
+    with c411_control.ouvre_local().open(base.rstrip("/") + chemin,
+                                         timeout=timeout) as reponse:
         return json.loads(reponse.read().decode("utf-8"))
 
 
 def api_post(base: str, chemin: str, jeton: str, donnees: dict, timeout: float = 15.0) -> dict:
+    # Ne jamais envoyer le blob DPAPI : recharger le jeton déchiffré si nécessaire.
+    if not jeton or str(jeton).startswith("dpapi:"):
+        jeton = c411_control.lire_config()["token"]
     corps = json.dumps(donnees, ensure_ascii=False).encode("utf-8")
     requete = urllib.request.Request(base.rstrip("/") + chemin, data=corps, method="POST",
                                      headers={"Content-Type": "application/json",
                                               "X-Ziskbit-Token": jeton})
-    with urllib.request.urlopen(requete, timeout=timeout) as reponse:
+    with c411_control.ouvre_local().open(requete, timeout=timeout) as reponse:
         return json.loads(reponse.read().decode("utf-8"))
 
 
 def demarrer_service() -> str:
-    """Relance le service via c411-control.ps1 (il répare aussi un moteur en panne)."""
-    candidats = [Path(__file__).resolve().parent / "c411-control.ps1",
-                 Path(__file__).resolve().parent.parent / "c411-control.ps1"]
-    for controle in candidats:
-        if controle.is_file():
-            subprocess.Popen(
-                ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass",
-                 "-File", str(controle), "-Action", "restart"],
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-            return "Service relancé, reconnecte-toi dans quelques secondes."
-    return "c411-control.ps1 introuvable : lance le service depuis le tableau de bord web."
+    """Relance le moteur C411 sans tuer le serveur HTTP local."""
+    try:
+        return c411_control.redemarrer()
+    except Exception as exc:
+        return erreurs.court(exc)
 
 
 def service_local() -> tuple[dict, dict]:
@@ -1951,7 +1949,11 @@ class SurveillanceC411:
             self.etat_label.configure(fg=MUTED)
 
     def _demarrer_service(self):
-        self.statut_var.set(demarrer_service())
+        self.statut_var.set("Relance du moteur C411…")
+        def travail():
+            message = demarrer_service()
+            self._poser_ui(lambda: self.statut_var.set(message))
+        threading.Thread(target=travail, daemon=True).start()
 
 
 def _maximiser_fenetre(root: tk.Tk):
