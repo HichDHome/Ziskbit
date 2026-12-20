@@ -103,8 +103,11 @@ ETAT_LIBELLE = {
 CATEGORIES = (
     ("general", "⌂", "Général",
      "Réglages transverses du quotidien : la météo affichée à côté de la "
-     "date, les bulles de notification de chaque service et les pastilles "
-     "d'action à l'écran."),
+     "date et les bulles de notification de chaque service."),
+    ("pastilles", "💬", "Pastilles",
+     "Les pastilles d'action à l'écran : apparence globale (thème, taille, "
+     "durée) et personnalisation action par action (icône, couleur, GIF, "
+     "position)."),
     ("appareils", "▤", "Appareils",
      "Les écrans et périphériques du boîtier : contenu de l'écran LCD et "
      "éclairage (préréglages de blancs, luminosité au démarrage)."),
@@ -350,9 +353,15 @@ class Parametres:
         self._entete_categorie(page)
         self._carte_meteo(page)
         self._carte_notifications(page)
+        self._carte_demarrage(page)
+        return hote
+
+    def _page_pastilles(self):
+        """Page dédiée aux pastilles : réglages globaux + gestion par action."""
+        hote, page = self._nouvelle_page()
+        self._entete_categorie(page)
         self._carte_pastilles(page)
         self._carte_evenements_systeme(page)
-        self._carte_demarrage(page)
         return hote
 
     # Raccourcis du dossier Démarrage gérés par la carte ci-dessous :
@@ -365,16 +374,14 @@ class Parametres:
     )
 
     def _carte_pastilles(self, parent):
-        """Réglages des pastilles d'action à l'écran (surcouche.json).
+        """Réglages globaux des pastilles d'action (surcouche.json).
 
-        Même fichier et mêmes clés que le volet MIDI (réglages « Pastilles ») :
-        les deux interfaces restent synchronisées. La durée d'affichage
-        n'était réglable nulle part, elle est exposée ici.
+        Sections claires : activation, apparence (thème, taille, durée),
+        et accès à la gestion action par action.
         """
-        carte = _carte(parent, "PASTILLES À L'ÉCRAN")
-        tk.Label(carte.content, text="Quand un contrôle mappé agit (MIDI, boutons du panneau), une "
-                                     "pastille apparaît brièvement en bas de l'écran : picto, nom et "
-                                     "pourcentage animé. Réglages partagés avec le volet MIDI.",
+        carte = _carte(parent, "APPARENCE DES PASTILLES")
+        tk.Label(carte.content, text="Les pastilles apparaissent en bas de l’écran "
+                                     "quand une action se déclenche (MIDI, boutons, événements).",
                  bg=PANEL, fg=MUTED, font=("Segoe UI", 9), wraplength=620,
                  justify="left").pack(anchor="w", pady=(4, 8))
         try:
@@ -386,41 +393,52 @@ class Parametres:
         cfg = surcouche.config_lire()
         themes = list(surcouche.THEMES)
 
+        # --- Activation ---
         self.case_pastilles_actif = tk.BooleanVar(value=bool(cfg.get("actif", True)))
-        ttk.Checkbutton(carte.content, text="Afficher les pastilles d'action",
+        ttk.Checkbutton(carte.content, text="Afficher les pastilles d’action",
                         variable=self.case_pastilles_actif).pack(anchor="w", pady=1)
 
+        # --- Thème avec aperçu visuel ---
+        tk.Label(carte.content, text="Thème", bg=PANEL, fg=MUTED,
+                 font=("Segoe UI Semibold", 9)).pack(anchor="w", pady=(10, 2))
         rangee_theme = tk.Frame(carte.content, bg=PANEL)
-        rangee_theme.pack(anchor="w", pady=(8, 0))
-        tk.Label(rangee_theme, text="Thème", bg=PANEL, fg=MUTED,
-                 font=("Segoe UI", 9)).pack(side="left")
+        rangee_theme.pack(anchor="w", fill="x")
         self.var_pastilles_theme = tk.StringVar(
             value=cfg.get("theme") if cfg.get("theme") in themes else "Nuit")
         combo_theme = ttk.Combobox(rangee_theme, textvariable=self.var_pastilles_theme,
-                                   state="readonly", values=themes, width=12)
-        combo_theme.pack(side="left", padx=(10, 0))
-        apercu = tk.Frame(rangee_theme, bg=PANEL)
-        apercu.pack(side="left", padx=(12, 0))
+                                   state="readonly", values=themes, width=14)
+        combo_theme.pack(side="left")
+
+        # Aperçu de la pastille avec le thème sélectionné
+        apercu_cadre = tk.Frame(rangee_theme, bg=PANEL)
+        apercu_cadre.pack(side="left", padx=(16, 0))
+        self._apercu_pastille = tk.Label(
+            apercu_cadre, text="  💬  Pastille  ",
+            bg="#10141c", fg="#f2f5fb", font=("Segoe UI", 10, "bold"),
+            relief="groove", bd=1, padx=12, pady=6)
+        self._apercu_pastille.pack()
 
         def maj_apercu(_e=None):
-            for enfant in apercu.winfo_children():
-                enfant.destroy()
             coul = surcouche.THEMES.get(self.var_pastilles_theme.get(), {})
-            tk.Label(apercu, text="  🎚️  Volume  ", bg=coul.get("fond", "#10141c"),
-                     fg=coul.get("texte", "#f2f5fb"), font=("Segoe UI", 9),
-                     relief="groove", bd=1).pack()
+            self._apercu_pastille.config(
+                bg=coul.get("fond", "#10141c"),
+                fg=coul.get("texte", "#f2f5fb"))
 
         combo_theme.bind("<<ComboboxSelected>>", maj_apercu)
         maj_apercu()
 
+        # --- Taille et durée ---
+        tk.Label(carte.content, text="Réglages", bg=PANEL, fg=MUTED,
+                 font=("Segoe UI Semibold", 9)).pack(anchor="w", pady=(10, 2))
+
         def rangee_curseur(texte, de, a, valeur, fmt):
             rangee = tk.Frame(carte.content, bg=PANEL)
-            rangee.pack(fill="x", pady=(6, 0))
+            rangee.pack(fill="x", pady=(4, 0))
             tk.Label(rangee, text=texte, bg=PANEL, fg=MUTED,
                      font=("Segoe UI", 9), width=24, anchor="w").pack(side="left")
             var = tk.DoubleVar(value=valeur)
             etiquette = tk.Label(rangee, text=fmt(valeur), bg=PANEL, fg=TEXT,
-                                 font=("Segoe UI", 9), width=7)
+                                 font=("Segoe UI", 9, "bold"), width=7)
             curseur = ttk.Scale(rangee, from_=de, to=a, variable=var, length=240,
                                 command=lambda _v: etiquette.config(text=fmt(var.get())))
             curseur.pack(side="left")
@@ -431,15 +449,14 @@ class Parametres:
             "Taille de la pastille", 0.5, 2.0, float(cfg.get("echelle", 1.0)),
             lambda v: "%d %%" % round(v * 100))
         self.var_pastilles_duree = rangee_curseur(
-            "Durée d'affichage", 0.5, 5.0, float(cfg.get("duree", 1.4)),
+            "Durée d’affichage", 0.5, 5.0, float(cfg.get("duree", 1.4)),
             lambda v: "%.1f s" % v)
 
+        # --- Actions ---
         rangee_boutons = tk.Frame(carte.content, bg=PANEL)
-        rangee_boutons.pack(anchor="w", pady=(10, 2))
+        rangee_boutons.pack(anchor="w", pady=(14, 2))
         resultat = tk.Label(rangee_boutons, text="", bg=PANEL, fg=ui_commun.VERT,
                             font=("Segoe UI", 9))
-        etiquette = tk.Label(rangee_boutons, text="", bg=PANEL, fg=MUTED,
-                             font=("Segoe UI", 8))
 
         def appliquer():
             ok = surcouche.config_ecrire({
@@ -448,19 +465,18 @@ class Parametres:
                 "echelle": round(float(self.var_pastilles_echelle.get()), 2),
                 "duree": round(float(self.var_pastilles_duree.get()), 2),
             })
-            resultat.config(text="Enregistré" if ok else "Échec de l'enregistrement",
+            resultat.config(text="Enregistré — appliqué en ~1 s" if ok
+                            else "Échec de l’enregistrement",
                             fg=ui_commun.VERT if ok else DANGER)
-            etiquette.config(text="Appliqué en ~1 s, sans redémarrage — partagé avec le volet MIDI.")
 
         def tester():
-            surcouche.SURCOUCHE.afficher("🎚️", 64, "Aperçu pastille")
+            surcouche.SURCOUCHE.afficher("💬", None, "Aperçu de la pastille")
 
-        PillButton(rangee_boutons, "Tester", tester, "quiet").pack(side="left", padx=(0, 8))
-        PillButton(rangee_boutons, "Appliquer", appliquer, "accent").pack(side="left")
-        PillButton(rangee_boutons, "Gérer les pastilles…",
-                   self._fenetre_gestion_pastilles, "quiet").pack(side="left", padx=(8, 0))
+        PillButton(rangee_boutons, "Gérer les pastilles par action…",
+                   self._fenetre_gestion_pastilles, "accent").pack(side="left")
+        PillButton(rangee_boutons, "Tester", tester, "quiet").pack(side="left", padx=(8, 0))
+        PillButton(rangee_boutons, "Appliquer", appliquer, "quiet").pack(side="left")
         resultat.pack(side="left", padx=(12, 0))
-        etiquette.pack(anchor="w", pady=(2, 0))
 
     def _carte_evenements_systeme(self, parent):
         """Configuration des événements système : seuils de température.
@@ -916,18 +932,29 @@ class Parametres:
             if e in _cache_icones:
                 return _cache_icones[e]
             from PIL import Image, ImageDraw, ImageFont
-            import tkinter as _tk
-            # Rend l'emoji sur une image carrée avec Pillow
+            import os as _os
+            # Rend l'emoji sur une image carrée avec Pillow.
+            # Cherche la police emoji Windows (seguiemj.ttf).
             size = ICONE_PX * 4  # sur-échantillonnage
+            fonts_dir = _os.path.join(_os.environ.get("WINDIR", r"C:\Windows"), "Fonts")
+            candidats = [
+                _os.path.join(fonts_dir, "seguiemj.ttf"),
+                _os.path.join(fonts_dir, "seguiemod.ttf"),
+                "seguiemj.ttf",
+            ]
+            font = None
+            for chemin in candidats:
+                try:
+                    font = ImageFont.truetype(chemin, int(size * 0.72))
+                    break
+                except Exception:
+                    continue
+            if font is None:
+                # Police emoji introuvable : retourne None pour que le code
+                # utilise create_text avec la police Tk "Segoe UI Emoji".
+                return None
             img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
             d = ImageDraw.Draw(img)
-            try:
-                font = ImageFont.truetype("seguiemod.ttf", int(size * 0.72))
-            except Exception:
-                try:
-                    font = ImageFont.truetype("segoeuiemodji.ttf", int(size * 0.72))
-                except Exception:
-                    font = ImageFont.load_default()
             bbox = d.textbbox((0, 0), e, font=font)
             tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
             # Centre l'emoji dans l'image carrée
@@ -984,7 +1011,11 @@ class Parametres:
                             outline=ACCENT, width=2)
                     try:
                         photo = _image_emoji(e)
-                        icone_canvas.create_image(cx, cy, image=photo)
+                        if photo is not None:
+                            icone_canvas.create_image(cx, cy, image=photo)
+                        else:
+                            icone_canvas.create_text(cx, cy, text=e,
+                                                     font=("Segoe UI Emoji", 18))
                     except Exception:
                         icone_canvas.create_text(cx, cy, text=e,
                                                  font=("Segoe UI Emoji", 18))
