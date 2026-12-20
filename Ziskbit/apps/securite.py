@@ -97,9 +97,15 @@ class _BLOB(ctypes.Structure):
                 ("pbDonnees", ctypes.c_void_p)]
 
 
+# Prototypes 64 bits, valables pour TOUS les appels du module : sans argtypes,
+# ctypes convertit le pointeur en entier 32 bits et lève « int too long to
+# convert » dès qu'une adresse dépasse 0x7FFFFFFF (fréquent en 64 bits).
+ctypes.windll.kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+ctypes.windll.kernel32.LocalFree.restype = ctypes.c_void_p
+
+
 def _proteger(donnees: bytes, entropie=None, description="Ziskbit") -> bytes:
     """Cœur DPAPI : CryptProtectData sur des octets bruts."""
-    ctypes.windll.kernel32.LocalFree.argtypes = [ctypes.c_void_p]
     entree = _BLOB(len(donnees), ctypes.cast(
         ctypes.create_string_buffer(donnees), ctypes.c_void_p))
     blob_entropie = None
