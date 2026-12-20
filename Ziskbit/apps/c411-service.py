@@ -754,8 +754,20 @@ def recherche_payload(query: str, toutes_categories: bool = False, cats: str = "
             cfg["cats"] = cats  # copie de la config : la config du moteur n'est pas touchée
         # Limite haute : le moteur demande 50 par défaut, on veut plus de
         # résultats. Et uniquement des versions françaises (pas de VOSTFR/VO).
-        resultats = ENGINE.exclusive(search, cfg, ENGINE.ctx, str(query)[:100], toutes, limit=200)
+        requete = str(query)[:100]
+        resultats = ENGINE.exclusive(search, cfg, ENGINE.ctx, requete, toutes, limit=200)
+        if toutes:
+            # « Tout » : les albums audio monopolisent les 100 premiers
+            # résultats alphabétiques. On complète avec une recherche ciblée
+            # films/séries/jeux pour que le film Disney, par exemple, remonte.
+            cfg_video = dict(cfg)
+            cfg_video["cats"] = "2000,5000,4050"
+            video = ENGINE.exclusive(search, cfg_video, ENGINE.ctx, requete, False, limit=200)
+            vus = {r.get("id") for r in resultats}
+            resultats.extend(r for r in video if r.get("id") not in vus)
         resultats = [r for r in resultats if _release_vf(r.get("titre", ""))]
+        # Règle d'affichage : les torrents les mieux seedés en premier.
+        resultats.sort(key=lambda r: int(r.get("seeders") or 0), reverse=True)
         for r in resultats:
             r.update(infos_release(r.get("titre", "")))  # résolution / format pour l'affichage
         _prechauffer_affiches([str(r.get("id") or "") for r in resultats[:48]])
