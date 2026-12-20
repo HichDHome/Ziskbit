@@ -7,6 +7,27 @@ $configPath = Join-Path $env:LOCALAPPDATA 'Ziskbit\c411-service.json'
 $servicePath = Join-Path $PSScriptRoot 'c411-service.py'
 $logPath = Join-Path $env:TEMP 'ziskbit-c411-service.log'
 
+function Get-Python {
+    $root = ''
+    if (Test-Path -LiteralPath $configPath) {
+        $root = [string](Get-Content -LiteralPath $configPath -Raw | ConvertFrom-Json).install_dir
+    }
+    @(
+        (Join-Path $root 'runtime\Python\python.exe'),
+        (Join-Path $env:LOCALAPPDATA 'Programs\Python\Python312\python.exe'),
+        ((Get-Command python.exe -ErrorAction SilentlyContinue).Source)
+    ) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1
+}
+function Dechiffrer-Token {
+    param([string]$Token)
+    if ($Token -notlike 'dpapi:*') { return $Token }
+    # Le jeton est stocké chiffré (DPAPI) : on le déchiffre avec securite.py.
+    $python = Get-Python
+    if (-not $python) { throw 'Python introuvable pour déchiffrer le jeton C411.' }
+    $env:ZISKBIT_APPS = $PSScriptRoot
+    $code = "import os,sys;sys.path.insert(0,os.environ['ZISKBIT_APPS']);import securite;print(securite.dechiffrer_secret(sys.argv[1]))"
+    return (& $python -c $code $Token)
+}
 function Read-Config {
     if (-not (Test-Path -LiteralPath $configPath)) {
         throw "C411 n'est pas configuré. Lance d'abord Configurer C411."
@@ -15,6 +36,7 @@ function Read-Config {
     if (-not $cfg.token -or -not $cfg.port -or -not $cfg.install_dir) {
         throw 'Configuration C411 incomplète.'
     }
+    $cfg.token = Dechiffrer-Token $cfg.token
     return $cfg
 }
 function Get-Status {
@@ -29,18 +51,20 @@ function Send-Action {
 }
 function Start-Service {
     param($Cfg)
-    if (Get-Status $Cfg) { return }
+    $status = Get-Status $Cfg
+    if ($status) {
+        if ($status.state -notin @('erreur', 'configuration_incomplete')) { return }
+        # Le service répond mais le moteur est en panne : le bouton « Démarrer »
+        # ne faisait rien. On arrête le processus puis on le relance proprement.
+        Send-Action $Cfg 'arret'
+        $stopped = $false
+        for ($i=0; $i -lt 30; $i++) { Start-Sleep -Milliseconds 500; if (-not (Get-Status $Cfg)) { $stopped=$true; break } }
+        if (-not $stopped) { throw "Le service C411 ne s'est pas arrêté (état : $($status.state))." }
+    }
     if (-not (Test-Path -LiteralPath $servicePath)) { throw "Service Ziskbit introuvable : $servicePath" }
     $root = [string]$Cfg.install_dir
     if (-not (Test-Path -LiteralPath (Join-Path $root 'c411_autodl.py'))) { throw "Installation c411-autodl introuvable : $root" }
-    $python = @(
-        (Join-Path $root 'runtime\Python\python.exe'),
-        (Join-Path $env:LOCALAPPDATA 'Programs\Python\Python312\python.exe')
-    ) | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
-    if (-not $python) {
-        $cmd = Get-Command python.exe -ErrorAction SilentlyContinue | Select-Object -First 1
-        if ($cmd) { $python = $cmd.Source }
-    }
+    $python = Get-Python
     if (-not $python) { throw 'Python 3.12 est introuvable.' }
     Start-Process -FilePath $python -ArgumentList ('"{0}"' -f $servicePath) -WorkingDirectory $root -WindowStyle Hidden | Out-Null
     for ($i=0; $i -lt 20; $i++) {

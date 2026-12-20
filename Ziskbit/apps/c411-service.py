@@ -15,6 +15,7 @@ import os
 import sys
 import threading
 import time
+import traceback
 import unicodedata
 from http.cookiejar import CookieJar
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -1396,6 +1397,7 @@ def main() -> int:
         SERVICE_STATE = "erreur"
         LAST_ERROR = str(exc)
         write_service_log("Démarrage impossible : " + LAST_ERROR)
+        write_service_log(traceback.format_exc())  # trace complète pour diagnostiquer
 
     try:
         write_status()
