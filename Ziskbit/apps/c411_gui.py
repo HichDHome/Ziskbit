@@ -806,23 +806,22 @@ class SurveillanceC411:
         fen.bind("<Configure>", adapter)
 
     def _masquer_tendance(self, carte: dict):
-        """Clic droit sur une tendance : la masquer durablement."""
+        """Masque localement ; le remplacement arrive au prochain rafraîchissement."""
         hash_t = str(carte.get("hash") or "")
         if not hash_t:
             return
         self.tendances_masquees.add(hash_t)
         self._sauvegarder_masques()
-        self._afficher_cartes()
-        self._recharger_tendances()  # un nouveau titre prend sa place
+        # Aucun rechargement des tendencies : cela économise les appels API.
+        self._afficher_cartes(charger_visibles=False)
 
     def _afficher_masques(self):
-        """Bouton « Masqués (n) » : réaffiche toutes les tendances masquées."""
+        """Réaffiche les masqués localement, sans forcer une actualisation API."""
         if not self.tendances_masquees:
             return
         self.tendances_masquees.clear()
         self._sauvegarder_masques()
-        self._afficher_cartes()
-        self._recharger_tendances()
+        self._afficher_cartes(charger_visibles=False)
 
     def _enregistrer_survol(self, cle: str, nom: str, carte: dict):
         """Associe tous les widgets de la carte à sa clé : permet de retrouver
@@ -1018,7 +1017,7 @@ class SurveillanceC411:
         else:
             self._positionner_resultats()
 
-    def _positionner_cartes(self, _e=None):
+    def _positionner_cartes(self, _e=None, charger_visibles=True):
         """Position absolue des cartes : permet le zoom au survol sans
         déplacer les voisines (contrairement à une grille)."""
         try:
@@ -1039,7 +1038,8 @@ class SurveillanceC411:
                 carte["x"], carte["y"] = x, y
         lignes = (len(self._ordre_cartes) + cols - 1) // cols
         self.canvas_cartes.configure(scrollregion=(0, 0, largeur, lignes * haut_carte + 12))
-        self._charger_visibles_tendances()
+        if charger_visibles:
+            self._charger_visibles_tendances()
 
     def _nouvelle_carte(self, hash_t: str, t: dict) -> dict:
         """Carte VOD en position absolue sur le canvas (zoom au survol)."""
@@ -1107,8 +1107,12 @@ class SurveillanceC411:
         self._tendance_data = data.get("tendances") or []
         self._afficher_cartes()
 
-    def _afficher_cartes(self):
-        """Applique le filtre de groupe et le tri, puis reconstruit la grille."""
+    def _afficher_cartes(self, charger_visibles=True):
+        """Applique les filtres et reconstruit la grille.
+
+        ``charger_visibles=False`` sert aux masquages locaux : aucun chargement
+        de jaquettes ou de métadonnées n'est déclenché à ce moment-là.
+        """
         donnees = [t for t in self._tendance_data
                    if self._filtre_groupe == "Tout" or t.get("groupe") == self._filtre_groupe]
         donnees = [t for t in donnees
@@ -1158,7 +1162,7 @@ class SurveillanceC411:
                 del self.cartes[cle]
         # L'ordre d'affichage suit le filtre/tri, sans doublon.
         self._ordre_cartes = [cle for cle, _ in uniques]
-        self._positionner_cartes()
+        self._positionner_cartes(charger_visibles=charger_visibles)
 
     def _charger_visibles(self, canvas, cartes: dict, ordre: list, minimum: int):
         """Ne met en file que les jaquettes visibles à l'écran (+ une ligne de

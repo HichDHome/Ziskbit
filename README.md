@@ -377,6 +377,8 @@ Chaque application de bureau ouvre un **volet** : une fenêtre tkinter dans le s
 4. Tableau de bord web et bouton **Démarrer / relancer** : le module `c411_control.py` relance le moteur sans tuer le serveur HTTP local.
 4. Téléchargements qBittorrent en direct : catégorie, vitesse, ratio.
 
+Les tendencies masquées sont retirées localement **sans rechargement réseau** ; leurs remplacements sont rattrapés au prochain rafraîchissement planifié ou manuel, pour éviter un appel API à chaque masquage.
+
 ### Paramètres — `configuration_gui.py` (ex-Configuration)
 
 ![Volet Configuration](docs/captures-volets/configuration.png)
