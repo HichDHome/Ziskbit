@@ -9,6 +9,7 @@ Le journal s'ouvre dans sa propre fenêtre.
 
 import json
 import os
+import queue as _queue
 import re
 import subprocess
 import sys
@@ -262,6 +263,12 @@ class SurveillanceC411:
         self.vignettes_en_cours: set[str] = set()
         self.vignettes_echecs: set[str] = set()
         self._fiche_cache: dict[str, tuple] = {}
+        self.cartes_recherche: dict[str, dict] = {}
+        self._ordre_resultats: list[str] = []
+        self._rid_selection = ""
+        self._file_vignettes = _queue.Queue()
+        self._ui_queue = _queue.Queue()
+        self._vignettes_workers_started = False
         self.cartes: dict[str, dict] = {}
         self._ordre_cartes: list[str] = []
         self.journal_fenetre = None
@@ -272,10 +279,28 @@ class SurveillanceC411:
         self._style()
         self._construire_coque()
         self._montrer_page("tendances")
+        self.root.after(200, self._poll_ui_queue)
         self.actualiser_surveillances()
         self.poll_etat()
         self.poll_tendances()
         self.poll_journal()
+
+    def _poser_ui(self, callback):
+        """Planifie un callback sur le thread principal via la file d'UI :
+        sûr même sans boucle tkinter active (tests comprises)."""
+        self._ui_queue.put(callback)
+
+    def _poll_ui_queue(self):
+        while True:
+            try:
+                callback = self._ui_queue.get_nowait()
+            except _queue.Empty:
+                break
+            try:
+                callback()
+            except Exception:
+                pass  # callback obsolete (fenêtre reconstruite) : on ignore
+        self.root.after(200, self._poll_ui_queue)
 
     # ------------------------------------------------------------------- coque VOD
     def _style(self):
@@ -461,7 +486,8 @@ class SurveillanceC411:
         meta = tk.Label(cadre, text="", bg=BG, fg=MUTED, font=("Segoe UI", 9),
                         wraplength=taille[0], justify="left", anchor="nw")
         meta.pack(fill="x", padx=8, pady=(2, 0))
-        return {"cadre": cadre, "image": image, "titre": titre, "meta": meta, "photo": None}
+        return {"cadre": cadre, "image": image, "titre": titre, "meta": meta,
+                "photo": None, "taille": taille}
 
     def _labels_categories(self) -> dict:
         return {str(n): f"{d} · {s}" for d in self.arbre for s, nums in self.arbre[d].items()
@@ -473,7 +499,7 @@ class SurveillanceC411:
                 data = api_get(self.base, "/tendances?limite=96", timeout=90)
             except Exception as exc:
                 data = {"ok": False, "error": erreurs.court(exc)}
-            self.root.after(0, lambda: self._afficher_tendances(data))
+            self._poser_ui(lambda: self._afficher_tendances(data))
         threading.Thread(target=travail, daemon=True).start()
         self.root.after(60000, self.poll_tendances)  # les tendances changent peu : 1 min
 
@@ -524,14 +550,37 @@ class SurveillanceC411:
         self._ordre_cartes = [str(t.get("id") or f"local-{i}") for i, t in enumerate(donnees)]
         self._reorganiser_cartes()
 
-    def _charger_vignette(self, hash_t: str, cle: str):
-        """Jaquette : téléchargée hors thread, posée via root.after."""
-        if not hash_t or hash_t in self.vignettes or hash_t in self.vignettes_en_cours \
-                or hash_t in self.vignettes_echecs:
+    def _charger_vignette(self, hash_t: str, cle: str, cartes: dict | None = None, r: dict | None = None):
+        """Met la jaquette en file d'attente : des workers bornés (4) la
+        téléchargent, pour ne pas saturer le service avec des dizaines de
+        requêtes simultanées. Les jaquettes en cache sont posées direct."""
+        if cartes is None:
+            cartes = self.cartes
+        if not hash_t or hash_t in self.vignettes_en_cours or hash_t in self.vignettes_echecs:
             return
+        photo = self.vignettes.get(hash_t)
+        if photo is not None:
+            for collection in (self.cartes, self.cartes_recherche):
+                for cle2, carte in collection.items():
+                    if cle2 == hash_t or carte.get("rid") == hash_t:
+                        carte["photo"] = photo
+                        carte["image"].configure(image=photo)
+            return
+        self._demarrer_workers_vignettes()
         self.vignettes_en_cours.add(hash_t)
-        def travail():
-            brut = None
+        self._file_vignettes.put((hash_t, cle, cartes, r))
+
+    def _demarrer_workers_vignettes(self):
+        if self._vignettes_workers_started:
+            return
+        self._vignettes_workers_started = True
+        for _ in range(4):
+            threading.Thread(target=self._worker_vignettes, daemon=True).start()
+
+    def _worker_vignettes(self):
+        while True:
+            hash_t, cle, cartes, r = self._file_vignettes.get()
+            data, brut = None, None
             try:
                 data = api_get(self.base, "/recherche/details?id=" + urllib.parse.quote(hash_t),
                                timeout=90)
@@ -539,12 +588,19 @@ class SurveillanceC411:
                 if source:
                     brut = urllib.request.urlopen(source, timeout=20).read()
             except Exception:
-                brut = None
-            self.root.after(0, lambda: self._poser_vignette(hash_t, cle, brut))
-        threading.Thread(target=travail, daemon=True).start()
+                pass
+            self._poser_ui(lambda h=hash_t, c=cle, d=data, b=brut, cs=cartes, rr=r:
+                            self._poser_vignette(h, c, d, b, cs, rr))
+            self._file_vignettes.task_done()
 
-    def _poser_vignette(self, hash_t: str, cle: str, brut):
+    def _poser_vignette(self, hash_t: str, cle: str, data, brut, cartes: dict, r: dict | None):
         self.vignettes_en_cours.discard(hash_t)
+        carte = cartes.get(cle)
+        if isinstance(data, dict) and data.get("ok"):
+            self._fiche_cache[hash_t] = (data, brut)
+            if carte is not None and r is not None:
+                extension = data.get("extension") or "—"
+                carte["meta"].configure(text=f"{self._meta_release(r)}\n{extension}")
         if not brut:
             self.vignettes_echecs.add(hash_t)
             return
@@ -552,23 +608,25 @@ class SurveillanceC411:
             import io
             from PIL import Image, ImageTk
             image = Image.open(io.BytesIO(brut))
-            image.thumbnail(self._taille_affiche())
+            taille = carte.get("taille") if carte is not None else None
+            image.thumbnail(taille or self._taille_affiche())
             photo = ImageTk.PhotoImage(image)
         except Exception:
             self.vignettes_echecs.add(hash_t)
             return
         self.vignettes[hash_t] = photo
-        carte = self.cartes.get(cle)
-        if carte is not None:
-            carte["photo"] = photo
-            carte["image"].configure(image=photo)
+        # Met à jour toutes les cartes de ce torrent, dans les deux grilles
+        for collection in (self.cartes, self.cartes_recherche):
+            for cle2, carte2 in collection.items():
+                if cle2 == hash_t or carte2.get("rid") == hash_t:
+                    carte2["photo"] = photo
+                    carte2["image"].configure(image=photo)
 
-    # ------------------------------------------------------------------ recherche
     def _construire_recherche(self):
         contenu = tk.Frame(self.host, bg=BG)
         self.pages["recherche"] = contenu
-        tk.Label(contenu, text="Cherche un titre sur C411, limite-le à une catégorie, puis télécharge-le "
-                               "ou transforme-le en surveillance. Clique une ligne pour la fiche.",
+        tk.Label(contenu, text="Cherche un titre sur C411, limite-le à une catégorie. Clique une jaquette "
+                               "pour la fiche, puis télécharge ou surveille.",
                  bg=BG, fg=MUTED, font=("Segoe UI", 9), wraplength=900,
                  justify="left").pack(anchor="w", pady=(0, 10))
 
@@ -589,43 +647,40 @@ class SurveillanceC411:
         self.bouton_recherche = Bouton(ligne, "Chercher", self.rechercher, variant="accent", width=96)
         self.bouton_recherche.pack(side="left", padx=(8, 0))
 
-        cadre = tk.Frame(contenu, bg=BG)
-        cadre.pack(fill="both", expand=True, pady=(10, 0))
-        colonnes = ("titre", "taille", "seeders", "freeleech", "statut")
-        self.resultats = ttk.Treeview(cadre, columns=colonnes, show="headings", height=12)
-        largeurs = {"titre": 320, "taille": 70, "seeders": 60, "freeleech": 60, "statut": 90}
-        titres = {"titre": "Titre", "taille": "Taille", "seeders": "Seeders",
-                  "freeleech": "Freeleech", "statut": "Statut"}
-        for col in colonnes:
-            self.resultats.heading(col, text=titres[col])
-            self.resultats.column(col, width=largeurs[col], anchor="w" if col == "titre" else "e",
-                                  stretch=(col == "titre"))
-        barre = ttk.Scrollbar(cadre, orient="vertical", command=self.resultats.yview)
-        self.resultats.configure(yscrollcommand=barre.set, style="Resultats.Treeview")
-        self.resultats.pack(side="left", fill="both", expand=True)
-        barre.pack(side="right", fill="y")
-
         boutons = tk.Frame(contenu, bg=BG)
-        boutons.pack(anchor="w", pady=10)
+        boutons.pack(anchor="w", pady=(8, 4))
         Bouton(boutons, "⬇ Télécharger la sélection", self.telecharger_selection,
                variant="teal", width=190).pack(side="left")
         Bouton(boutons, "＋ Surveiller ce titre", self.surveiller_selection,
                width=160).pack(side="left", padx=(8, 0))
-
         self.message_recherche = tk.StringVar(value="")
         tk.Label(contenu, textvariable=self.message_recherche, bg=BG, fg=MUTED,
-                 font=("Segoe UI", 9), wraplength=900, justify="left").pack(fill="x")
+                 font=("Segoe UI", 9)).pack(anchor="w")
 
-        bloc = tk.Frame(contenu, bg=BG)
-        bloc.pack(fill="x", pady=(10, 0))
-        self.affiche_label = tk.Label(bloc, bg=BG, anchor="nw")
+        # Grille type Plex Desktop : jaquettes, titre, poids, résolution, extension
+        cadre = tk.Frame(contenu, bg=BG)
+        cadre.pack(fill="both", expand=True, pady=(6, 0))
+        self.canvas_resultats = tk.Canvas(cadre, bg=BG, highlightthickness=0)
+        barre = ttk.Scrollbar(cadre, orient="vertical", command=self.canvas_resultats.yview)
+        self.canvas_resultats.configure(yscrollcommand=barre.set)
+        self.canvas_resultats.pack(side="left", fill="both", expand=True)
+        barre.pack(side="right", fill="y")
+        self.zone_resultats = tk.Frame(self.canvas_resultats, bg=BG)
+        self.canvas_resultats.create_window((0, 0), anchor="nw", window=self.zone_resultats)
+        self.canvas_resultats.bind("<Configure>", self._reorganiser_resultats)
+        self.zone_resultats.bind("<Configure>",
+                                 lambda _e: self.canvas_resultats.configure(
+                                     scrollregion=self.canvas_resultats.bbox("all")))
+
+        # Fiche (affiche + synopsis) : affichée à la sélection d'une jaquette
+        self.bloc_fiche = tk.Frame(contenu, bg=BG)
+        self.affiche_label = tk.Label(self.bloc_fiche, bg=BG, anchor="nw")
         self.affiche_label.pack(side="left", padx=(0, 12))
-        self.details_text = tk.Label(bloc, bg=BG, fg=TEXT, font=("Segoe UI", 9),
+        self.details_text = tk.Label(self.bloc_fiche, bg=BG, fg=TEXT, font=("Segoe UI", 9),
                                      wraplength=620, justify="left", anchor="nw")
         self.details_text.pack(side="left", fill="both", expand=True)
         self._details_photo = None
         self._details_rid = ""
-        self.resultats.bind("<<TreeviewSelect>>", lambda _e: self.afficher_details())
 
     def _remplir_categories_recherche(self):
         domaines = ["Tous domaines"] + list(self.arbre)
@@ -667,12 +722,73 @@ class SurveillanceC411:
                 data = api_get(self.base, chemin, timeout=90)
             except Exception as exc:
                 data = {"ok": False, "message": erreurs.court(exc)}
-            self.root.after(0, lambda: self._afficher_resultats(data))
+            self._poser_ui(lambda: self._afficher_resultats(data))
         threading.Thread(target=travail, daemon=True).start()
+
+    def _meta_release(self, r: dict) -> str:
+        """Poids · résolution · format, lus dans le résultat de recherche."""
+        parts = [format_taille(r.get("taille"))]
+        if r.get("resolution"):
+            parts.append(str(r["resolution"]))
+        if r.get("format"):
+            parts.append(str(r["format"]))
+        return " · ".join(parts)
+
+    def _taille_affiche_recherche(self) -> tuple[int, int]:
+        largeur = max(150, int(self.largeur_fenetre * 0.11))
+        return largeur, int(largeur * 1.5)
+
+    def _reorganiser_resultats(self, _e=None):
+        try:
+            largeur = self.canvas_resultats.winfo_width()
+        except tk.TclError:
+            return
+        if largeur < 50:
+            return
+        taille_carte = self._taille_affiche_recherche()[0] + 28
+        cols = max(1, (largeur - 12) // taille_carte)
+        for i, rid in enumerate(self._ordre_resultats):
+            carte = self.cartes_recherche.get(rid)
+            if carte is not None:
+                carte["cadre"].grid(row=i // cols, column=i % cols, padx=6, pady=(6, 14))
+
+    def _nouvelle_carte_recherche(self, rid: str, r: dict) -> dict:
+        cadre = tk.Frame(self.zone_resultats, bg=BG)
+        taille = self._taille_affiche_recherche()
+        zone_img = tk.Frame(cadre, bg=CARTE, width=taille[0], height=taille[1],
+                            highlightthickness=2, highlightbackground=LINE)
+        zone_img.pack(padx=8, pady=(8, 6))
+        zone_img.pack_propagate(False)
+        image = tk.Label(zone_img, bg=CARTE, fg=MUTED, text="affiche…",
+                         font=("Segoe UI", 9))
+        image.place(relx=0.5, rely=0.5, anchor="center")
+        titre = tk.Label(cadre, text=r.get("titre", ""), bg=BG, fg=TEXT,
+                         font=("Segoe UI Semibold", 10), wraplength=taille[0],
+                         justify="left", anchor="nw")
+        titre.pack(fill="x", padx=8)
+        meta = tk.Label(cadre, text=self._meta_release(r), bg=BG, fg=MUTED,
+                        font=("Segoe UI", 9), wraplength=taille[0],
+                        justify="left", anchor="nw")
+        meta.pack(fill="x", padx=8, pady=(2, 0))
+        for w in (cadre, zone_img, image, titre, meta):
+            w.bind("<ButtonRelease-1>", lambda _e, r=rid: self._selectionner_carte(r))
+        return {"cadre": cadre, "zone_img": zone_img, "image": image, "titre": titre,
+                "meta": meta, "photo": None, "taille": taille}
+
+    def _selectionner_carte(self, rid: str):
+        self._rid_selection = rid
+        for cle, carte in self.cartes_recherche.items():
+            carte["zone_img"].configure(highlightbackground=ACCENT if cle == rid else LINE)
+        self.afficher_details()
 
     def _afficher_resultats(self, data):
         self.bouton_recherche.set_text("Chercher")
-        self.resultats.delete(*self.resultats.get_children())
+        for cle in list(self.cartes_recherche):
+            self.cartes_recherche[cle]["cadre"].destroy()
+        self.cartes_recherche = {}
+        self._ordre_resultats = []
+        self._rid_selection = ""
+        self.bloc_fiche.pack_forget()
         if not data.get("ok"):
             self.message_recherche.set(data.get("message") or "Recherche impossible.")
             return
@@ -680,48 +796,29 @@ class SurveillanceC411:
         if not resultats:
             self.message_recherche.set("Aucun résultat sur C411 pour cette recherche.")
             return
-        self.message_recherche.set(f"{len(resultats)} résultat(s) — sélectionne une ligne pour la fiche.")
+        self.message_recherche.set(f"{len(resultats)} résultat(s) — clique une jaquette pour la fiche. "
+                                   "Les jaquettes se chargent en arrière-plan.")
         for r in resultats:
-            statut = "déjà présent" if r.get("present") else ""
-            self.resultats.insert("", "end", iid=str(r.get("id")),
-                                  values=(r.get("titre", ""), format_taille(r.get("taille")),
-                                          r.get("seeders", 0), "oui" if r.get("freeleech") else "—", statut))
-        self._precharger_fiches([str(r.get("id")) for r in resultats[:8]
-                                 if re.fullmatch(r"[0-9a-fA-F]{40}", str(r.get("id") or ""))])
-
-    def _precharger_fiches(self, ids: list):
-        self._fiche_cache.clear()
-        def travail():
-            for rid in ids:
-                try:
-                    data = api_get(self.base, "/recherche/details?id=" + urllib.parse.quote(rid),
-                                   timeout=90)
-                except Exception:
-                    continue
-                brut = None
-                source = data.get("affiche") if isinstance(data, dict) else None
-                if source:
-                    try:
-                        brut = urllib.request.urlopen(source, timeout=20).read()
-                    except Exception:
-                        brut = None
-                self.root.after(0, lambda rid=rid, data=data, brut=brut:
-                                self._fiche_cache.__setitem__(rid, (data, brut)))
-        threading.Thread(target=travail, daemon=True).start()
+            rid = str(r.get("id") or "")
+            if not re.fullmatch(r"[0-9a-fA-F]{40}", rid) or rid in self.cartes_recherche:
+                continue
+            self.cartes_recherche[rid] = self._nouvelle_carte_recherche(rid, r)
+            self._ordre_resultats.append(rid)
+            self._charger_vignette(rid, rid, self.cartes_recherche, r)
+        self._reorganiser_resultats()
 
     def telecharger_selection(self):
-        selection = self.resultats.selection()
-        if not selection:
-            self.message_recherche.set("Sélectionne d'abord un résultat dans la liste.")
+        rid = self._rid_selection
+        if not rid:
+            self.message_recherche.set("Clique d'abord une jaquette dans la grille.")
             return
-        rid = selection[0]
         self.message_recherche.set("Ajout en cours…")
         def travail():
             try:
                 data = api_post(self.base, "/action/ajout", self.jeton, {"id": rid}, timeout=120)
             except Exception as exc:
                 data = {"ok": False, "message": erreurs.court(exc)}
-            self.root.after(0, lambda: self._apres_ajout(data))
+            self._poser_ui(lambda: self._apres_ajout(data))
         threading.Thread(target=travail, daemon=True).start()
 
     def _apres_ajout(self, data):
@@ -731,11 +828,11 @@ class SurveillanceC411:
             self.message_recherche.set(data.get("message") or "Ajout refusé.")
 
     def surveiller_selection(self):
-        selection = self.resultats.selection()
-        if not selection:
-            self.message_recherche.set("Sélectionne d'abord un résultat dans la liste.")
+        rid = self._rid_selection
+        if not rid:
+            self.message_recherche.set("Clique d'abord une jaquette dans la grille.")
             return
-        titre = self.resultats.item(selection[0], "values")[0]
+        titre = self.cartes_recherche[rid]["titre"].cget("text")
         self.champ_nom.delete(0, "end")
         self.champ_nom.insert(0, titre)
         self._montrer_page("surveillances")
@@ -743,13 +840,13 @@ class SurveillanceC411:
         self.message_recherche.set("Titre mis dans les surveillances : choisis la catégorie puis « ＋ Ajouter ».")
 
     def afficher_details(self):
-        selection = self.resultats.selection()
-        if not selection:
+        rid = self._rid_selection
+        if not rid:
             return
-        rid = selection[0]
+        self.bloc_fiche.pack(fill="x", pady=(10, 0))
         self.affiche_label.config(image="")
         self._details_photo = None
-        if rid in self._fiche_cache:
+        if rid in self._fiche_cache:  # jaquette déjà chargée : fiche instantanée
             data, brut = self._fiche_cache[rid]
             self._details_rid = rid
             self._montrer_details(rid, data, brut)
@@ -768,13 +865,12 @@ class SurveillanceC411:
                     brut = urllib.request.urlopen(source, timeout=20).read()
                 except Exception:
                     brut = None
-            self.root.after(0, lambda: self._montrer_details(rid, data, brut))
+            self._poser_ui(lambda: self._montrer_details(rid, data, brut))
         threading.Thread(target=travail, daemon=True).start()
 
     def _montrer_details(self, rid, data, brut=None):
-        if self._details_rid != rid or not self.resultats.selection() \
-                or self.resultats.selection()[0] != rid:
-            return
+        if self._details_rid != rid or self._rid_selection != rid:
+            return  # la sélection a changé pendant le chargement
         self._fiche_cache[rid] = (data, brut)
         if not data.get("ok"):
             self.details_text.config(text=data.get("message") or "Pas de fiche pour ce torrent.")
@@ -789,9 +885,11 @@ class SurveillanceC411:
                 self.affiche_label.config(image=self._details_photo)
             except Exception:
                 pass
-        self.details_text.config(text=data.get("synopsis") or "Pas de synopsis pour ce torrent.")
+        synopsis = data.get("synopsis") or "Pas de synopsis pour ce torrent."
+        meta = " · ".join(p for p in (data.get("resolution"), data.get("format"),
+                                      data.get("extension")) if p)
+        self.details_text.config(text=(meta + "\n\n" if meta else "") + synopsis)
 
-    # --------------------------------------------------------------- surveillances
     def _construire_surveillances(self):
         contenu = tk.Frame(self.host, bg=BG)
         self.pages["surveillances"] = contenu
@@ -848,9 +946,9 @@ class SurveillanceC411:
         def travail():
             try:
                 data = api_get(self.base, "/surveillances")
-                self.root.after(0, lambda: self._charger(data, None))
+                self._poser_ui(lambda: self._charger(data, None))
             except Exception as exc:
-                self.root.after(0, lambda: self._charger(None, exc))
+                self._poser_ui(lambda: self._charger(None, exc))
         threading.Thread(target=travail, daemon=True).start()
 
     def _charger(self, data, erreur):
@@ -951,12 +1049,12 @@ class SurveillanceC411:
         def travail():
             try:
                 api_post(self.base, "/surveillances", self.jeton, {"surveillances": liste})
-                self.root.after(0, self._apres_enregistrement)
+                self._poser_ui(self._apres_enregistrement)
             except urllib.error.HTTPError as exc:
                 detail = exc.read().decode("utf-8", "replace")
-                self.root.after(0, lambda: self.statut_var.set("Refusé par le service : " + detail[:150]))
+                self._poser_ui(lambda: self.statut_var.set("Refusé par le service : " + detail[:150]))
             except Exception as exc:
-                self.root.after(0, lambda: self.statut_var.set("Échec : " + erreurs.court(exc)))
+                self._poser_ui(lambda: self.statut_var.set("Échec : " + erreurs.court(exc)))
         threading.Thread(target=travail, daemon=True).start()
 
     def _apres_enregistrement(self):
@@ -970,9 +1068,9 @@ class SurveillanceC411:
         def travail():
             try:
                 api_post(self.base, "/surveillances", self.jeton, {"surveillances": liste})
-                self.root.after(0, self.actualiser_surveillances)
+                self._poser_ui(self.actualiser_surveillances)
             except Exception as exc:
-                self.root.after(0, lambda: self.statut_var.set("Échec : " + erreurs.court(exc)))
+                self._poser_ui(lambda: self.statut_var.set("Échec : " + erreurs.court(exc)))
         threading.Thread(target=travail, daemon=True).start()
 
     # --------------------------------------------------------------------- journal
@@ -1012,7 +1110,7 @@ class SurveillanceC411:
                 data = api_get(self.base, "/journal?lignes=40")
             except Exception as exc:
                 data = {"ok": False, "message": erreurs.court(exc)}
-            self.root.after(0, lambda: self._afficher_journal(data))
+            self._poser_ui(lambda: self._afficher_journal(data))
         threading.Thread(target=travail, daemon=True).start()
         self.root.after(8000, self.poll_journal)
 
@@ -1046,9 +1144,9 @@ class SurveillanceC411:
         def travail():
             try:
                 s = api_get(self.base, "/status")
-                self.root.after(0, lambda: self._afficher_etat(s, None))
+                self._poser_ui(lambda: self._afficher_etat(s, None))
             except Exception as exc:
-                self.root.after(0, lambda: self._afficher_etat(None, exc))
+                self._poser_ui(lambda: self._afficher_etat(None, exc))
         threading.Thread(target=travail, daemon=True).start()
         self.root.after(3000, self.poll_etat)
 
