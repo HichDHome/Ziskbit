@@ -94,7 +94,7 @@ def _appliquer_theme(nom):
 
 
 LARGEUR = 760
-HAUTEUR = 1300
+HAUTEUR = 1306
 
 DOSSIER_CONFIG = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "Ziskbit"
 FICHIER_CONFIG = DOSSIER_CONFIG / "ziskbit-panel.json"
@@ -1998,7 +1998,8 @@ class Panneau:
         self._bascule_en_cours = False
         for i, (cle, nom, service, carte) in enumerate(ITEMS_BANDEAU):
             rangee, colonne = divmod(i, 6)
-            x = 34 + colonne * 102
+            # Six tuiles de 96 px avec 6 px d'espace : groupe centré.
+            x = (LARGEUR - (6 * 96 + 5 * 6)) // 2 + colonne * 102
             y = 226 + rangee * 60
             ids = {"cle": cle, "service": service, "carte": carte, "x": x}
             ids["fond"] = arrondi(self.canvas, x, y, x + 96, y + 52, 14,
@@ -2285,8 +2286,8 @@ class Panneau:
     }
     # Écarts d'origine ; ils sont conservés entre les cartes visibles.
     CARTE_ECART = {
-        "camera": 20, "c411": 20, "midi": 16,
-        "lanceur": 20, "stockage": 20, "fiches": 20, "minuteur": 14,
+        "camera": 20, "c411": 20, "midi": 20,
+        "lanceur": 20, "stockage": 20, "fiches": 20, "minuteur": 20,
     }
     MARGE_BAS = 76             # place pour la note de version
 
@@ -2332,6 +2333,11 @@ class Panneau:
             font=("Segoe UI Semibold", 10), fill="#ffffff")
         self._cible((id_fond, id_texte), action)
         return id_fond, id_texte
+
+    def _pilule_centree(self, x, y, largeur, texte, couleur, action):
+        """Bouton principal centré horizontalement dans une carte de 340 px."""
+        return self._pilule(x + (340 - largeur) // 2, y, largeur,
+                            texte, couleur, action)
 
     def _titre_carte(self, x, y, titre, sous=None, id_sous=None):
         self.canvas.create_text(x + 71, y + 18, anchor="w", text=titre,
@@ -2610,8 +2616,8 @@ class Panneau:
         self._icone_animee(self.XL + 17, y + 18, "eclairage")
         self._titre_carte(self.XL, y, "Éclairage",
                           "Lampes, pièces, couleurs et scènes")
-        self._pilule(self.XL + 71, y + 75, 130, "Ouvrir les lumières  ›",
-                     ACCENT, lambda: self._lancer_module("lighting"))
+        self._pilule_centree(self.XL, y + 75, 130, "Ouvrir les lumières  ›",
+                             ACCENT, lambda: self._lancer_module("lighting"))
 
     def _carte_climat(self):
         y = self.Y1
@@ -2619,8 +2625,8 @@ class Panneau:
         self._icone_animee(self.XR + 17, y + 18, "climat")
         self._titre_carte(self.XR, y, "Climatisation",
                           "Splits Daikin et programmes ONECTA")
-        self._pilule(self.XR + 71, y + 75, 118, "Ouvrir le climat  ›",
-                     ACCENT, lambda: self._lancer_module("climate"))
+        self._pilule_centree(self.XR, y + 75, 118, "Ouvrir le climat  ›",
+                             ACCENT, lambda: self._lancer_module("climate"))
 
     def _carte_camera(self):
         y = self.Y1 + 152
@@ -2628,8 +2634,8 @@ class Panneau:
         self._icone_animee(self.XL + 17, y + 18, "camera")
         self._titre_carte(self.XL, y, "Caméra IP",
                           "Flux local sécurisé, lecture VLC")
-        self._pilule(self.XL + 71, y + 75, 118, "Voir la caméra  ›",
-                     ACCENT, lambda: self._lancer_module("camera"))
+        self._pilule_centree(self.XL, y + 75, 118, "Voir la caméra  ›",
+                             ACCENT, lambda: self._lancer_module("camera"))
 
     def _carte_lanceur(self):
         y = self.Y1 + 152
@@ -2650,10 +2656,10 @@ class Panneau:
         self._icone_animee(self.XL + 17, y + 18, "c411")
         self._titre_carte(self.XL, y, "Surveillance C411",
                           "qBittorrent, ratio, filtres et favoris")
-        self._pilule(self.XL + 71, y + 75, 132, "Tableau de bord  ›",
-                     ACCENT, lambda: self._lancer_module("c411-gui"))
+        self._pilule_centree(self.XL, y + 75, 132, "Tableau de bord  ›",
+                             ACCENT, lambda: self._lancer_module("c411-gui"))
         self.id_c411 = self.canvas.create_text(
-            self.XL + 71, y + 116, anchor="w", text="—",
+            self.XL + 104, y + 116, anchor="w", text="—",
             font=("Segoe UI", 9), fill=MUTED)
 
     def _icone_telephone(self, x, y, action=None):
@@ -2809,9 +2815,9 @@ class Panneau:
                     taille=40, picto="liste",
                     action=lambda: self._lancer_python(
                         FICHES_REVISION / "fiche_gui.py", "--vue", "encyclo"))
-        self._pilule(self.XR + 71, y + 75, 130, "Ouvrir les fiches  ›",
-                     TEAL, lambda: self._lancer_python(
-                         FICHES_REVISION / "fiche_gui.py"))
+        self._pilule_centree(self.XR, y + 75, 130, "Ouvrir les fiches  ›",
+                             TEAL, lambda: self._lancer_python(
+                                 FICHES_REVISION / "fiche_gui.py"))
 
     def _carte_minuteur(self):
         """Minuteur de l'écran LCD du boîtier : champs HH/MM/SS, boutons
@@ -2849,9 +2855,9 @@ class Panneau:
         self.id_minuteur_reste = self.canvas.create_text(
             x + 323, y + 72, anchor="e", text="—",
             font=("Segoe UI", 9), fill=MUTED)
-        self._pilule(x + 71, y + 90, 104, "Démarrer", ACCENT,
+        self._pilule(x + 68, y + 90, 104, "Démarrer", ACCENT,
                      self._minuteur_demarrer)
-        self._pilule(x + 183, y + 90, 92, "Arrêter", MUTED,
+        self._pilule(x + 180, y + 90, 92, "Arrêter", MUTED,
                      self._minuteur_arret)
         # La désactivation de la fenêtre termine l'édition du minuteur.
         self.racine.bind("<Deactivate>",
