@@ -371,7 +371,7 @@ Chaque application de bureau ouvre un **volet** : une fenêtre tkinter dans le s
 
 ![Volet Surveillance C411](docs/captures-volets/c411.png)
 
-1. État du moteur et dernier passage ; en-tête avec **marge de téléchargement en Go** et **solde Zen** (clic sur les compteurs pour actualiser).
+1. État du moteur et dernier passage ; en-tête avec **marge de téléchargement en Go** et **solde Zen** (clic sur les compteurs pour actualiser). La fenêtre **Synopsis** est une fiche adaptive avec titre et métadonnées aérés, **corps en police 30** et défilement vertical.
 2. **Ajoute tes titres** : le moteur télécharge et range tout seul.
 3. Journal du moteur en direct et téléchargements qBittorrent avec vignettes.
 4. Tableau de bord web et démarrage du service.

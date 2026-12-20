@@ -738,15 +738,74 @@ class SurveillanceC411:
         carte = self.cartes.get(hash_t)
         titre = carte["titre"].cget("text") if carte is not None else hash_t
         fen = tk.Toplevel(self.root)
-        fen.title(f"Synopsis — {titre}")
-        fen.geometry("640x420")
-        texte = tk.Text(fen, wrap="word", bg=BG, fg=TEXT, font=(POLICE, 10))
-        texte.pack(fill="both", expand=True, padx=10, pady=10)
+        fen.title(f"Ziskbit · Synopsis — {titre}")
+        fen.configure(bg=BG)
+        _iconer(fen, "ziskbit-c411.ico", "Ziskbit.C411")
+
+        # Une fiche lisible, pas une simple zone de texte : dimensions adaptatives,
+        # titre et métadonnées aérés, corps du synopsis triplé (10 -> 30).
+        ecran_largeur = self.root.winfo_screenwidth()
+        ecran_hauteur = self.root.winfo_screenheight()
+        largeur = max(320, min(1200, ecran_largeur - 80))
+        hauteur = max(300, min(850, ecran_hauteur - 80))
+        x = max(0, (ecran_largeur - largeur) // 2)
+        y = max(0, (ecran_hauteur - hauteur) // 2)
+        fen.geometry(f"{largeur}x{hauteur}+{x}+{y}")
+        fen.minsize(min(560, largeur), min(360, hauteur))
+
+        cadre = tk.Frame(fen, bg=CARTE, padx=24, pady=20,
+                         highlightthickness=1, highlightbackground=LINE)
+        cadre.pack(fill="both", expand=True, padx=18, pady=18)
+        entete = tk.Frame(cadre, bg=CARTE)
+        entete.pack(fill="x", pady=(0, 16))
+        tk.Label(entete, text="FICHE C411", bg=CARTE, fg=ACCENT,
+                 font=(POLICE, 11, "bold")).pack(anchor="w")
+        titre_label = tk.Label(entete, text=titre, bg=CARTE, fg=TEXT,
+                               font=(POLICE, 18, "bold"), justify="left", anchor="w",
+                               wraplength=max(280, largeur - 100))
+        titre_label.pack(fill="x", anchor="w", pady=(4, 0))
         meta = " · ".join(p for p in (infos.get("resolution"), infos.get("format"),
                                       infos.get("extension")) if p)
+        meta_label = None
+        if meta:
+            meta_label = tk.Label(entete, text=meta, bg=CARTE, fg=MUTED,
+                                  font=(POLICE, 14), justify="left", anchor="w",
+                                  wraplength=max(280, largeur - 100))
+            meta_label.pack(fill="x", anchor="w", pady=(8, 0))
+
         corps = infos.get("synopsis") or infos.get("message") or "Pas de synopsis."
-        texte.insert("1.0", (meta + "\n\n" if meta else "") + corps)
+        texte = tk.Text(cadre, wrap="word", bg=CARTE, fg=TEXT,
+                        font=(POLICE, 30), spacing1=10, spacing2=6, spacing3=10,
+                        padx=8, pady=8, relief="flat", borderwidth=0,
+                        insertbackground=TEXT, selectbackground=ACCENT,
+                        selectforeground="#ffffff")
+        barre = ttk.Scrollbar(cadre, orient="vertical", command=texte.yview)
+        texte.configure(yscrollcommand=barre.set)
+        texte.pack(side="left", fill="both", expand=True)
+        barre.pack(side="right", fill="y")
+        texte.insert("1.0", corps)
         texte.configure(state="disabled")
+
+        def molette_synopsis(event):
+            delta = getattr(event, "delta", 0)
+            if delta:
+                sens = -1 if delta > 0 else 1
+            else:
+                sens = -1 if getattr(event, "num", 5) == 4 else 1
+            texte.yview_scroll(sens * 3, "units")
+            return "break"  # ne pas faire défiler la grille C411 derrière
+        for evenement in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+            texte.bind(evenement, molette_synopsis)
+
+        def adapter(_e=None):
+            try:
+                disponible = max(280, cadre.winfo_width() - 52)
+            except tk.TclError:
+                return
+            titre_label.configure(wraplength=disponible)
+            if meta_label is not None:
+                meta_label.configure(wraplength=disponible)
+        fen.bind("<Configure>", adapter)
 
     def _masquer_tendance(self, carte: dict):
         """Clic droit sur une tendance : la masquer durablement."""
