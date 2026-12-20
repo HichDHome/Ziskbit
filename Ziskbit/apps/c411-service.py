@@ -765,14 +765,13 @@ GROUPES_TENDANCES = (
 FENETRE_TENDANCES_H = 48
 
 
-def tendances_payload(limite: int = 48) -> dict:
-    """Tendances C411 : films, série TV, animation et jeux PC, les plus seedés.
-    Films/séries/animation : 48 h ; jeux PC : 30 jours (offre plus rare).
-    Un quota par groupe garantit la variété ; le résultat global reste trié
-    par seeders décroissants. La pubDate est lue dans le flux Torznab."""
+def _fetch_tendances() -> list:
+    """Interroge les 4 flux Torznab séquentiellement (pour ne pas augmenter
+    la fréquence des requêtes vers le tracker) et renvoie la liste complète.
+    Films/séries/animation : 48 h ; jeux PC : 30 jours. La pubDate est lue
+    dans le flux Torznab."""
     if ENGINE is None:
-        return {"ok": False, "message": "Le moteur n'est pas démarré : vérifie la configuration C411.",
-                "tendances": []}
+        raise RuntimeError("Le moteur n'est pas démarré : vérifie la configuration C411.")
     try:
         import email.utils
         import xml.etree.ElementTree as ET
@@ -815,11 +814,86 @@ def tendances_payload(limite: int = 48) -> dict:
         for groupe, cat, heures, quota in GROUPES_TENDANCES:
             tendance.extend(flux(cat, groupe, heures, quota))
         tendance.sort(key=lambda t: t["seeders"], reverse=True)
-        selection = tendance[:max(1, min(int(limite), 96))]
-        _prechauffer_affiches([t["id"] for t in selection])
-        return {"ok": True, "tendances": selection}
+        return tendance
     except Exception as exc:
-        return {"ok": False, "message": f"Tendances indisponibles : {exc}", "tendances": []}
+        raise RuntimeError(f"Tendances indisponibles : {exc}") from exc
+
+
+# Cache des tendencies : réponse instantanée (mémoire 60 s, disque 24 h) avec
+# rafraîchissement en arrière-plan. La fréquence des flux vers le tracker
+# reste identique à avant (un passage par minute maximum).
+TENDANCES_TTL_MEM = 60
+TENDANCES_TTL_DISQUE = 24 * 3600
+TENDANCES_FICHIER = APPDATA / "Ziskbit" / "c411-cache" / "tendances.json"
+_TENDANCES_MEM: tuple[float, list] | None = None
+_LOCK_TENDANCES = threading.Lock()
+_TENDANCES_REFRESH = False
+
+
+def _tendances_reponse(tendance: list, limite: int) -> dict:
+    selection = tendance[:max(1, min(int(limite), 96))]
+    _prechauffer_affiches([t["id"] for t in selection])
+    return {"ok": True, "tendances": selection}
+
+
+def _ecrire_cache_tendances(date: float, tendance: list):
+    try:
+        TENDANCES_FICHIER.parent.mkdir(parents=True, exist_ok=True)
+        TENDANCES_FICHIER.write_text(
+            json.dumps({"date": date, "tendances": tendance}, ensure_ascii=False), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def _tendances_rafraichir_en_arriere_plan():
+    global _TENDANCES_MEM, _TENDANCES_REFRESH
+    try:
+        tendance = _fetch_tendances()
+    except Exception:
+        with _LOCK_TENDANCES:
+            _TENDANCES_REFRESH = False
+        return
+    now = time.time()
+    with _LOCK_TENDANCES:
+        _TENDANCES_MEM = (now, tendance)
+        _TENDANCES_REFRESH = False
+    _ecrire_cache_tendances(now, tendance)
+
+
+def tendances_payload(limite: int = 48) -> dict:
+    """Tendances C411 servies depuis le cache local : la grille s'affiche
+    instantanément, y compris au premier lancement après redémarrage."""
+    global _TENDANCES_MEM, _TENDANCES_REFRESH
+    now = time.time()
+    with _LOCK_TENDANCES:
+        mem = _TENDANCES_MEM
+    if mem and now - mem[0] < TENDANCES_TTL_MEM:
+        return _tendances_reponse(mem[1], limite)
+    try:
+        if TENDANCES_FICHIER.is_file():
+            entree = json.loads(TENDANCES_FICHIER.read_text(encoding="utf-8"))
+            date = float(entree.get("date") or 0)
+            tendance = entree.get("tendances") or []
+            if date and now - date < TENDANCES_TTL_DISQUE and isinstance(tendance, list):
+                with _LOCK_TENDANCES:
+                    _TENDANCES_MEM = (date, tendance)
+                    a_rafraichir = now - date >= TENDANCES_TTL_MEM and not _TENDANCES_REFRESH
+                    if a_rafraichir:
+                        _TENDANCES_REFRESH = True
+                if a_rafraichir:
+                    threading.Thread(target=_tendances_rafraichir_en_arriere_plan, daemon=True).start()
+                return _tendances_reponse(tendance, limite)
+    except (OSError, ValueError, TypeError):
+        pass
+    try:
+        tendance = _fetch_tendances()
+    except Exception as exc:
+        return {"ok": False, "message": str(exc), "tendances": []}
+    now = time.time()
+    with _LOCK_TENDANCES:
+        _TENDANCES_MEM = (now, tendance)
+    _ecrire_cache_tendances(now, tendance)
+    return _tendances_reponse(tendance, limite)
 
 
 def ajouter_recherche(result_id: str) -> dict:
@@ -1081,6 +1155,9 @@ def affiche_payload(result_id: str):
     url = infos.get("affiche") if isinstance(infos, dict) else None
     if not url:
         return None
+    # Version allégée des images TMDB : largement suffisante pour les
+    # jaquettes et la fiche, et beaucoup plus rapide à télécharger.
+    url = re.sub(r"(image\.tmdb\.org/t/p/)[^/]+/", r"\1w500/", url)
     try:
         with _OPENER_AFFICHE.open(Request(url, headers=_UA_AFFICHE), timeout=25) as r:
             brut = r.read()

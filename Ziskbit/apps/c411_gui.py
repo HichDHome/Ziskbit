@@ -270,6 +270,7 @@ class SurveillanceC411:
         self._ordre_resultats: list[str] = []
         self._rid_selection = ""
         self._file_vignettes = _queue.Queue()
+        self._file_meta = _queue.Queue()
         self._images_pil: dict = {}
         self._images_brutes: dict = {}
         self._photos_taille: dict = {}
@@ -429,11 +430,13 @@ class SurveillanceC411:
         cadre = tk.Frame(page, bg=BG)
         cadre.pack(fill="both", expand=True)
         self.canvas_cartes = tk.Canvas(cadre, bg=BG, highlightthickness=0)
-        barre_v = ttk.Scrollbar(cadre, orient="vertical", command=self.canvas_cartes.yview)
+        barre_v = ttk.Scrollbar(cadre, orient="vertical", command=self._deplacer_cartes)
         self.canvas_cartes.configure(yscrollcommand=barre_v.set)
         self.canvas_cartes.pack(side="left", fill="both", expand=True)
         barre_v.pack(side="right", fill="y")
         self.canvas_cartes.bind("<Configure>", self._positionner_cartes)
+        for evenement in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+            self.canvas_cartes.bind(evenement, lambda _e: self.root.after(80, self._charger_visibles_tendances))
         self.canvas_cartes.bind("<Motion>", lambda e: self._survol_canvas(self.canvas_cartes, "tendances", e))
         self.canvas_cartes.bind("<Leave>", lambda _e: self._quitter_canvas("tendances"))
         self.vide_dl_var = tk.StringVar(value="Chargement des tendances…")
@@ -614,6 +617,7 @@ class SurveillanceC411:
                                           (i // cols) * haut_carte + 6)
         lignes = (len(self._ordre_cartes) + cols - 1) // cols
         self.canvas_cartes.configure(scrollregion=(0, 0, largeur, lignes * haut_carte + 12))
+        self._charger_visibles_tendances()
 
     def _nouvelle_carte(self, hash_t: str, t: dict) -> dict:
         """Carte VOD en position absolue sur le canvas (zoom au survol)."""
@@ -703,7 +707,6 @@ class SurveillanceC411:
                 if photo is not None:
                     carte["photo"] = photo
                     carte["image"].configure(image=photo)
-                self._charger_vignette(hash_t, cle)
         for cle in list(self.cartes):
             if cle not in vus:
                 self.canvas_cartes.delete(self.cartes[cle]["window"])
@@ -713,6 +716,47 @@ class SurveillanceC411:
         # L'ordre d'affichage suit le filtre/tri : on réordonne la liste
         self._ordre_cartes = [str(t.get("id") or f"local-{i}") for i, t in enumerate(donnees)]
         self._positionner_cartes()
+
+    def _charger_visibles(self, canvas, cartes: dict, ordre: list, taille: tuple[int, int]):
+        """Ne met en file que les jaquettes visibles à l'écran (+ une ligne de
+        marge) : le reste charge au scroll, ce qui allège le démarrage."""
+        try:
+            largeur = canvas.winfo_width()
+            hauteur = canvas.winfo_height()
+            haut = canvas.canvasy(0)
+        except tk.TclError:
+            return
+        if largeur < 50 or hauteur < 50:
+            return
+        pas_x = taille[0] + 28
+        cols = max(1, (largeur - 12) // pas_x)
+        haut_carte = taille[1] + 96
+        premiere = max(0, int(haut // haut_carte) - 1)
+        derniere = int((haut + hauteur) // haut_carte) + 1
+        for i, cle in enumerate(ordre):
+            if i < premiere * cols or i > derniere * cols:
+                continue
+            carte = cartes.get(cle)
+            if carte is None:
+                continue
+            hash_t = carte.get("hash")
+            if hash_t:
+                self._charger_vignette(hash_t, cle, cartes)
+
+    def _deplacer_cartes(self, *args):
+        self.canvas_cartes.yview(*args)
+        self.root.after(80, self._charger_visibles_tendances)
+
+    def _deplacer_resultats(self, *args):
+        self.canvas_resultats.yview(*args)
+        self.root.after(80, self._charger_visibles_recherche)
+
+    def _charger_visibles_tendances(self):
+        self._charger_visibles(self.canvas_cartes, self.cartes, self._ordre_cartes, self._taille_affiche())
+
+    def _charger_visibles_recherche(self):
+        self._charger_visibles(self.canvas_resultats, self.cartes_recherche,
+                               self._ordre_resultats, self._taille_affiche_recherche())
 
     def _charger_vignette(self, hash_t: str, cle: str, cartes: dict | None = None, r: dict | None = None):
         """Met la jaquette en file d'attente : des workers bornés (4) la
@@ -738,8 +782,12 @@ class SurveillanceC411:
         if self._vignettes_workers_started:
             return
         self._vignettes_workers_started = True
-        for _ in range(6):
+        for _ in range(8):
             threading.Thread(target=self._worker_vignettes, daemon=True).start()
+        # Workers métadonnées séparés : les fiches se chargent en parallèle
+        # des images au lieu d'attendre chaque image.
+        for _ in range(2):
+            threading.Thread(target=self._worker_meta, daemon=True).start()
 
     def _worker_vignettes(self):
         while True:
@@ -765,7 +813,14 @@ class SurveillanceC411:
                     brut = None
             self._poser_ui(lambda h=hash_t, c=cle, b=brut, cs=cartes:
                            self._poser_image(h, c, b, cs))
-            # 2) Les métadonnées ensuite (fiche, extension) — préchargées côté service.
+            # 2) Les métadonnées (fiche, extension) partent sur une file
+            # séparée : elles se chargent en parallèle des autres images.
+            self._file_meta.put((hash_t, cle, cartes, r))
+            self._file_vignettes.task_done()
+
+    def _worker_meta(self):
+        while True:
+            hash_t, cle, cartes, r = self._file_meta.get()
             data = None
             try:
                 data = api_get(self.base, "/recherche/details?id=" + urllib.parse.quote(hash_t),
@@ -774,7 +829,7 @@ class SurveillanceC411:
                 data = None
             self._poser_ui(lambda h=hash_t, c=cle, d=data, cs=cartes, rr=r:
                            self._poser_meta(h, c, d, cs, rr))
-            self._file_vignettes.task_done()
+            self._file_meta.task_done()
 
     def _poser_image(self, hash_t: str, cle: str, brut, cartes: dict):
         carte = cartes.get(cle)
@@ -851,11 +906,13 @@ class SurveillanceC411:
         cadre = tk.Frame(contenu, bg=BG)
         cadre.pack(fill="both", expand=True, pady=(6, 0))
         self.canvas_resultats = tk.Canvas(cadre, bg=BG, highlightthickness=0)
-        barre = ttk.Scrollbar(cadre, orient="vertical", command=self.canvas_resultats.yview)
+        barre = ttk.Scrollbar(cadre, orient="vertical", command=self._deplacer_resultats)
         self.canvas_resultats.configure(yscrollcommand=barre.set)
         self.canvas_resultats.pack(side="left", fill="both", expand=True)
         barre.pack(side="right", fill="y")
         self.canvas_resultats.bind("<Configure>", self._positionner_resultats)
+        for evenement in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+            self.canvas_resultats.bind(evenement, lambda _e: self.root.after(80, self._charger_visibles_recherche))
         self.canvas_resultats.bind("<Motion>", lambda e: self._survol_canvas(self.canvas_resultats, "recherche", e))
         self.canvas_resultats.bind("<Leave>", lambda _e: self._quitter_canvas("recherche"))
 
@@ -952,6 +1009,7 @@ class SurveillanceC411:
                                              (i // cols) * haut_carte + 6)
         lignes = (len(self._ordre_resultats) + cols - 1) // cols
         self.canvas_resultats.configure(scrollregion=(0, 0, largeur, lignes * haut_carte + 12))
+        self._charger_visibles_recherche()
 
     def _nouvelle_carte_recherche(self, rid: str, r: dict) -> dict:
         cadre = tk.Frame(self.canvas_resultats, bg=BG, width=self._taille_affiche_recherche()[0] + 16)
@@ -1016,7 +1074,6 @@ class SurveillanceC411:
                 continue
             self.cartes_recherche[rid] = self._nouvelle_carte_recherche(rid, r)
             self._ordre_resultats.append(rid)
-            self._charger_vignette(rid, rid, self.cartes_recherche, r)
         self._positionner_resultats()
 
     def telecharger_selection(self):
