@@ -232,13 +232,17 @@ def redemarrer_complet():
     for z in zombies:
         journaliser("Zombie tué : PID %s (%s)" % (z["pid"], z["nom"]))
         tuer_pid(z["pid"])
-    # 2. Arrête les services proprement
+    # 2. Arrête les services proprement via l'API
     arreter_services()
-    # 3. Tue les processus restants
+    # 3. Tue le superviseur lui-même (sinon le nouveau détecte le port 8420
+    #    occupé et se termine sans relancer les services)
+    tuer_processus("ziskbit-services.py")
+    time.sleep(2)  # laisse le port 8420 se libérer
+    # 4. Tue les processus restants
     tuer_processus("ziskbit-panel.py")
     tuer_processus("ziskbit-launcher.py")
     time.sleep(1)
-    # 4. Relance tout
+    # 5. Relance tout
     relancer()
     journaliser("=== Redémarrage terminé ===")
     return 0
