@@ -47,19 +47,40 @@ function Get-Status {
 function Send-Action {
     param($Cfg,[string]$Name)
     $headers = @{ 'X-Ziskbit-Token' = [string]$Cfg.token }
-    Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:$($Cfg.port)/action/$Name" -Headers $headers -TimeoutSec 5 | Out-Null
+    try {
+        Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:$($Cfg.port)/action/$Name" -Headers $headers -TimeoutSec 5 | Out-Null
+    } catch {
+        throw "Action '$Name' refusée par le service (jeton invalide ou service en panne)."
+    }
+}
+function Stop-Process-Service {
+    # Filet de sécurité : tue les processus Python qui exécutent c411-service.py,
+    # y compris un « zombie » dont le jeton en mémoire ne correspond plus.
+    $proc = @(Get-CimInstance Win32_Process -Filter "Name='python.exe'" -ErrorAction SilentlyContinue |
+        Where-Object { $_.CommandLine -like '*c411-service.py*' })
+    foreach ($p in $proc) { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue }
+    return $proc.Count
+}
+function Arret-Service {
+    # Arrêt propre via l'API ; à défaut, arrêt forcé du processus.
+    param($Cfg)
+    try { Send-Action $Cfg 'arret' } catch { Stop-Process-Service | Out-Null }
+    $stopped = $false
+    for ($i=0; $i -lt 30; $i++) { Start-Sleep -Milliseconds 500; if (-not (Get-Status $Cfg)) { $stopped=$true; break } }
+    if (-not $stopped) {
+        Stop-Process-Service | Out-Null
+        for ($i=0; $i -lt 20; $i++) { Start-Sleep -Milliseconds 500; if (-not (Get-Status $Cfg)) { $stopped=$true; break } }
+    }
+    if (-not $stopped) { throw "Le service C411 ne s'est pas arrêté." }
 }
 function Start-Service {
     param($Cfg)
     $status = Get-Status $Cfg
     if ($status) {
         if ($status.state -notin @('erreur', 'configuration_incomplete')) { return }
-        # Le service répond mais le moteur est en panne : le bouton « Démarrer »
-        # ne faisait rien. On arrête le processus puis on le relance proprement.
-        Send-Action $Cfg 'arret'
-        $stopped = $false
-        for ($i=0; $i -lt 30; $i++) { Start-Sleep -Milliseconds 500; if (-not (Get-Status $Cfg)) { $stopped=$true; break } }
-        if (-not $stopped) { throw "Le service C411 ne s'est pas arrêté (état : $($status.state))." }
+        # Le service répond mais le moteur est en panne : on l'arrête (proprement
+        # ou de force) puis on le relance.
+        Arret-Service $Cfg
     }
     if (-not (Test-Path -LiteralPath $servicePath)) { throw "Service Ziskbit introuvable : $servicePath" }
     $root = [string]$Cfg.install_dir
@@ -88,21 +109,11 @@ try {
     $cfg = Read-Config
     switch ($Action) {
         'start' { Start-Service $cfg }
-        'stop' {
-            if (Get-Status $cfg) {
-                Send-Action $cfg 'arret'
-                for ($i=0; $i -lt 30; $i++) { Start-Sleep -Milliseconds 500; if (-not (Get-Status $cfg)) { break } }
-            }
-        }
+        'stop' { Arret-Service $cfg }
         'pause' { Send-Action $cfg 'pause' }
         'resume' { Send-Action $cfg 'reprise' }
         'restart' {
-            if (Get-Status $cfg) {
-                Send-Action $cfg 'arret'
-                $stopped = $false
-                for ($i=0; $i -lt 30; $i++) { Start-Sleep -Milliseconds 500; if (-not (Get-Status $cfg)) { $stopped=$true; break } }
-                if (-not $stopped) { throw "Le service C411 ne s'est pas arrêté." }
-            }
+            if (Get-Status $cfg) { Arret-Service $cfg }
             Start-Service $cfg
         }
         'dashboard' { Start-Process "http://127.0.0.1:$($cfg.port)/" }
