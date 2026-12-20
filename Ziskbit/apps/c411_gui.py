@@ -559,19 +559,19 @@ class SurveillanceC411:
         if largeur < 50 or hauteur < 50:
             largeur = max(minimum * 3, int(self.largeur_fenetre * 0.6))
             hauteur = max(minimum * 4, int(self.hauteur_fenetre * 0.6))
-        w_hauteur = (hauteur - 204) // 3
+        w_hauteur = (hauteur - 240) // 3  # garde ~40 px de marge verticale
         if w_hauteur < 120:
             # Pas assez de hauteur pour deux lignes lisibles.
             cols = max(2, min(8, largeur // 224))
             w = max(minimum, (largeur - 12) // cols - 28)
         else:
             cols = max(2, min(8, largeur // 224))
-            for candidate in range(cols, 13):
+            # On ne dépasse jamais 8 colonnes : si la hauteur impose des
+            # jaquettes plus petites, on les réduit et on centre la grille.
+            for candidate in range(cols, 9):
                 if (largeur - 12) // candidate - 28 <= w_hauteur:
                     cols = candidate
                     break
-            else:
-                cols = 12
             w = max(80, min(w_hauteur, (largeur - 12) // cols - 28))
         pas_x = w + 28  # 16 px de carte + 12 px d'espacement
         return (w, int(w * 1.5)), cols, pas_x
@@ -799,10 +799,11 @@ class SurveillanceC411:
             return
         taille, cols, pas_x = self._calcul_grille(self.canvas_cartes, 180)
         haut_carte = taille[1] + 96
+        decalage = max(6, (largeur - (cols * pas_x - 12)) // 2)
         for i, cle in enumerate(self._ordre_cartes):
             carte = self.cartes.get(cle)
             if carte is not None:
-                x = (i % cols) * pas_x + 6
+                x = (i % cols) * pas_x + decalage
                 y = (i // cols) * haut_carte + 6
                 self.canvas_cartes.coords(carte["window"], x, y)
                 carte["x"], carte["y"] = x, y
@@ -1230,10 +1231,11 @@ class SurveillanceC411:
             return
         taille, cols, pas_x = self._calcul_grille(self.canvas_resultats, 150)
         haut_carte = taille[1] + 96
+        decalage = max(6, (largeur - (cols * pas_x - 12)) // 2)
         for i, rid in enumerate(self._ordre_resultats):
             carte = self.cartes_recherche.get(rid)
             if carte is not None:
-                x = (i % cols) * pas_x + 6
+                x = (i % cols) * pas_x + decalage
                 y = (i // cols) * haut_carte + 6
                 self.canvas_resultats.coords(carte["window"], x, y)
                 carte["x"], carte["y"] = x, y
