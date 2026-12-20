@@ -672,13 +672,20 @@ class Parametres:
         # Redessine l'arbre à chaque frappe dans la recherche
         var_recherche.trace_add("write", lambda *_a: remplir_arbre())
 
+        def valeur_action(noeud):
+            """Tk peut renvoyer la valeur Treeview sous forme de tuple."""
+            valeur = arbre.item(noeud, "value")
+            if isinstance(valeur, (tuple, list)):
+                return str(valeur[0]) if valeur else ""
+            return str(valeur or "")
+
         def selectionner_action(index):
             if index is None:
                 return
             cle = actions[index]["cle"]
             for noeud in arbre.get_children():
                 for enfant in arbre.get_children(noeud):
-                    if arbre.item(enfant, "value") == cle:
+                    if valeur_action(enfant) == cle:
                         arbre.selection_set(enfant)
                         arbre.focus(enfant)
                         return
@@ -748,7 +755,7 @@ class Parametres:
             noeud = selection[0]
             if not arbre.parent(noeud):
                 return   # catégorie parente : pas une action
-            cle = arbre.item(noeud, "value")
+            cle = valeur_action(noeud)
             index = next((i for i, a in enumerate(actions)
                           if a["cle"] == cle), None)
             if index is None:
@@ -843,8 +850,9 @@ class Parametres:
             defaut_couleur = surcouche.COULEURS_PICTOS.get(defaut_icone, "#8b93a7")
             if var_couleur.get().lower() != defaut_couleur.lower():
                 reg["couleur"] = var_couleur.get()
-            if abs(var_taille.get() - 1.0) > 0.001:
-                reg["taille"] = round(var_taille.get(), 2)
+            # Conserver une taille explicite pour cette action : elle ne
+            # dépend plus de l'échelle globale des autres pastilles.
+            reg["taille"] = round(var_taille.get(), 2)
             if not var_gif.get():
                 reg["gif"] = False
             logo = var_logo.get().strip()
@@ -899,7 +907,7 @@ class Parametres:
                  ).pack(fill="x", padx=12, pady=(2, 4))
 
         _section_titre("Icône")
-        tk.Label(form, text="Clique sur un pictogramme pour le choisir",
+        tk.Label(form, text="Clique sur une catégorie pour la replier, sur un pictogramme pour le choisir",
                  bg=PANEL, fg=MUTED, font=("Segoe UI", 9)).pack(anchor="w", padx=12)
 
         # Palette classée par catégories
@@ -935,6 +943,7 @@ class Parametres:
         CELL = 44
         TARIE_CAT = 24   # hauteur d'un en-tête de catégorie
         ICONE_PX = 32    # taille carrée fixe de chaque icône rendu
+        categories_ouvertes = {nom: True for nom, _icones in ICONES_CATEGORIEES}
 
         # Cache des images PhotoImage par emoji (rendu à taille fixe pour
         # un alignement parfait quelle que soit la taille native de l'emoji).
@@ -990,8 +999,9 @@ class Parametres:
         icone_scroll.pack(side="right", fill="y")
         icone_canvas.pack(side="left", fill="both", expand=True)
 
-        # Liste plate pour le clic : (emoji, x, y, w, h)
+        # Zones cliquables : icônes et en-têtes des boîtes repliables.
         _zones_clic = []
+        _zones_categories = []
         _derniere_largeur = [0]
 
         def dessiner_icones():
@@ -1001,43 +1011,59 @@ class Parametres:
             _derniere_largeur[0] = largeur
             icone_canvas.delete("all")
             _zones_clic.clear()
+            _zones_categories.clear()
             selection = var_icone.get()
-            cols = max(4, largeur // CELL)
+            cols = max(1, (largeur - 16) // CELL)
             y = 4
             for cat_nom, icones in ICONES_CATEGORIEES:
                 if not icones:
                     continue
-                # En-tête de catégorie
-                icone_canvas.create_text(4, y, text=cat_nom, anchor="nw",
-                                         font=("Segoe UI Semibold", 9), fill=MUTED)
-                y += TARIE_CAT
-                for i, e in enumerate(icones):
-                    col = i % cols
-                    lig = i // cols
-                    cx = col * CELL + CELL // 2
-                    cy = y + lig * CELL + CELL // 2
-                    if e == selection:
-                        icone_canvas.create_rectangle(
-                            cx - CELL // 2 + 2, cy - CELL // 2 + 2,
-                            cx + CELL // 2 - 2, cy + CELL // 2 - 2,
-                            outline=ACCENT, width=2)
-                    try:
-                        photo = _image_emoji(e)
-                        if photo is not None:
-                            icone_canvas.create_image(cx, cy, image=photo)
-                        else:
-                            icone_canvas.create_text(cx, cy, text=e,
-                                                     font=("Segoe UI Emoji", 18))
-                    except Exception:
-                        icone_canvas.create_text(cx, cy, text=e,
-                                                 font=("Segoe UI Emoji", 18))
-                    _zones_clic.append((e, col * CELL, y + lig * CELL, CELL, CELL))
+                ouvert = categories_ouvertes.get(cat_nom, True)
                 nb_lig = (len(icones) + cols - 1) // cols
-                y += nb_lig * CELL + 8   # espace après la catégorie
+                hauteur = TARIE_CAT + (nb_lig * CELL + 8 if ouvert else 0) + 4
+                # Chaque catégorie est une boîte avec un en-tête cliquable.
+                icone_canvas.create_rectangle(
+                    2, y, largeur - 2, y + hauteur,
+                    outline=LINE, fill=BG)
+                icone_canvas.create_text(
+                    8, y + 5, text=("▾ " if ouvert else "▸ ") + cat_nom,
+                    anchor="nw", font=("Segoe UI Semibold", 9), fill=ACCENT)
+                _zones_categories.append((cat_nom, 2, y, largeur - 4, TARIE_CAT))
+                if ouvert:
+                    for i, e in enumerate(icones):
+                        col = i % cols
+                        lig = i // cols
+                        cx = 8 + col * CELL + CELL // 2
+                        cy = y + TARIE_CAT + lig * CELL + CELL // 2
+                        if e == selection:
+                            icone_canvas.create_rectangle(
+                                cx - CELL // 2 + 2, cy - CELL // 2 + 2,
+                                cx + CELL // 2 - 2, cy + CELL // 2 - 2,
+                                outline=ACCENT, width=2)
+                        try:
+                            photo = _image_emoji(e)
+                            if photo is not None:
+                                icone_canvas.create_image(cx, cy, image=photo)
+                            else:
+                                icone_canvas.create_text(
+                                    cx, cy, text=e, font=("Segoe UI Emoji", 18))
+                        except Exception:
+                            icone_canvas.create_text(
+                                cx, cy, text=e, font=("Segoe UI Emoji", 18))
+                        _zones_clic.append((
+                            e, 8 + col * CELL,
+                            y + TARIE_CAT + lig * CELL, CELL, CELL))
+                y += hauteur + 8
             icone_canvas.config(scrollregion=(0, 0, largeur, y + 4))
 
         def clic_icone(evenement):
             x, y = evenement.x, evenement.y + icone_canvas.canvasy(0)
+            for cat_nom, zx, zy, zw, zh in _zones_categories:
+                if zx <= x < zx + zw and zy <= y < zy + zh:
+                    categories_ouvertes[cat_nom] = not categories_ouvertes.get(
+                        cat_nom, True)
+                    dessiner_icones()
+                    return
             for e, zx, zy, zw, zh in _zones_clic:
                 if zx <= x < zx + zw and zy <= y < zy + zh:
                     var_icone.set(e)
@@ -1089,8 +1115,8 @@ class Parametres:
 
         rangee_taille = tk.Frame(form, bg=PANEL)
         rangee_taille.pack(fill="x", padx=12, pady=(0, 4))
-        tk.Label(rangee_taille, text="Taille", bg=PANEL, fg=MUTED,
-                 font=("Segoe UI", 9), width=6, anchor="w").pack(side="left")
+        tk.Label(rangee_taille, text="Taille de cette action", bg=PANEL, fg=MUTED,
+                 font=("Segoe UI", 9), width=18, anchor="w").pack(side="left")
         lab_taille = tk.Label(rangee_taille, text="100 %", bg=PANEL, fg=TEXT,
                               font=("Segoe UI", 9, "bold"), width=7)
         ttk.Scale(rangee_taille, from_=0.5, to=2.0, variable=var_taille,
@@ -1101,6 +1127,9 @@ class Parametres:
         lab_taille.pack(side="left", padx=(10, 0))
         var_taille.trace_add("write", lambda *_a: lab_taille.config(
             text="%d %%" % round(var_taille.get() * 100)))
+        tk.Label(form, text="Cette taille remplace l’échelle globale pour cette action uniquement.",
+                 bg=PANEL, fg=MUTED, font=("Segoe UI", 8)).pack(
+                     anchor="w", padx=12, pady=(0, 4))
 
         _section_titre("Position à l’écran")
         rangee_position = tk.Frame(form, bg=PANEL)

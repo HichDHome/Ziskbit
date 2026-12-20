@@ -157,7 +157,7 @@ def personnaliser(cfg: dict, picto: str, titre: str, cle_action=None) -> dict:
     clé d'action est fournie ; la config PAR TYPE (cfg["types"][picto],
     historique) sert de valeurs par défaut. Champs : nom (remplace le
     titre de l'événement si non vide), icône (emoji affiché), couleur
-    (badge + anneau), taille (multiplicateur de l'échelle), gif (bool).
+    (badge + anneau), taille (remplace l'échelle globale si elle est personnalisée), gif (bool).
     """
     reg = dict((cfg.get("types") or {}).get(picto) or {})
     if cle_action:
@@ -176,6 +176,7 @@ def personnaliser(cfg: dict, picto: str, titre: str, cle_action=None) -> dict:
         couleur = ""
     if couleur and not couleur.startswith("#"):
         couleur = ""
+    taille_personnalisee = reg.get("taille") is not None
     try:
         taille = float(reg.get("taille", 1.0))
     except (TypeError, ValueError):
@@ -189,6 +190,7 @@ def personnaliser(cfg: dict, picto: str, titre: str, cle_action=None) -> dict:
         "titre": nom or titre,
         "couleur": couleur or COULEURS_PICTOS.get(picto, "#8b93a7"),
         "taille": taille,
+        "taille_personnalisee": taille_personnalisee,
         "gif": bool(reg.get("gif", True)),
         "position": position,
     }
@@ -382,6 +384,7 @@ def _boucle(surc):
             "alpha": 0.0, "montee": 12.0, "couleur": "#8b93a7",
             "img_ss": None, "photo": None, "ids": None, "centre": None,
             "taille_type": 1.0,
+            "taille_personnalisee": False,
             "gif_frames": None, "gif_idx": 0, "gif_quand": 0.0,
             "gif_actif": False, "gif_picto": None, "picto_origine": "",
             "cle_action": None, "position": "bas"}
@@ -618,10 +621,11 @@ def _boucle(surc):
     def tick():
         maintenant = _time.time()
         cfg = surc.cfg_fraiche()
-        # Échelle effective : globale × taille du type de pastille courant.
+        # Échelle effective : taille de l'action si personnalisée, sinon globale.
         cfg_rendu = dict(cfg)
-        cfg_rendu["echelle"] = round(
-            cfg["echelle"] * etat.get("taille_type", 1.0), 3)
+        echelle_action = (etat.get("taille_type", 1.0)
+                          if etat.get("taille_personnalisee") else cfg["echelle"])
+        cfg_rendu["echelle"] = round(echelle_action, 3)
         if (cfg_rendu["theme"], cfg_rendu["echelle"],
                 etat["couleur"]) != etat["cle"]:
             construire(cfg_rendu)
@@ -650,11 +654,15 @@ def _boucle(surc):
             if pers["couleur"] != etat["couleur"]:
                 etat["couleur"] = pers["couleur"]
                 change = True
-            if pers["taille"] != etat.get("taille_type", 1.0):
+            if (pers["taille"] != etat.get("taille_type", 1.0)
+                    or pers.get("taille_personnalisee", False)
+                    != etat.get("taille_personnalisee", False)):
                 etat["taille_type"] = pers["taille"]
+                etat["taille_personnalisee"] = pers.get("taille_personnalisee", False)
                 cfg_rendu = dict(cfg)
                 cfg_rendu["echelle"] = round(
-                    cfg["echelle"] * pers["taille"], 3)
+                    pers["taille"] if pers.get("taille_personnalisee")
+                    else cfg["echelle"], 3)
                 change = True
             if pers["titre"] != etat["titre"]:
                 etat["titre"] = pers["titre"]
