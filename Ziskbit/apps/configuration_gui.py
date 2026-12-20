@@ -872,22 +872,34 @@ class Parametres:
             selectionner_action(etat["index"])
             charger()
 
-        lab_type = tk.Label(form, text="Action : —", bg=PANEL, fg=TEXT,
-                            font=("Segoe UI Semibold", 10))
-        lab_type.pack(anchor="w", padx=12, pady=(12, 6))
+        def _section_titre(texte):
+            """En-tête de section avec ligne de séparation."""
+            cadre = tk.Frame(form, bg=PANEL)
+            cadre.pack(fill="x", padx=12, pady=(14, 4))
+            tk.Label(cadre, text=texte, bg=PANEL, fg=ACCENT,
+                     font=("Segoe UI Semibold", 9)).pack(side="left")
+            tk.Frame(cadre, bg=LINE, height=1).pack(fill="x", side="left",
+                                                     padx=(8, 0), pady=6)
 
+        lab_type = tk.Label(form, text="Action : —", bg=PANEL, fg=TEXT,
+                            font=("Segoe UI Semibold", 11))
+        lab_type.pack(anchor="w", padx=12, pady=(12, 4))
+
+        _section_titre("Activation")
         case_active = tk.Checkbutton(form, text="Pastille activée pour cette action",
                                      variable=var_active, bg=PANEL, fg=TEXT,
-                                     font=("Segoe UI", 9),
+                                     font=("Segoe UI", 10),
                                      activebackground=PANEL, selectcolor=PANEL)
-        case_active.pack(anchor="w", padx=12, pady=(0, 6))
+        case_active.pack(anchor="w", padx=12, pady=(0, 4))
 
-        tk.Label(form, text="Nom (vide = titre de l'action)",
+        _section_titre("Nom")
+        tk.Label(form, text="Nom personnalisé (vide = titre de l’action)",
                  bg=PANEL, fg=MUTED, font=("Segoe UI", 9)).pack(anchor="w", padx=12)
         tk.Entry(form, textvariable=var_nom, font=("Segoe UI", 10)
-                 ).pack(fill="x", padx=12, pady=(2, 6))
+                 ).pack(fill="x", padx=12, pady=(2, 4))
 
-        tk.Label(form, text="Icône (clique sur un pictogramme)",
+        _section_titre("Icône")
+        tk.Label(form, text="Clique sur un pictogramme pour le choisir",
                  bg=PANEL, fg=MUTED, font=("Segoe UI", 9)).pack(anchor="w", padx=12)
 
         # Palette classée par catégories
@@ -1044,15 +1056,16 @@ class Parametres:
         # Dessin initial après que le widget ait une largeur
         icone_canvas.after(80, dessiner_icones)
 
+        _section_titre("Apparence")
         case_gif = tk.Checkbutton(form, text="Animation GIF animée (si disponible)",
                                   variable=var_gif, bg=PANEL, fg=TEXT,
-                                  font=("Segoe UI", 9),
+                                  font=("Segoe UI", 10),
                                   activebackground=PANEL, selectcolor=PANEL)
-        case_gif.pack(anchor="w", padx=12, pady=(0, 6))
+        case_gif.pack(anchor="w", padx=12, pady=(0, 4))
 
         rangee_logo = tk.Frame(form, bg=PANEL)
-        rangee_logo.pack(anchor="w", padx=12, pady=(0, 6))
-        tk.Label(rangee_logo, text="Logo du programme (GIF animé)",
+        rangee_logo.pack(anchor="w", padx=12, pady=(0, 4))
+        tk.Label(rangee_logo, text="Logo du programme (GIF)",
                  bg=PANEL, fg=MUTED, font=("Segoe UI", 9)).pack(side="left")
         apercu_logo = tk.Canvas(rangee_logo, width=48, height=48, bg=PANEL,
                                 highlightthickness=0)
@@ -1064,7 +1077,7 @@ class Parametres:
         maj_apercu_logo()
 
         rangee_couleur = tk.Frame(form, bg=PANEL)
-        rangee_couleur.pack(anchor="w", padx=12, pady=(0, 6))
+        rangee_couleur.pack(anchor="w", padx=12, pady=(0, 4))
         tk.Label(rangee_couleur, text="Couleur", bg=PANEL, fg=MUTED,
                  font=("Segoe UI", 9)).pack(side="left")
         apercu_couleur = tk.Label(rangee_couleur, text="  ", bg="#8b93a7",
@@ -1074,36 +1087,36 @@ class Parametres:
                    ).pack(side="left")
         var_couleur.trace_add("write", maj_apercu_couleur)
 
-        tk.Label(form, text="Taille de la pastille", bg=PANEL, fg=MUTED,
-                 font=("Segoe UI", 9)).pack(anchor="w", padx=12)
         rangee_taille = tk.Frame(form, bg=PANEL)
-        rangee_taille.pack(fill="x", padx=12, pady=(2, 6))
+        rangee_taille.pack(fill="x", padx=12, pady=(0, 4))
+        tk.Label(rangee_taille, text="Taille", bg=PANEL, fg=MUTED,
+                 font=("Segoe UI", 9), width=6, anchor="w").pack(side="left")
         lab_taille = tk.Label(rangee_taille, text="100 %", bg=PANEL, fg=TEXT,
-                              font=("Segoe UI", 9), width=7)
+                              font=("Segoe UI", 9, "bold"), width=7)
         ttk.Scale(rangee_taille, from_=0.5, to=2.0, variable=var_taille,
                   length=200,
                   command=lambda _v: lab_taille.config(
                       text="%d %%" % round(var_taille.get() * 100))
-                  ).pack(side="left")
+                  ).pack(side="left", padx=(6, 0))
         lab_taille.pack(side="left", padx=(10, 0))
         var_taille.trace_add("write", lambda *_a: lab_taille.config(
             text="%d %%" % round(var_taille.get() * 100)))
 
-        tk.Label(form, text="Position de la pastille à l’écran",
-                 bg=PANEL, fg=MUTED, font=("Segoe UI", 9)).pack(anchor="w", padx=12)
+        _section_titre("Position à l’écran")
         rangee_position = tk.Frame(form, bg=PANEL)
-        rangee_position.pack(anchor="w", padx=12, pady=(2, 6))
+        rangee_position.pack(anchor="w", padx=12, pady=(0, 4))
         ttk.Combobox(rangee_position, textvariable=var_position, state="readonly",
                      values=["bas", "haut", "bas_gauche", "bas_droite"],
                      width=16).pack(side="left")
         tk.Label(rangee_position, text="(bas = bas-centre par défaut)",
                  bg=PANEL, fg=MUTED, font=("Segoe UI", 8)).pack(side="left", padx=(8, 0))
 
+        _section_titre("Actions")
         rangee_actions = tk.Frame(form, bg=PANEL)
-        rangee_actions.pack(anchor="w", padx=12, pady=(6, 12))
+        rangee_actions.pack(anchor="w", padx=12, pady=(0, 12))
         PillButton(rangee_actions, "Enregistrer", enregistrer, "accent"
                    ).pack(side="left", padx=(0, 8))
-        PillButton(rangee_actions, "Réinitialiser cette action", reinitialiser,
+        PillButton(rangee_actions, "Réinitialiser", reinitialiser,
                    "quiet").pack(side="left", padx=(0, 8))
         PillButton(rangee_actions, "Fermer", fenetre.destroy, "quiet"
                    ).pack(side="left")
