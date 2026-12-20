@@ -728,6 +728,14 @@ def extension_principale(fichiers) -> str:
     return nom.rsplit(".", 1)[1].lower()
 
 
+_RE_HORS_VF = re.compile(r"(?i)(vostfr|vost|\bvo\b)")
+
+
+def _release_vf(titre: str) -> bool:
+    """Uniquement les versions françaises : on écarte VOSTFR, VOST et VO."""
+    return not _RE_HORS_VF.search(str(titre or ""))
+
+
 def recherche_payload(query: str, toutes_categories: bool = False, cats: str = "") -> dict:
     """Recherche directe sur C411 via le moteur c411-autodl : catégories
     surveillées par défaut, toutes si toutes_categories, ou la catégorie
@@ -744,7 +752,10 @@ def recherche_payload(query: str, toutes_categories: bool = False, cats: str = "
         toutes = toutes_categories and not cats
         if cats:
             cfg["cats"] = cats  # copie de la config : la config du moteur n'est pas touchée
-        resultats = ENGINE.exclusive(search, cfg, ENGINE.ctx, str(query)[:100], toutes)
+        # Limite haute : le moteur demande 50 par défaut, on veut plus de
+        # résultats. Et uniquement des versions françaises (pas de VOSTFR/VO).
+        resultats = ENGINE.exclusive(search, cfg, ENGINE.ctx, str(query)[:100], toutes, limit=200)
+        resultats = [r for r in resultats if _release_vf(r.get("titre", ""))]
         for r in resultats:
             r.update(infos_release(r.get("titre", "")))  # résolution / format pour l'affichage
         _prechauffer_affiches([str(r.get("id") or "") for r in resultats])
@@ -797,9 +808,12 @@ def _fetch_tendances() -> list:
                 if not taille:
                     enclosure = it.find("enclosure")
                     taille = enclosure.get("length") if enclosure is not None else "0"
+                titre = it.findtext("title") or "?"
+                if not _release_vf(titre):
+                    continue  # uniquement les versions françaises
                 out.append({
                     "id": str(attrs.get("infohash") or "").lower(),
-                    "titre": it.findtext("title") or "?",
+                    "titre": titre,
                     "taille": int(taille) if str(taille).isdigit() else 0,
                     "seeders": int(attrs.get("seeders") or 0),
                     "leechers": int(attrs.get("leechers") or 0),

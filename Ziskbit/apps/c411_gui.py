@@ -514,14 +514,6 @@ class SurveillanceC411:
     def _oublier_survol(self, carte: dict):
         for w in carte.get("widgets", ()):
             self._widgets_cartes.pop(str(w), None)
-        volet = carte.get("volet")
-        if volet is not None:
-            try:
-                carte["canvas"].delete(volet["window"])
-            except tk.TclError:
-                pass
-            for w in (volet["cadre"], volet["titre"], volet["meta"], volet["syn"]):
-                self._widgets_cartes.pop(str(w), None)
 
     def _carte_sous_curseur(self):
         """Renvoie (clé, page) de la carte sous le curseur, ou None. Fiable
@@ -572,7 +564,6 @@ class SurveillanceC411:
             self.root.after(40, lambda: self._verifier_sortie(carte))
             return
         self._animer_carte(carte, 1.05, 0.0)
-        self._montrer_volet(carte)
 
     def _verifier_sortie(self, carte: dict):
         if carte.get("anim") or not carte["cadre"].winfo_exists():
@@ -581,7 +572,6 @@ class SurveillanceC411:
         if cible is not None and cible == (carte.get("cle"), carte.get("nom")):
             return  # la souris est toujours sur la carte
         self._animer_carte(carte, 1.0, 0.0)
-        self._cacher_volet(carte)
 
     def _animer_carte(self, carte: dict, zoom_cible: float, ov_cible: float):
         """Zoom de la carte et apparition/disparition de l'info en douceur."""
@@ -627,111 +617,6 @@ class SurveillanceC411:
             else:
                 overlay.place(relx=0, rely=1, anchor="sw", width=w, height=haut)
 
-    def _construire_volet(self, carte: dict):
-        """Volet latéral type Plex : panneau d infos à côté de la jaquette,
-        construit paresseusement au premier survol."""
-        if carte.get("volet") is not None:
-            return
-        canvas = carte["canvas"]
-        cadre = tk.Frame(canvas, bg=CARTE, highlightthickness=1, highlightbackground=LINE)
-        fiche = self._fiche_cache.get(carte.get("hash"))
-        infos = fiche[0] if fiche and isinstance(fiche[0], dict) else {}
-        titre = tk.Label(cadre, text=carte["titre"].cget("text"), bg=CARTE, fg=TEXT,
-                         font=("Segoe UI Semibold", 10), wraplength=232, justify="left", anchor="nw")
-        titre.pack(fill="x", padx=10, pady=(10, 2))
-        meta = tk.Label(cadre, text=self._texte_meta_volet(carte, infos), bg=CARTE, fg=MUTED,
-                        font=("Segoe UI", 9), wraplength=232, justify="left", anchor="nw")
-        meta.pack(fill="x", padx=10)
-        syn = tk.Label(cadre, text=infos.get("synopsis") or "", bg=CARTE, fg=MUTED,
-                       font=("Segoe UI", 9), wraplength=232, justify="left", anchor="nw")
-        syn.pack(fill="x", padx=10, pady=(6, 10))
-        window = canvas.create_window((0, 0), window=cadre, anchor="nw", state="hidden")
-        carte["volet"] = {"cadre": cadre, "window": window, "titre": titre,
-                          "meta": meta, "syn": syn, "p": 0.0, "anim": False}
-        # Le volet reste ouvert si la souris passe dessus pour le lire.
-        for w in (cadre, titre, meta, syn):
-            self._widgets_cartes[str(w)] = (carte.get("cle"), carte.get("nom"))
-
-    def _texte_meta_volet(self, carte: dict, infos: dict) -> str:
-        meta_txt = carte["meta"].cget("text")
-        if infos.get("extension"):
-            meta_txt = (meta_txt + "\n" if meta_txt else "") + infos["extension"]
-        return meta_txt
-
-    def _maj_volet(self, carte: dict):
-        """Resynchronise le contenu du volet quand la fiche arrive."""
-        v = carte.get("volet")
-        if v is None:
-            return
-        fiche = self._fiche_cache.get(carte.get("hash"))
-        if not fiche or not isinstance(fiche[0], dict) or not fiche[0].get("ok"):
-            return
-        infos = fiche[0]
-        v["titre"].configure(text=carte["titre"].cget("text"))
-        v["meta"].configure(text=self._texte_meta_volet(carte, infos))
-        v["syn"].configure(text=infos.get("synopsis") or "")
-
-    def _montrer_volet(self, carte: dict):
-        self._construire_volet(carte)
-        self._maj_volet(carte)
-        self._animer_volet(carte, 1.0)
-
-    def _cacher_volet(self, carte: dict):
-        if carte.get("volet") is not None:
-            self._animer_volet(carte, 0.0)
-
-    def _animer_volet(self, carte: dict, cible: float):
-        """Glissement + fondu du volet, dans les deux sens (8 étapes)."""
-        v = carte.get("volet")
-        if v is None:
-            return
-        canvas = carte["canvas"]
-        canvas.itemconfigure(v["window"], state="normal")
-        canvas.tag_raise(v["window"])
-        depart = v.get("p", 0.0)
-        etapes = 8
-        def pas(i):
-            if i > etapes:
-                v["anim"] = False
-                v["p"] = cible
-                if cible == 0.0:
-                    canvas.itemconfigure(v["window"], state="hidden")
-                return
-            f = i / etapes
-            self._appliquer_volet(carte, depart + (cible - depart) * f)
-            self.root.after(20, lambda i=i: pas(i + 1))
-        v["anim"] = True
-        pas(1)
-
-    def _appliquer_volet(self, carte: dict, p: float):
-        v = carte.get("volet")
-        if v is None:
-            return
-        canvas = carte["canvas"]
-        taille = carte["taille"]
-        larg = 260
-        w = max(1, int(larg * p))
-        h = taille[1] + 70
-        x0, y0 = carte.get("x", 0), carte.get("y", 0)
-        try:
-            largeur_canvas = canvas.winfo_width()
-        except tk.TclError:
-            largeur_canvas = 0
-        droite = x0 + taille[0] + 16 + 8
-        a_droite = True if largeur_canvas < 50 else droite + larg <= largeur_canvas - 6
-        if a_droite:
-            x = droite  # le volet glisse depuis le bord droit de la carte
-        else:
-            x = x0 - larg - 8 + (larg - w)  # bord droit collé à la carte
-        canvas.coords(v["window"], x, y0)
-        canvas.itemconfigure(v["window"], width=w, height=h)
-        # tkinter n'a pas d'alpha : fondu simulé par interpolation des couleurs.
-        fond = self._mélanger(BG, CARTE, p)
-        v["cadre"].configure(bg=fond, highlightbackground=fond)
-        v["titre"].configure(bg=fond, fg=self._mélanger(BG, TEXT, p))
-        v["meta"].configure(bg=fond, fg=self._mélanger(BG, MUTED, p))
-        v["syn"].configure(bg=fond, fg=self._mélanger(BG, MUTED, p))
-
     def _positionner_cartes(self, _e=None):
         """Position absolue des cartes : permet le zoom au survol sans
         déplacer les voisines (contrairement à une grille)."""
@@ -752,8 +637,6 @@ class SurveillanceC411:
                 y = (i // cols) * haut_carte + 6
                 self.canvas_cartes.coords(carte["window"], x, y)
                 carte["x"], carte["y"] = x, y
-                if carte.get("volet") is not None and carte["volet"].get("p", 0) > 0:
-                    self._appliquer_volet(carte, carte["volet"]["p"])
         lignes = (len(self._ordre_cartes) + cols - 1) // cols
         self.canvas_cartes.configure(scrollregion=(0, 0, largeur, lignes * haut_carte + 12))
         self._charger_visibles_tendances()
@@ -847,9 +730,9 @@ class SurveillanceC411:
                 self.cartes[cle] = self._nouvelle_carte(hash_t, t)
                 self._enregistrer_survol(cle, "tendances", self.cartes[cle])
             carte = self.cartes[cle]
-            meta = f"{age_texte(t.get('ajoute'))} · ▲ {t.get('seeders', 0)} seeders"
+            carte["poids"] = format_taille(t.get("taille"))
             carte["titre"].configure(text=t.get("titre", ""))
-            carte["meta"].configure(text=meta)
+            carte["meta"].configure(text=carte["poids"])
             if hash_t:
                 photo = self._photo_jaquette(hash_t, carte["taille"])
                 if photo is not None:
@@ -1015,11 +898,13 @@ class SurveillanceC411:
         if isinstance(data, dict) and data.get("ok"):
             self._fiche_cache[hash_t] = (data, self._images_brutes.get(hash_t))
             carte = cartes.get(cle)
-            if carte is not None and r is not None:
-                extension = data.get("extension") or "—"
-                carte["meta"].configure(text=f"{self._meta_release(r)}\n{extension}")
             if carte is not None:
-                self._maj_volet(carte)
+                # Carte : titre + poids du fichier + format (résolution, format, extension).
+                parties = [carte.get("poids") or ""]
+                for champ in ("resolution", "format", "extension"):
+                    if data.get(champ):
+                        parties.append(str(data[champ]))
+                carte["meta"].configure(text=" · ".join(p for p in parties if p))
 
     def _construire_recherche(self):
         contenu = tk.Frame(self.host, bg=BG)
@@ -1163,8 +1048,6 @@ class SurveillanceC411:
                 y = (i // cols) * haut_carte + 6
                 self.canvas_resultats.coords(carte["window"], x, y)
                 carte["x"], carte["y"] = x, y
-                if carte.get("volet") is not None and carte["volet"].get("p", 0) > 0:
-                    self._appliquer_volet(carte, carte["volet"]["p"])
         lignes = (len(self._ordre_resultats) + cols - 1) // cols
         self.canvas_resultats.configure(scrollregion=(0, 0, largeur, lignes * haut_carte + 12))
         self._charger_visibles_recherche()
@@ -1198,6 +1081,7 @@ class SurveillanceC411:
                  "zone_img": zone_img, "image": image, "titre": titre, "meta": meta,
                  "overlay": overlay, "olabel": olabel, "photo": None, "taille": taille,
                  "hash": rid, "zoom": 1.0, "ov": 0.0, "anim": False,
+                 "poids": format_taille(r.get("taille")),
                  "photo_source": self._images_pil.get(rid)}
         self._attacher_survol(carte, "recherche")
         return carte
