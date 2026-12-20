@@ -1,10 +1,11 @@
 # -*- coding: utf-8 -*-
 """ziskbit-services.py — un seul processus pour les services Ziskbit.
 
-Fusionne quatre services qui tournaient chacun dans leur propre
-interpréteur Python (soit ~4 × 30 Mo de RAM pour le même travail) :
+Fusionne les services qui tournaient chacun dans leur propre
+interpréteur Python (afin de limiter la RAM utilisée) :
 
-    stockage  -> stockage-service.py      (port 8415, écran du boîtier)
+    stockage  -> stockage-service.py      (port 8415, disques et météo)
+    monitoring_lcd -> monitoring-lcd-service.py (port 8417, écran du boîtier)
     nfc       -> nfc-serveur.py           (port 48721, tags NFC et QR)
     midi      -> midi-nexus.py            (port 8416, contrôleurs MIDI)
     camera    -> camera-surveillance.py   (clips, sans port HTTP)
@@ -21,7 +22,7 @@ Le service C411 reste volontairement autonome : il exige le Python
 embarqué de son installation (c411_autodl), pas celui-ci.
 
 Usage :
-    pythonw ziskbit-services.py              # démarre les 4 services
+    pythonw ziskbit-services.py              # démarre les services configurés
     pythonw ziskbit-services.py nfc midi     # démarre seulement ceux-là
 
 Si un superviseur tourne déjà (port de contrôle 8420), la commande est
@@ -46,9 +47,11 @@ if DOSSIER not in sys.path:
     sys.path.insert(0, DOSSIER)
 
 PORT_CONTROLE = 8420
-PORTS = {"stockage": 8415, "nfc": 48721, "c411": 8412, "midi": 8416}
+PORTS = {"stockage": 8415, "monitoring_lcd": 8417,
+         "nfc": 48721, "c411": 8412, "midi": 8416}
 SERVICES = {
     "stockage": "stockage-service.py",
+    "monitoring_lcd": "monitoring-lcd-service.py",
     "nfc": "nfc-serveur.py",
     "midi": "midi-nexus.py",
     "camera": "camera-surveillance.py",
@@ -58,7 +61,8 @@ SERVICES = {
 # Services lancés au démarrage quand aucun nom n'est précisé en ligne de
 # commande (session Windows, lancement de l'application). NFC est exclu :
 # peu utilisé ; la caméra / vidéosurveillance est incluse.
-SERVICES_DEMARRAGE = ["stockage", "midi", "camera", "telephone", "temperature"]
+SERVICES_DEMARRAGE = ["stockage", "monitoring_lcd", "midi", "camera",
+                      "telephone", "temperature"]
 
 # Fichier de configuration persistante pour les services lancés au démarrage.
 # Format : {"services": ["stockage", "midi", ...]}
@@ -228,7 +232,14 @@ def demarrer_service(nom):
 
 def arreter_service(nom):
     """Arrêt gracieux, avec la méthode propre à chaque service."""
-    if nom == "stockage" and port_repond(PORTS["stockage"]):
+    if nom == "monitoring_lcd" and port_repond(PORTS["monitoring_lcd"]):
+        try:
+            urllib.request.urlopen(
+                "http://127.0.0.1:%d/arret" % PORTS["monitoring_lcd"], timeout=2).read()
+            return "arret-demande"
+        except OSError:
+            pass
+    elif nom == "stockage" and port_repond(PORTS["stockage"]):
         try:
             urllib.request.urlopen("http://127.0.0.1:8415/arret", timeout=2).read()
             return "arret-demande"

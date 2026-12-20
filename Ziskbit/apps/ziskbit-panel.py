@@ -14,7 +14,7 @@ Contenu :
     (banque/profil, badges M-Audio et Arturia, 4 faders, 4 knobs) ;
   - Gestion réseau : 4 disques (8415/stockage, cliquables) + débit réseau ;
   - Fiches-révision (fiche_gui.py, interface Flet) ;
-  - Minuteur de l'écran LCD du boîtier (lcd-soeyi.json + 8415/lcd).
+  - Minuteur de l'écran LCD du boîtier (lcd-soeyi.json + 8417/lcd).
   Les actions passent par apps/launch.py (dispatcher) via lance-silencieux.exe.
 
 Journal : %TEMP%\\ziskbit-panel.log. Réglages (position) :
@@ -126,7 +126,7 @@ URL_METEO = "http://127.0.0.1:8415/meteo"
 URL_STOCKAGE = "http://127.0.0.1:8415/stockage"
 URL_C411 = "http://127.0.0.1:8412/panneau"
 URL_MIDI = "http://127.0.0.1:8416/panneau"
-URL_LCD = "http://127.0.0.1:8415/lcd"
+URL_LCD = "http://127.0.0.1:8417/lcd"
 
 # Actions des cartes : dispatcher apps/launch.py via lance-silencieux.exe.
 LANCEUR = r"C:\Ziskbit\lanceur\lance-silencieux.exe"
@@ -278,7 +278,7 @@ class Etat:
         self.net_txt = None      # "↓ … ↑ …" (psutil, delta entre passages)
         self.net_prev = None     # (bytes_recv, bytes_sent) du passage précédent
         self.net_prev_t = 0.0
-        self.minuteur = None     # « minuteur » de 8415/lcd : actif/reste/duree
+        self.minuteur = None     # « minuteur » de 8417/lcd : actif/reste/duree
 
 
 ETAT = Etat()
@@ -418,7 +418,7 @@ def boucle_midi():
 
 
 def boucle_minuteur():
-    """Minuteur de l'écran LCD : lit 8415/lcd chaque seconde (état partagé,
+    """Minuteur de l'écran LCD : lit 8417/lcd chaque seconde (état partagé,
     sans toucher à tkinter)."""
     while True:
         try:
@@ -2258,6 +2258,7 @@ class Panneau:
         "c411": "c411",
         "midi": "midi",
         "stockage": "stockage",
+        "minuteur": "monitoring_lcd",
     }
     COLONNE_GAUCHE = ("eclairage", "camera", "c411", "midi")
     COLONNE_DROITE = ("climat", "lanceur", "stockage", "fiches", "minuteur")
@@ -2455,12 +2456,10 @@ class Panneau:
         return services, valides, c411_state
 
     def _carte_visible(self, nom, services, services_valides, c411_state):
-        # Préférence manuelle commune aux Paramètres et au bandeau.
-        if not self.cartes_visibles.get(nom, True):
-            return False
         service = self.CARTE_SERVICE.get(nom)
         if service is None:
-            return True
+            # Préférence manuelle pour les cartes sans service (dont Lanceur).
+            return self.cartes_visibles.get(nom, True)
         if service == "c411":
             # None = état pas encore connu : on ne masque pas la carte.
             # La pause C411 compte comme un service désactivé.
@@ -2806,7 +2805,7 @@ class Panneau:
         """Minuteur de l'écran LCD du boîtier : champs HH/MM/SS, boutons
         Démarrer/Arrêter et temps restant. Le service lcd-soeyi.py lit
         %LOCALAPPDATA%\\Ziskbit\\lcd-soeyi.json (clés minuteur_duree en
-        secondes, minuteur_debut timestamp) et expose 8415/lcd."""
+        secondes, minuteur_debut timestamp) et expose 8417/lcd."""
         x, y = self.XR, 1032
         self._carte(x, y, x + 340, y + 132)
         self._icone_animee(x + 17, y + 18, "minuteur")
@@ -2834,7 +2833,7 @@ class Panneau:
         for cx in (x + 114, x + 164):
             self.canvas.create_text(cx, y + 72, text=":",
                                     font=("Segoe UI Semibold", 12), fill=MUTED)
-        # Temps restant, mis à jour chaque seconde depuis 8415/lcd.
+        # Temps restant, mis à jour chaque seconde depuis 8417/lcd.
         self.id_minuteur_reste = self.canvas.create_text(
             x + 323, y + 72, anchor="e", text="—",
             font=("Segoe UI", 9), fill=MUTED)
@@ -3318,7 +3317,7 @@ class Panneau:
         self.canvas.itemconfigure(self.id_net, text=texte or "")
 
     def _maj_minuteur(self):
-        """Temps restant du minuteur LCD, lu par boucle_minuteur (8415/lcd).
+        """Temps restant du minuteur LCD, lu par boucle_minuteur (8417/lcd).
         Service injoignable : on garde le dernier texte affiché."""
         if getattr(self, "id_minuteur_reste", None) is None:
             return

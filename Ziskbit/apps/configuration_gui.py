@@ -1287,7 +1287,7 @@ class Parametres:
 
         Fusion de l'outil « Écran du boîtier » (ecran-boitier_gui.py) :
         zones, case d'activation, test, journal, valeurs et état du service
-        en direct (API http://127.0.0.1:8415/lcd, rafraîchie toutes les 2 s
+        en direct (API http://127.0.0.1:8417/lcd, rafraîchie toutes les 2 s
         quand la page est affichée).
         """
         carte = _carte(parent, "ÉCRAN DU BOÎTIER")
@@ -1408,13 +1408,13 @@ class Parametres:
             try:
                 if carte.winfo_ismapped():
                     try:
-                        with urllib.request.urlopen("http://127.0.0.1:8415/lcd",
+                        with urllib.request.urlopen("http://127.0.0.1:8417/lcd",
                                                     timeout=1.5) as reponse:
                             etat = json.loads(reponse.read().decode("utf-8"))
                     except Exception:
                         etat = None
                     if etat is None:
-                        self.etat_boitier.config(text="Service Gestion réseau arrêté",
+                        self.etat_boitier.config(text="Service Monitoring LCD arrêté",
                                                  fg=MUTED)
                     elif etat.get("absent"):
                         self.etat_boitier.config(text="Écran non détecté sur ce PC",
@@ -2280,19 +2280,20 @@ class Parametres:
 
         SERVICES = [
             ("stockage", "Gestion réseau (disques)"),
+            ("monitoring_lcd", "Monitoring LCD (écran du boîtier)"),
             ("nfc", "NFC & QR codes"),
             ("midi", "MIDI (contrôleurs)"),
             ("camera", "Caméra & vidéosurveillance"),
             ("telephone", "Téléphone"),
             ("temperature", "Événements système (température)"),
         ]
-        SERVICES_DEMARRAGE_DEFAUT = ["stockage", "midi", "camera", "telephone", "temperature"]
+        SERVICES_DEMARRAGE_DEFAUT = ["stockage", "monitoring_lcd", "midi",
+                                     "camera", "telephone", "temperature"]
         CARTE_VISIBILITE = [
             ("eclairage", "Éclairage"),
             ("climat", "Climatisation"),
             ("lanceur", "Lanceur"),
             ("fiches", "Fiches-révision"),
-            ("minuteur", "Minuteur"),
         ]
         PORT_CONTROLE = 8420
 
@@ -2306,7 +2307,7 @@ class Parametres:
                 data = _json.loads(FICHIER_DEMARRAGE.read_text(encoding="utf-8"))
                 services = data.get("services")
                 if isinstance(services, list):
-                    noms = [s for s in SERVICES if s in services]
+                    noms = [nom for nom, _libelle in SERVICES if nom in services]
                     if len(noms) == len(services):
                         return noms
             except Exception:
@@ -2395,6 +2396,7 @@ class Parametres:
             for enfant in conteneur.winfo_children():
                 enfant.destroy()
             self._lignes_services.clear()
+            self._vars_demarrage = {}
             etat = _api_etat()
             demarrage = _lire_demarrage()
             for nom, libelle in SERVICES:
@@ -2411,6 +2413,7 @@ class Parametres:
                                     font=("Segoe UI", 9, "bold"))
                 lbl_etat.pack(side="left", padx=(8, 0))
                 var_dem = tk.BooleanVar(value=nom in demarrage)
+                self._vars_demarrage[nom] = var_dem
                 case_dem = tk.Checkbutton(
                     ligne1, text="Au démarrage", variable=var_dem,
                     bg=PANEL, fg=MUTED, font=("Segoe UI", 8),

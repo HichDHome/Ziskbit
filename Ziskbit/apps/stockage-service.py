@@ -3,7 +3,7 @@
 
 Petit serveur HTTP local (aucune dépendance, bibliothèque standard seule) qui
 surveille les disques configurés (partages réseau ou disques locaux) et
-alimente le panneau de bureau tkinter. La gestion des disques se fait dans stockage_gui.py. Il n'a aucun lien avec le service C411 : il
+alimente le panneau de bureau tkinter. La gestion des disques se fait dans stockage_gui.py. Il n'a aucun lien avec le service C411 ou Monitoring LCD : il
 tourne seul, sur son propre port.
 
 Points d'accès (127.0.0.1 uniquement) :
@@ -479,11 +479,6 @@ class ServiceHandler(BaseHTTPRequestHandler):
             gpu = _cache_temperatures["gpu"]
             gpu_util = _cache_temperatures.get("gpu_util", -1)
             self._send(200, f"cpu_temp={cpu};gpu_temp={gpu};gpu_util={gpu_util}".encode("utf-8"), "text/plain; charset=utf-8")
-        elif path == "/lcd":
-            if _module_ecran is None:
-                self._json(200, {"connecte": False, "absent": True})
-            else:
-                self._json(200, _module_ecran.etat())
         elif path == "/status":
             self._json(200, {"service": "stockage", "ok": True, "disques": len(self.config["disques"])})
         elif path == "/arret":
@@ -533,29 +528,6 @@ def reinitialiser_cache() -> None:
         _dernieres_mesures = []
 
 
-_module_ecran = None
-
-
-def demarrer_ecran() -> None:
-    """Lance (silencieusement) l'affichage de l'écran du boîtier (lcd-soeyi)."""
-    global _module_ecran
-    if _module_ecran is not None:
-        return  # déjà démarré dans ce processus
-    try:
-        import importlib.util
-        chemin = os.path.join(os.path.dirname(os.path.abspath(__file__)), "lcd-soeyi.py")
-        spec = importlib.util.spec_from_file_location("ziskbit_lcd_soeyi", chemin)
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        if module.demarrer():
-            _module_ecran = module
-            ecrire_log("Écran du boîtier (lcd-soeyi) démarré.")
-        else:
-            ecrire_log("Écran du boîtier absent : affichage non démarré.")
-    except Exception as exc:
-        ecrire_log(f"Écran du boîtier non démarré : {exc}")
-
-
 def service_deja_actif(port: int) -> bool:
     """True si une instance répond déjà sur le port.
 
@@ -580,21 +552,12 @@ def main() -> None:
     ServiceHandler.config = config
     serveur = ThreadingHTTPServer(("127.0.0.1", config["port"]), ServiceHandler)
     ServiceHandler.serveur = serveur
-    demarrer_ecran()
     ecrire_log(f"Service stockage démarré sur le port {config['port']} : {[d['nom'] for d in config['disques']]}")
     try:
         serveur.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
-        # Arrêter le thread écran AVANT de rendre la main : sans cela, il
-        # continue d'écrire en arrière-plan avec l'ancien code et entre en
-        # concurrence avec le thread du redémarrage (clignotement LCD).
-        if _module_ecran is not None:
-            try:
-                _module_ecran.arreter()
-            except Exception:
-                pass
         serveur.server_close()
         ecrire_log("Service stockage arrêté.")
 

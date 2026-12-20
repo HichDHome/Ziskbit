@@ -2,7 +2,7 @@
 """Interface « Écran du boîtier » de Ziskbit.
 
 Petit outil de contrôle de l'écran segmenté du boîtier (piloté par le service
-Gestion réseau via lcd-soeyi.py) : choix de ce qu'affiche chaque zone
+Monitoring LCD via lcd-soeyi.py) : choix de ce qu'affiche chaque zone
 (températures, fréquence, puissances, utilisation…), écran activé ou non,
 test « 88 » de toutes les zones, état en direct et accès au journal.
 
@@ -27,7 +27,7 @@ from tkinter import ttk, messagebox
 import erreurs
 import ui_commun as ui
 
-PORT_STOCKAGE = 8415
+PORT_LCD = 8417
 FICHIER_CONFIG = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "Ziskbit" / "lcd-soeyi.json"
 FICHIER_LOG = Path(os.environ.get("TEMP", str(Path.home()))) / "ziskbit-lcd-soeyi.log"
 
@@ -62,7 +62,7 @@ class OutilEcran:
                             taille="560x520", minsize=(520, 480))
 
         bandeau = ui.entete(root, "Écran du boîtier",
-                            "Écran segmenté du boîtier — service Gestion réseau")
+                            "Écran segmenté du boîtier — service Monitoring LCD")
         self.point = ui.puce(bandeau, ui.FOND)
         self.point.pack(side="right", padx=(0, 6))
         self.etat_label = tk.Label(bandeau, text="…", bg=ui.FOND, fg=ui.ATTENUE,
@@ -174,7 +174,7 @@ class OutilEcran:
     def _etat_api(self) -> dict | None:
         try:
             with urllib.request.urlopen(
-                f"http://127.0.0.1:{PORT_STOCKAGE}/lcd", timeout=1.5
+                f"http://127.0.0.1:{PORT_LCD}/lcd", timeout=1.5
             ) as reponse:
                 return json.loads(reponse.read().decode("utf-8"))
         except Exception:
@@ -183,7 +183,7 @@ class OutilEcran:
     def _rafraichir(self) -> None:
         etat = self._etat_api()
         if etat is None:
-            self.etat_label.config(text="Service Gestion réseau arrêté", fg=ui.ATTENUE)
+            self.etat_label.config(text="Service Monitoring LCD arrêté", fg=ui.ATTENUE)
             ui.changer_puce(self.point, ui.DANGER)
         elif etat.get("absent"):
             self.etat_label.config(text="Écran non détecté sur ce PC", fg=ui.ATTENUE)

@@ -23,8 +23,9 @@ DOSSIER = os.path.dirname(os.path.abspath(__file__))
 APPS = DOSSIER
 LANCEUR = os.path.join(os.path.dirname(DOSSIER), "lanceur", "ziskbit-launcher.py")
 PORT_CONTROLE = 8420
-# NFC exclu : peu utilisé, ne pas le relancer au redémarrage global.
-SERVICES = ["stockage", "midi", "camera", "telephone", "temperature"]
+# Services arrêtés avant un redémarrage global. NFC reste exclu du démarrage
+# par défaut ; la liste persistante est relue par le superviseur au relancement.
+SERVICES = ["stockage", "monitoring_lcd", "midi", "camera", "telephone", "temperature"]
 
 # Processus Ziskbit connus et leur rôle
 PROCESSUS_CONNUS = {
@@ -164,8 +165,9 @@ def relancer():
     pythonw = obtenir_pythonw()
 
     try:
+        # Sans argument, le superviseur respecte services-demarrage.json.
         subprocess.Popen(
-            [pythonw, os.path.join(APPS, "ziskbit-services.py")] + SERVICES,
+            [pythonw, os.path.join(APPS, "ziskbit-services.py")],
             cwd=APPS,
             creationflags=subprocess.CREATE_NO_WINDOW
             if hasattr(subprocess, "CREATE_NO_WINDOW") else 0)
