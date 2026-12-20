@@ -65,7 +65,7 @@ THEMES = {
         "BG": "#eff1f7", "PANEL": "#ffffff", "TEXT": "#202943",
         "MUTED": "#78829a", "ACCENT": "#5868f5", "DANGER": "#d65e7c",
         "LINE": "#e1e5ef", "VERT": "#2e9e6b",
-        "OMBRE1": "#e7eaf5", "OMBRE2": "#f0f2fa",
+        "OMBRE1": "#e0e3ec", "OMBRE2": "#e8ebf2",
         "INTER_RUE": "#c3c9d4", "INTER_BOUTON": "#ffffff",
         "FOND_HAUT": "#e3e9ff", "FOND_MIL": "#f3e9ff", "FOND_BAS": "#e2f5ec",
     },
@@ -73,7 +73,7 @@ THEMES = {
         "BG": "#1b1f2e", "PANEL": "#232838", "TEXT": "#e8eaf2",
         "MUTED": "#9aa3b8", "ACCENT": "#7c8bff", "DANGER": "#f0798f",
         "LINE": "#363e55", "VERT": "#3fbf8f",
-        "OMBRE1": "#12141d", "OMBRE2": "#181b26",
+        "OMBRE1": "#1a1d28", "OMBRE2": "#20242e",
         "INTER_RUE": "#3a4154", "INTER_BOUTON": "#e8eaf2",
         "FOND_HAUT": "#10121c", "FOND_MIL": "#1a1430", "FOND_BAS": "#0f1d1a",
     },
@@ -94,7 +94,7 @@ def _appliquer_theme(nom):
 
 
 LARGEUR = 760
-HAUTEUR = 1192
+HAUTEUR = 1240
 
 DOSSIER_CONFIG = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "Ziskbit"
 FICHIER_CONFIG = DOSSIER_CONFIG / "ziskbit-panel.json"
@@ -260,6 +260,11 @@ class Etat:
         self.temp_gpu = None
         self.sante = {}          # nom -> bool
         self.services = {}       # service supervisé -> bool (interrupteurs)
+        # Dernière réponse valide du superviseur, conservée pour la grille
+        # même si une mesure ultérieure échoue : une coupure réseau ne doit
+        # pas faire réapparaître les cartes des services arrêtés.
+        self.services_cartes = {}
+        self.services_cartes_valides = False
         self.ram_services = None  # RAM totale du processus services (Mo)
         self.ram_services_t = 0.0
         self.meteo_txt = None
@@ -341,10 +346,14 @@ def boucle_mesures():
         try:
             etat = json.loads(_get_texte(URL_ETAT, timeout=2))
             with ETAT.verrou:
-                ETAT.services = {
+                services = ({
                     nom: bool(v.get("supervise"))
                     for nom, v in etat.items() if isinstance(v, dict)
-                } if isinstance(etat, dict) else {}
+                } if isinstance(etat, dict) else {})
+                ETAT.services = services
+                if isinstance(etat, dict):
+                    ETAT.services_cartes = dict(services)
+                    ETAT.services_cartes_valides = True
         except (OSError, ValueError):
             with ETAT.verrou:
                 ETAT.services = {}
@@ -1943,7 +1952,8 @@ class Panneau:
             pass
         racine.attributes("-topmost", False)
 
-        self.canvas = tk.Canvas(racine, width=LARGEUR, height=HAUTEUR,
+        self._hauteur_courante = HAUTEUR
+        self.canvas = tk.Canvas(racine, width=LARGEUR, height=self._hauteur_courante,
                                 bg=TRANSPARENCE, highlightthickness=0)
         self.canvas.pack()
 
@@ -2063,7 +2073,7 @@ class Panneau:
         """Fond du panneau : dégradé diagonal aux couleurs du thème + halos
         animés. Le pourtour hors coins arrondis est peint avec la couleur-clé
         OPAQUE (TRANSPARENCE) pour être rendu transparent par Windows."""
-        w, h = LARGEUR, HAUTEUR
+        w, h = LARGEUR, self._hauteur_courante
         self._w_fond, self._h_fond = w, h
         # dégradé diagonal basse résolution (lissé à l'agrandissement)
         petit = Image.new("RGB", (48, 48))
@@ -2095,8 +2105,13 @@ class Panneau:
         # couleur-cle résiduelle aux coins du panneau principal.
         ImageDraw.Draw(masque).rectangle((0, 0, w, h), fill=255)
         self._masque_arrondi = masque
+        if hasattr(self, "id_image_fond"):
+            self.canvas.delete(self.id_image_fond)
         self.id_image_fond = self.canvas.create_image(0, 0, anchor="nw",
                                                       image="")
+        # Le fond doit rester sous l'en-tête et les cartes, même lorsqu'il
+        # est régénéré après un redimensionnement.
+        self.canvas.tag_lower(self.id_image_fond)
         self._composer_halos(time.time())
 
     def _sprite_halo(self, couleur, diametre, seed=0):
@@ -2122,9 +2137,33 @@ class Panneau:
 
     def _composer_halos(self, t):
         """Compose une image de fond avec les halos à leur position animée
-        (dérive lente + pulsation douce), en basse résolution puis agrandi."""
+        (dérive lente + pulsation douce) et un gradient qui oscille doucement.
+        En basse résolution puis agrandi."""
         w, h = self._w_fond, self._h_fond
-        img = self._halo_base.copy()
+        # Gradient de base animé : les couleurs oscillent très légèrement
+        # avec le temps pour un effet "respiration" subtil.
+        oscillation = 0.5 + 0.5 * math.sin(t * 0.15)  # 0..1, période ~42s
+        c1 = ImageColor.getrgb(FOND_HAUT)
+        c2 = ImageColor.getrgb(FOND_MIL)
+        c3 = ImageColor.getrgb(FOND_BAS)
+        # Légère variation des couleurs (±8 sur chaque canal)
+        def varie(c, amt):
+            return tuple(max(0, min(255, c[k] + int(amt * oscillation)))
+                         for k in range(3))
+        c1v, c2v, c3v = varie(c1, 8), varie(c2, -6), varie(c3, 4)
+        petit = Image.new("RGB", (48, 48))
+        px = petit.load()
+        for yy in range(48):
+            for xx in range(48):
+                tt = (xx + yy) / 94.0
+                if tt < 0.5:
+                    u = tt * 2
+                    col = tuple(int(c1v[k] * (1 - u) + c2v[k] * u) for k in range(3))
+                else:
+                    u = (tt - 0.5) * 2
+                    col = tuple(int(c2v[k] * (1 - u) + c3v[k] * u) for k in range(3))
+                px[xx, yy] = col
+        img = petit.resize((w // 4, h // 4), Image.BICUBIC).convert("RGBA")
         def pose(sprite, cx, cy, alpha):
             if alpha <= 0:
                 return
@@ -2160,20 +2199,81 @@ class Panneau:
         self._composer_halos(time.time())
         self.racine.after(200, self._animer_halos)
 
-    def _carte(self, x1, y1, x2, y2, rayon=24):
-        """Carte blanche avec ombre douce : deux liserés décalés vers le
-        bas simulent une ombre floue sous la carte."""
-        arrondi(self.canvas, x1, y1 + 5, x2, y2 + 5, rayon,
-                fill=OMBRE1, outline="")
-        arrondi(self.canvas, x1, y1 + 2, x2, y2 + 2, rayon,
-                fill=OMBRE2, outline="")
-        return arrondi(self.canvas, x1, y1, x2, y2, rayon,
-                       fill=PANEL, outline=LINE)
+    def _carte(self, x1, y1, x2, y2, rayon=24, action=None):
+        """Carte avec ombre directionnelle texturée.
+
+        Source de lumière en haut à gauche → ombre décalée vers le bas
+        et la droite, avec plusieurs couches progressives. Le stipple
+        "gray50" ajoute du bruit/granulation dans l'ombre (opacité 55%).
+        Si `action` est fourni : la carte est cliquable avec une
+        micro-interaction au survol.
+        """
+        c = self.canvas
+        # Ombre directionnelle : couches décalées vers le bas-droite.
+        # Le stipple "gray50" crée un effet granuleux (bruit) dans l'ombre.
+        couches = [
+            (12, 12, OMBRE1),   # ombre la plus proche, la plus sombre
+            (9, 9, OMBRE2),
+            (6, 6, OMBRE2),
+            (3, 3, OMBRE2),
+        ]
+        ombre_ids = []
+        for dx, dy, coul in couches:
+            oid = arrondi(c, x1 + dx, y1 + dy, x2 + dx, y2 + dy, rayon,
+                          fill=coul, outline="", stipple="gray50")
+            ombre_ids.append(oid)
+        # Corps de la carte
+        carte_id = arrondi(c, x1, y1, x2, y2, rayon,
+                           fill=PANEL, outline=LINE)
+        # Micro-interaction au survol si la carte est cliquable
+        if action:
+            def _survol(_e):
+                for oid in ombre_ids:
+                    c.itemconfig(oid, fill=OMBRE2)
+                c.configure(cursor="hand2")
+            def _quitter(_e):
+                for oid, (_dx, _dy, coul) in zip(ombre_ids, couches):
+                    c.itemconfig(oid, fill=coul)
+                c.configure(cursor="")
+            c.tag_bind(carte_id, "<Enter>", _survol)
+            c.tag_bind(carte_id, "<Leave>", _quitter)
+            c.tag_bind(carte_id, "<Button-1>", lambda e: action())
+        return carte_id
 
     XL, XR = 28, 392           # colonnes gauche / droite (comme le skin)
     FOND_TUILE = (232, 236, 253, 255)      # fond des tuiles PIL (#e8ecfd)
     ENCRE = (88, 104, 245, 255)            # encre des pictos PIL (ACCENT)
     Y1 = 304                   # haut de la grille (sous l'en-tête)
+
+    # Cartes masquées lorsque leur service est explicitement arrêté.
+    # Les autres cartes restent visibles : elles ne dépendent pas d'un
+    # service pilotable par le bandeau.
+    CARTE_SERVICE = {
+        "camera": "camera",
+        "c411": "c411",
+        "midi": "midi",
+        "stockage": "stockage",
+    }
+    COLONNE_GAUCHE = ("eclairage", "camera", "c411", "midi")
+    COLONNE_DROITE = ("climat", "lanceur", "stockage", "fiches", "minuteur")
+    CARTE_HAUTEUR = {
+        "eclairage": 132, "climat": 132, "camera": 132,
+        "lanceur": 132, "c411": 148, "midi": 320,
+        "stockage": 258, "fiches": 132, "minuteur": 132,
+    }
+    # Positions d'origine, utilisées pour dessiner puis déplacer les
+    # éléments Tk sans réécrire toutes les cartes.
+    CARTE_OFFSET = {
+        "eclairage": 0, "camera": 152, "c411": 304, "midi": 468,
+        "climat": 0, "lanceur": 152, "stockage": 304,
+        "fiches": 582, "minuteur": 728,
+    }
+    # Écarts d'origine ; ils sont conservés entre les cartes visibles.
+    CARTE_ECART = {
+        "camera": 20, "c411": 20, "midi": 16,
+        "lanceur": 20, "stockage": 20, "fiches": 20, "minuteur": 14,
+    }
+    MARGE_BAS = 76             # place pour la note de version
 
     def _cible(self, ids, commande):
         """Rend des éléments canvas cliquables (curseur main, clic)."""
@@ -2302,28 +2402,149 @@ class Panneau:
                         identifiant, image=frames[self.pictos_i % len(frames)])
         self.racine.after(50, self._tick_pictos)
 
+    def _lire_etat_grille(self):
+        """État partagé utilisé pour décider quelles cartes sont visibles."""
+        with ETAT.verrou:
+            valides = ETAT.services_cartes_valides
+            services = dict(ETAT.services_cartes) if valides else {}
+            c411_state = ETAT.c411_state
+        return services, valides, c411_state
+
+    def _carte_visible(self, nom, services, services_valides, c411_state):
+        service = self.CARTE_SERVICE.get(nom)
+        if service is None:
+            return True
+        if service == "c411":
+            # None = état pas encore connu : on ne masque pas la carte.
+            # La pause C411 compte comme un service désactivé.
+            return (c411_state is None
+                    or c411_state in c411_control.ETATS_ACTIFS)
+        if not services_valides:
+            return True
+        # Une clé absente ou un superviseur injoignable ne doit pas masquer
+        # la carte ; seul un état explicitement False la retire.
+        return services.get(service) is not False
+
+    def _signature_etat_grille(self, services, services_valides, c411_state):
+        """Signature minimale : seuls les changements de visibilité comptent."""
+        return tuple(
+            (nom, self._carte_visible(
+                nom, services, services_valides, c411_state))
+            for nom in self.CARTE_SERVICE
+        )
+
     def _construire_cartes(self):
+        self._construire_grille()
+
+    def _reconstruire_grille_dynamique(self):
+        """Reconstruit les cartes dans le thread Tk, après un changement d'état."""
+        # Ne jamais détruire un Entry pendant que l'utilisateur le remplit.
+        if self._edition_minuteur:
+            return
+        try:
+            self._construire_grille()
+        except Exception as exc:
+            journaliser("Reconstruction des cartes impossible : %s" % exc)
+            journaliser(traceback.format_exc())
+
+    def _appliquer_hauteur(self, hauteur):
+        """Adapte le canvas, le fond et la fenêtre à la hauteur des cartes."""
+        hauteur = max(380, int(hauteur))
+        changee = hauteur != self._hauteur_courante
+        self._hauteur_courante = hauteur
+        if changee:
+            self.canvas.configure(height=hauteur)
+            self._fond_degrade()
+        if hasattr(self, "x"):
+            self.y = max(0, min(
+                self.y, self.racine.winfo_screenheight() - hauteur - 48))
+            self.racine.geometry("%dx%d+%d+%d" % (
+                LARGEUR, hauteur, self.x, self.y))
+
+    def _construire_grille(self):
+        # Les éléments des disques sont recréés par _maj_disques et ne
+        # portent pas la tag « carte » ; on les supprime explicitement.
+        for identifiant in getattr(self, "_ids_disques", []):
+            self.canvas.delete(identifiant)
+        self.canvas.delete("carte")
+
+        # Réinitialise toutes les références aux objets détruits.
+        self.pictos_ids = {}
+        # Les anciennes tuiles sont supprimées avec les cartes ; ne pas
+        # conserver leurs PhotoImage à chaque reconstruction.
+        self._icones_pil = []
         self._ids_disques = []
-        self.faders = []          # [{fond, fill, nom, pct}]
-        self.knobs = []           # [{img, nom, val, image}]
+        self.faders = []
+        self.knobs = []
+        self.boutons_midi = []
+        self.boutons_midi_map = []
+        self.entrees_minuteur = []
+        self.id_c411 = None
+        self.id_net = None
+        self.id_minuteur_reste = None
         self.id_midi_vide = None
-        self._carte_eclairage()
-        self._carte_climat()
-        self._carte_camera()
-        self._carte_lanceur()
-        self._carte_c411()
-        self._carte_midi()
-        self._carte_stockage()
-        self._carte_fiches()
-        self._carte_minuteur()
+        self.id_fond_midi = None
+        self._y_stockage = None
+
+        services, services_valides, c411_state = self._lire_etat_grille()
+        positions = {}
+        bas_colonnes = {}
+        for colonne, noms in (("gauche", self.COLONNE_GAUCHE),
+                              ("droite", self.COLONNE_DROITE)):
+            y = self.Y1
+            precedent = False
+            for nom in noms:
+                if not self._carte_visible(
+                        nom, services, services_valides, c411_state):
+                    continue
+                if precedent:
+                    y += self.CARTE_ECART.get(nom, 20)
+                x = self.XL if colonne == "gauche" else self.XR
+                positions[nom] = (x, y)
+                y += self.CARTE_HAUTEUR[nom]
+                precedent = True
+            bas_colonnes[colonne] = y
+
+        self._positions_cartes = positions
+        self._hauteur_grille = max(bas_colonnes.values())
+        self._appliquer_hauteur(self._hauteur_grille + self.MARGE_BAS)
+
+        # Chaque méthode de carte dessine à sa position d'origine. On tags
+        # puis déplace ses nouveaux éléments : cela évite de dupliquer le
+        # code de dessin et préserve les interactions existantes.
+        for nom in self.COLONNE_GAUCHE + self.COLONNE_DROITE:
+            if nom not in positions:
+                continue
+            avant = set(self.canvas.find_all())
+            getattr(self, "_carte_%s" % nom)()
+            nouveaux = [i for i in self.canvas.find_all() if i not in avant]
+            x, y = positions[nom]
+            x_origine = self.XL if nom in self.COLONNE_GAUCHE else self.XR
+            y_origine = self.Y1 + self.CARTE_OFFSET[nom]
+            dx, dy = x - x_origine, y - y_origine
+            if dx or dy:
+                for identifiant in nouveaux:
+                    self.canvas.move(identifiant, dx, dy)
+                if nom == "midi":
+                    for fader in self.faders:
+                        fader["x"] += dx
+                        fader["y"] += dy
+                elif nom == "stockage":
+                    self._y_stockage = y
+            for identifiant in nouveaux:
+                self.canvas.addtag_withtag("carte", identifiant)
+                self.canvas.addtag_withtag("carte_" + nom, identifiant)
 
         # Note de version discrète, en bas à droite (comme le skin).
         version, datemaj = self._lire_version()
         etiquette = "Ziskbit %s — %s" % (version, datemaj) if version \
             else "Ziskbit"
-        self.canvas.create_text(
-            LARGEUR - 26, HAUTEUR - 14, anchor="e", text=etiquette,
-            font=("Segoe UI", 8), fill=MUTED)
+        id_version = self.canvas.create_text(
+            LARGEUR - 26, self._hauteur_courante - 14, anchor="e",
+            text=etiquette, font=("Segoe UI", 8), fill=MUTED)
+        self.canvas.addtag_withtag("carte", id_version)
+        self._signature_grille_courante = self._signature_etat_grille(
+            services, services_valides, c411_state)
 
     def _carte_eclairage(self):
         y = self.Y1
@@ -2986,6 +3207,9 @@ class Panneau:
 
     # --- mise à jour des cartes ---
     def _maj_disques(self):
+        if getattr(self, "_y_stockage", None) is None:
+            self._ids_disques = []
+            return
         with ETAT.verrou:
             disques = list(ETAT.disques)
         for identifiant in self._ids_disques:
@@ -3022,6 +3246,8 @@ class Panneau:
                             lambda c=disque["chemin"]: self._ouvrir_chemin(c))
 
     def _maj_c411(self):
+        if getattr(self, "id_c411", None) is None:
+            return
         with ETAT.verrou:
             texte = ETAT.c411_txt
             message = ETAT.c411_message
@@ -3031,6 +3257,8 @@ class Panneau:
         self.canvas.itemconfigure(self.id_c411, text=texte or "—")
 
     def _maj_net(self):
+        if getattr(self, "id_net", None) is None:
+            return
         with ETAT.verrou:
             texte = ETAT.net_txt
         self.canvas.itemconfigure(self.id_net, text=texte or "")
@@ -3038,6 +3266,8 @@ class Panneau:
     def _maj_minuteur(self):
         """Temps restant du minuteur LCD, lu par boucle_minuteur (8415/lcd).
         Service injoignable : on garde le dernier texte affiché."""
+        if getattr(self, "id_minuteur_reste", None) is None:
+            return
         with ETAT.verrou:
             minuteur = ETAT.minuteur
         if not isinstance(minuteur, dict):
@@ -3085,6 +3315,11 @@ class Panneau:
         with ETAT.verrou:
             m = dict(ETAT.midi)
         if not m:
+            return
+        # La carte MIDI peut être masquée par le service superviseur.
+        if (len(self.faders) < 4 or len(self.knobs) < 4
+                or len(self.boutons_midi) < 4
+                or getattr(self, "id_midi_vide", None) is None):
             return
         # Sous-titre fixe (banque/profil jugés inutiles ici).
         # État appareils : le filigrane suit (boutons allumés/éteints)
@@ -3200,11 +3435,13 @@ class Panneau:
             pass
         self.x = int(position.get("x", 3519))
         self.y = int(position.get("y", 60))
-        # Panneau de 1192 px de haut : on le garde à l'écran, barre des
-        # tâches comprise (sur un écran 1440 px, y est borné à 200).
+        # Garde le panneau à l'écran, barre des tâches comprise. La hauteur
+        # peut avoir été réduite par la grille dynamique des cartes.
+        hauteur = self._hauteur_courante
         self.y = max(0, min(self.y,
-                            self.racine.winfo_screenheight() - HAUTEUR - 48))
-        self.racine.geometry("+%d+%d" % (self.x, self.y))
+                            self.racine.winfo_screenheight() - hauteur - 48))
+        self.racine.geometry("%dx%d+%d+%d" % (
+            LARGEUR, hauteur, self.x, self.y))
 
     def _sauver_position(self):
         try:
@@ -3306,6 +3543,13 @@ class Panneau:
             # Hors dispatcher d'evenements : destruction sure de la fenetre.
             self.racine.destroy()
             return
+        # Reconstruction uniquement si la visibilité d'une carte change.
+        # Le calcul est trivial et reste dans le thread Tk.
+        services_grille, valides_grille, c411_grille = self._lire_etat_grille()
+        signature = self._signature_etat_grille(
+            services_grille, valides_grille, c411_grille)
+        if signature != getattr(self, "_signature_grille_courante", None):
+            self._reconstruire_grille_dynamique()
         maintenant = datetime.now()
         self.canvas.itemconfigure(self.id_heure, text=maintenant.strftime("%H:%M"))
         # En français : la locale C de Python donnerait l'anglais.
