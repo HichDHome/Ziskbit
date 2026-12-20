@@ -55,6 +55,11 @@ SERVICES = {
     "telephone": "telephone-surveillance.py",
     "temperature": "evenements_systeme.py",
 }
+# Services lancés au démarrage quand aucun nom n'est précisé en ligne de
+# commande (session Windows, lancement de l'application). NFC est exclu :
+# peu utilisé ; la caméra / vidéosurveillance est incluse.
+SERVICES_DEMARRAGE = ["stockage", "midi", "camera", "telephone", "temperature"]
+
 ESSAIS_MAX = 5
 DELAI_RELANCÉ = 5.0
 
@@ -323,7 +328,7 @@ def transmettre_commande(args, essais=5, delai=0.5):
     pris). Quelques essais courts : le gagnant vient à peine de démarrer
     et peut ne pas répondre tout de suite. Renvoie True si au moins un
     démarrage a été accepté."""
-    cibles = [a for a in args if a in SERVICES] or list(SERVICES)
+    cibles = [a for a in args if a in SERVICES] or list(SERVICES_DEMARRAGE)
     for _ in range(essais):
         if port_repond(PORT_CONTROLE, 0.3):
             accepte = False
@@ -391,7 +396,7 @@ def main():
                                     name="controle")
     fil_controle.start()
 
-    for nom in (args or list(SERVICES)):
+    for nom in (args or list(SERVICES_DEMARRAGE)):
         demarrer_service(nom)
     journaliser("superviseur", "Prêt. Port de contrôle : %d" % PORT_CONTROLE)
     try:

@@ -469,6 +469,7 @@ class Surveillant:
         confiance_min = float(config.get("confiance_detection", 0.45))
         # Options de reconnaissance des animaux (Paramètres → Caméra).
         animaux_actif = bool(config.get("animaux_actif", True))
+        animaux_especes = bool(config.get("animaux_especes", True))
         animaux_araignees = animaux_especes and bool(
             config.get("animaux_araignees", True))
         sensibilite = max(1, min(20, int(config.get("sensibilite", 6))))
@@ -502,7 +503,6 @@ class Surveillant:
         # 2e étage : précision d'espèce (oiseaux, araignées, races).
         # Charge le classificateur seulement si la reconnaissance d'espèce
         # est demandée (économie de mémoire et de CPU sinon).
-        animaux_especes = bool(config.get("animaux_especes", True))
         if animaux_especes:
             cls_reseau, etiquettes = self.charger_classificateur()
         else:
