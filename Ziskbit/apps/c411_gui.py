@@ -589,6 +589,21 @@ class SurveillanceC411:
     def _taille_affiche(self) -> tuple[int, int]:
         return self._calcul_grille(self.canvas_cartes, 180)[0]
 
+    def _image_cadre(self, src, taille):
+        """Portraits : recadrage plein format. Visuels paysage (bannières
+        Steam des jeux) : fond flouté + image entière centrée, pour ne ni
+        déformer ni couper le titre/artwork."""
+        from PIL import Image, ImageEnhance, ImageOps, ImageFilter
+        w, h = taille
+        if src.width > src.height * 1.2:
+            fond = ImageOps.fit(src, (w, h), Image.LANCZOS).filter(
+                ImageFilter.GaussianBlur(18))
+            fond = ImageEnhance.Brightness(fond).enhance(0.75)
+            im = ImageOps.contain(src, (w, h), Image.LANCZOS)
+            fond.paste(im, ((w - im.width) // 2, (h - im.height) // 2))
+            return fond
+        return ImageOps.fit(src, (w, h), Image.LANCZOS)
+
     def _photo_jaquette(self, hash_t: str, taille):
         """Photo « plein format » : recadrée pour remplir tout le cadre
         portrait, même si la source est un bandeau panoramique."""
@@ -601,7 +616,7 @@ class SurveillanceC411:
             if src is None:
                 return None
             from PIL import Image, ImageOps, ImageTk
-            photo = ImageTk.PhotoImage(ImageOps.fit(src, tuple(taille), Image.LANCZOS))
+            photo = ImageTk.PhotoImage(self._image_cadre(src, tuple(taille)))
             self._photos_taille[cle] = photo
         return photo
 
@@ -746,7 +761,7 @@ class SurveillanceC411:
         from PIL import Image, ImageOps, ImageTk
         src = carte.get("photo_source") or self._images_pil.get(carte.get("hash"))
         if src is not None:
-            photo = ImageTk.PhotoImage(ImageOps.fit(src, (w, h), Image.LANCZOS))
+            photo = ImageTk.PhotoImage(self._image_cadre(src, (w, h)))
             carte["image"].configure(image=photo)
             carte["photo"] = photo
         overlay = carte.get("overlay")
@@ -1418,7 +1433,7 @@ class SurveillanceC411:
                 import io
                 from PIL import Image, ImageOps, ImageTk
                 image = Image.open(io.BytesIO(brut))
-                self._details_photo = ImageTk.PhotoImage(ImageOps.fit(image, (150, 220), Image.LANCZOS))
+                self._details_photo = ImageTk.PhotoImage(self._image_cadre(image, (150, 220)))
                 self.affiche_label.config(image=self._details_photo)
             except Exception:
                 pass

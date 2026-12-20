@@ -1195,14 +1195,20 @@ def _affiche_steam(desc: str, nom: str) -> str:
             return ""
     if not appid:
         return ""
-    url = (f"https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/"
-           f"{appid}/library_600x900_2x.jpg")
-    try:
-        with _OPENER_AFFICHE.open(Request(url, headers=_UA_AFFICHE), timeout=10) as r:
-            if r.status == 200 and r.headers.get("Content-Type", "").startswith("image"):
-                return url
-    except Exception:
-        pass
+    # Portrait Steam si disponible, avec plusieurs CDN/formats en secours.
+    candidats = [
+        f"https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/{appid}/library_600x900_2x.jpg",
+        f"https://cdn.akamai.steamstatic.com/steam/apps/{appid}/library_600x900_2x.jpg",
+        f"https://cdn.akamai.steamstatic.com/steam/apps/{appid}/library_600x900.jpg",
+        f"https://cdn.akamai.steamstatic.com/steam/apps/{appid}/capsule_232x454.jpg",
+    ]
+    for url in candidats:
+        try:
+            with _OPENER_AFFICHE.open(Request(url, headers=_UA_AFFICHE), timeout=10) as r:
+                if r.status == 200 and r.headers.get("Content-Type", "").startswith("image"):
+                    return url
+        except Exception:
+            pass
     return ""
 
 
