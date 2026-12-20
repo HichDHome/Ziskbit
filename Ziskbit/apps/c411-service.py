@@ -736,6 +736,24 @@ def _release_vf(titre: str) -> bool:
     return not _RE_HORS_VF.search(str(titre or ""))
 
 
+def _score_resultat(r: dict) -> int:
+    """Classement des résultats : seeders + bonus de format demandé
+    (mp3, 4K Light / 1080p, jeux Fitgirl et [portable])."""
+    titre = str(r.get("titre") or "").lower()
+    score = int(r.get("seeders") or 0)
+    if ".mp3" in titre or " mp3" in titre:
+        score += 30
+    if "4klight" in titre or "4k light" in titre:
+        score += 40
+    elif "1080p" in titre:
+        score += 25
+    if "fitgirl" in titre:
+        score += 50
+    if "[portable]" in titre or " portable" in titre or ".portable" in titre:
+        score += 50
+    return score
+
+
 def recherche_payload(query: str, toutes_categories: bool = False, cats: str = "") -> dict:
     """Recherche directe sur C411 via le moteur c411-autodl : catégories
     surveillées par défaut, toutes si toutes_categories, ou la catégorie
@@ -766,8 +784,20 @@ def recherche_payload(query: str, toutes_categories: bool = False, cats: str = "
             vus = {r.get("id") for r in resultats}
             resultats.extend(r for r in video if r.get("id") not in vus)
         resultats = [r for r in resultats if _release_vf(r.get("titre", ""))]
-        # Règle d'affichage : les torrents les mieux seedés en premier.
-        resultats.sort(key=lambda r: int(r.get("seeders") or 0), reverse=True)
+        # Élimination des doublons (même infohash ou même titre).
+        vus_ids, vus_titres, uniques = set(), set(), []
+        for r in resultats:
+            rid = r.get("id")
+            titre = str(r.get("titre") or "").strip().lower()
+            if rid in vus_ids or titre in vus_titres:
+                continue
+            vus_ids.add(rid)
+            vus_titres.add(titre)
+            uniques.append(r)
+        resultats = uniques
+        # Classement : seeders + bonus de format (mp3, 4K Light/1080p,
+        # Fitgirl, [portable]).
+        resultats.sort(key=_score_resultat, reverse=True)
         for r in resultats:
             r.update(infos_release(r.get("titre", "")))  # résolution / format pour l'affichage
         _prechauffer_affiches([str(r.get("id") or "") for r in resultats[:48]])
