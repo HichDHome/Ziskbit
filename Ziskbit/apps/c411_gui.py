@@ -276,6 +276,7 @@ class SurveillanceC411:
         self._images_brutes: dict = {}
         self._photos_taille: dict = {}
         self._survol_courant: dict = {}
+        self._widgets_cartes: dict = {}  # widget -> (clé carte, page) pour le survol
         self._ui_queue = _queue.Queue()
         self._vignettes_workers_started = False
         self.cartes: dict[str, dict] = {}
@@ -293,6 +294,7 @@ class SurveillanceC411:
         self.poll_etat()
         self.poll_tendances()
         self.poll_journal()
+        self.root.after(120, self._survol_polling)
 
     def _poser_ui(self, callback):
         """Planifie un callback sur le thread principal via la file d'UI :
@@ -438,8 +440,8 @@ class SurveillanceC411:
         self.canvas_cartes.bind("<Configure>", self._positionner_cartes)
         for evenement in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
             self.canvas_cartes.bind(evenement, lambda _e: self.root.after(80, self._charger_visibles_tendances))
-        self.canvas_cartes.bind("<Motion>", lambda e: self._survol_canvas(self.canvas_cartes, "tendances", e))
-        self.canvas_cartes.bind("<Leave>", lambda _e: self._quitter_canvas("tendances"))
+        # Le survol est géré par _survol_polling (poll du curseur) : les events
+        # <Motion> du canvas ne remontent pas à travers les widgets embarqués.
         self.vide_dl_var = tk.StringVar(value="Chargement des tendances…")
         tk.Label(page, textvariable=self.vide_dl_var, bg=BG, fg=MUTED,
                  font=("Segoe UI", 9)).pack(anchor="w", pady=(4, 0))
@@ -500,37 +502,59 @@ class SurveillanceC411:
         if nom == "recherche":
             self._selectionner_carte(carte["hash"])
 
-    def _survol_canvas(self, canvas, nom: str, event):
-        """Détecte la carte sous le curseur au niveau du canvas : fiable même
-        pour des widgets embarqués dont les événements Enter/Leave sont capricieux."""
-        collection = self.cartes if nom == "tendances" else self.cartes_recherche
-        cible = None
+    def _enregistrer_survol(self, cle: str, nom: str, carte: dict):
+        """Associe tous les widgets de la carte à sa clé : permet de retrouver
+        la carte sous le curseur avec winfo_containing."""
+        carte["cle"], carte["nom"] = cle, nom
+        carte["widgets"] = (carte["cadre"], carte["zone_img"], carte["image"],
+                            carte["titre"], carte["meta"], carte["overlay"], carte["olabel"])
+        for w in carte["widgets"]:
+            self._widgets_cartes[str(w)] = (cle, nom)
+
+    def _oublier_survol(self, carte: dict):
+        for w in carte.get("widgets", ()):
+            self._widgets_cartes.pop(str(w), None)
+
+    def _carte_sous_curseur(self):
+        """Renvoie (clé, page) de la carte sous le curseur, ou None. Fiable
+        même avec des widgets embarqués dans un canvas."""
         try:
-            items = canvas.find_overlapping(event.x, event.y, event.x, event.y)
+            x, y = self.root.winfo_pointerxy()
+            rx, ry = self.root.winfo_rootx(), self.root.winfo_rooty()
+            if not (rx <= x < rx + self.root.winfo_width()
+                    and ry <= y < ry + self.root.winfo_height()):
+                return None
+            w = self.root.winfo_containing(x, y)
+            while w is not None:
+                info = self._widgets_cartes.get(str(w))
+                if info is not None:
+                    return info
+                parent = w.winfo_parent()
+                w = self.root.nametowidget(parent) if parent else None
+        except tk.TclError:
+            return None
+        return None
+
+    def _survol_polling(self):
+        """Surveille le curseur toutes les 60 ms : les events Enter/Leave et
+        <Motion> du canvas ne sont pas fiables à travers les widgets embarqués."""
+        try:
+            cible = self._carte_sous_curseur()
+            for nom, collection in (("tendances", self.cartes), ("recherche", self.cartes_recherche)):
+                courant = self._survol_courant.get(nom)
+                if cible is not None and cible[1] == nom:
+                    if cible[0] != courant:
+                        if courant is not None and courant in collection:
+                            self._survol(collection[courant], nom, False)
+                        self._survol_courant[nom] = cible[0]
+                        self._survol(collection[cible[0]], nom, True)
+                elif courant is not None:
+                    self._survol_courant[nom] = None
+                    if courant in collection:
+                        self._survol(collection[courant], nom, False)
         except tk.TclError:
             return
-        for item in reversed(items):
-            for cle, carte in collection.items():
-                if carte["window"] == item:
-                    cible = cle
-                    break
-            if cible is not None:
-                break
-        courant = self._survol_courant.get(nom)
-        if cible == courant:
-            return
-        if courant is not None and courant in collection:
-            self._survol(collection[courant], nom, False)
-        self._survol_courant[nom] = cible
-        if cible is not None:
-            self._survol(collection[cible], nom, True)
-
-    def _quitter_canvas(self, nom: str):
-        collection = self.cartes if nom == "tendances" else self.cartes_recherche
-        courant = self._survol_courant.get(nom)
-        self._survol_courant[nom] = None
-        if courant is not None and courant in collection:
-            self._survol(collection[courant], nom, False)
+        self.root.after(60, self._survol_polling)
 
     def _survol(self, carte: dict, nom: str, entrant: bool):
         if carte.get("anim"):
@@ -544,14 +568,9 @@ class SurveillanceC411:
     def _verifier_sortie(self, carte: dict):
         if carte.get("anim") or not carte["cadre"].winfo_exists():
             return
-        try:
-            x, y = self.root.winfo_pointerxy()
-            cx, cy = carte["cadre"].winfo_rootx(), carte["cadre"].winfo_rooty()
-            if (cx <= x <= cx + carte["cadre"].winfo_width()
-                    and cy <= y <= cy + carte["cadre"].winfo_height()):
-                return  # la souris est toujours sur la carte
-        except tk.TclError:
-            return
+        cible = self._carte_sous_curseur()
+        if cible is not None and cible == (carte.get("cle"), carte.get("nom")):
+            return  # la souris est toujours sur la carte
         self._animer_carte(carte, 1.0, 0.0)
 
     def _animer_carte(self, carte: dict, zoom_cible: float, ov_cible: float):
@@ -707,6 +726,7 @@ class SurveillanceC411:
             hash_t = str(t.get("id") or "")
             if cle not in self.cartes:
                 self.cartes[cle] = self._nouvelle_carte(hash_t, t)
+                self._enregistrer_survol(cle, "tendances", self.cartes[cle])
             carte = self.cartes[cle]
             meta = f"{age_texte(t.get('ajoute'))} · ▲ {t.get('seeders', 0)} seeders"
             carte["titre"].configure(text=t.get("titre", ""))
@@ -719,6 +739,7 @@ class SurveillanceC411:
         for cle in list(self.cartes):
             if cle not in vus:
                 self.canvas_cartes.delete(self.cartes[cle]["window"])
+                self._oublier_survol(self.cartes[cle])
                 self.cartes[cle]["cadre"].destroy()
                 del self.cartes[cle]
         # L'ordre d'affichage suit le filtre/tri, sans doublon.
@@ -925,8 +946,7 @@ class SurveillanceC411:
         self.canvas_resultats.bind("<Configure>", self._positionner_resultats)
         for evenement in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
             self.canvas_resultats.bind(evenement, lambda _e: self.root.after(80, self._charger_visibles_recherche))
-        self.canvas_resultats.bind("<Motion>", lambda e: self._survol_canvas(self.canvas_resultats, "recherche", e))
-        self.canvas_resultats.bind("<Leave>", lambda _e: self._quitter_canvas("recherche"))
+        # Survol géré par _survol_polling, voir canvas_cartes.
 
         # Fiche (affiche + synopsis) : affichée à la sélection d'une jaquette
         self.bloc_fiche = tk.Frame(contenu, bg=BG)
@@ -977,6 +997,7 @@ class SurveillanceC411:
         # pendant la recherche et prêtent à confusion.
         for cle in list(self.cartes_recherche):
             self.canvas_resultats.delete(self.cartes_recherche[cle]["window"])
+            self._oublier_survol(self.cartes_recherche[cle])
             self.cartes_recherche[cle]["cadre"].destroy()
         self.cartes_recherche = {}
         self._ordre_resultats = []
@@ -1066,6 +1087,7 @@ class SurveillanceC411:
         self.bouton_recherche.set_text("Chercher")
         for cle in list(self.cartes_recherche):
             self.canvas_resultats.delete(self.cartes_recherche[cle]["window"])
+            self._oublier_survol(self.cartes_recherche[cle])
             self.cartes_recherche[cle]["cadre"].destroy()
         self.cartes_recherche = {}
         self._ordre_resultats = []
@@ -1085,6 +1107,7 @@ class SurveillanceC411:
             if not re.fullmatch(r"[0-9a-fA-F]{40}", rid) or rid in self.cartes_recherche:
                 continue
             self.cartes_recherche[rid] = self._nouvelle_carte_recherche(rid, r)
+            self._enregistrer_survol(rid, "recherche", self.cartes_recherche[rid])
             self._ordre_resultats.append(rid)
         self._positionner_resultats()
 
