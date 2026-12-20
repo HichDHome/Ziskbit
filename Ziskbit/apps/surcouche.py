@@ -88,6 +88,19 @@ COULEURS_PICTOS = {
 }
 
 
+# Nom lisible par défaut de chaque pictogramme (pour les listes et la
+# gestion dans les Paramètres). La clé reste le pictogramme ; un nom
+# personnalisé dans la config "types" prend le pas sur cette table.
+NOMS_TYPES = {
+    "🎚️": "Volume / fader", "🎛️": "Knob / réglage", "💡": "Lumière",
+    "🎤": "Micro", "🎥": "OBS / caméra", "🚀": "Lancement programme",
+    "🎮": "Disquette / jeu", "🌐": "Site web", "⌨️": "Raccourci clavier",
+    "⚙️": "Commande", "🔊": "Volume", "🔇": "Muet", "⏺": "Enregistrement",
+    "🎨": "Couleur", "🌡️": "Température", "🖥️": "Écran / PC",
+    "🎵": "Musique", "⏰": "Minuteur", "🔔": "Notification",
+}
+
+
 def _melange(c1: str, c2: str, t: float) -> str:
     """Mélange deux couleurs hex (#rrggbb) : t=0 → c1, t=1 → c2."""
     try:
@@ -137,6 +150,50 @@ def config_ecrire(partiel: dict) -> dict:
     return cfg
 
 
+def personnaliser(cfg: dict, picto: str, titre: str, cle_action=None) -> dict:
+    """Résout la personnalisation D'UNE PASTILLE.
+
+    Priorité à la config PAR ACTION (cfg["actions"][cle_action]) quand une
+    clé d'action est fournie ; la config PAR TYPE (cfg["types"][picto],
+    historique) sert de valeurs par défaut. Champs : nom (remplace le
+    titre de l'événement si non vide), icône (emoji affiché), couleur
+    (badge + anneau), taille (multiplicateur de l'échelle), gif (bool).
+    """
+    reg = dict((cfg.get("types") or {}).get(picto) or {})
+    if cle_action:
+        reg.update((cfg.get("actions") or {}).get(str(cle_action)) or {})
+    try:
+        nom = str(reg.get("nom") or "").strip()
+    except Exception:
+        nom = ""
+    try:
+        icone = str(reg.get("icone") or "").strip()
+    except Exception:
+        icone = ""
+    try:
+        couleur = str(reg.get("couleur") or "").strip()
+    except Exception:
+        couleur = ""
+    if couleur and not couleur.startswith("#"):
+        couleur = ""
+    try:
+        taille = float(reg.get("taille", 1.0))
+    except (TypeError, ValueError):
+        taille = 1.0
+    taille = min(2.0, max(0.5, taille))
+    position = str(reg.get("position") or "bas").strip()
+    if position not in ("bas", "haut", "bas_gauche", "bas_droite"):
+        position = "bas"
+    return {
+        "picto": icone or picto,
+        "titre": nom or titre,
+        "couleur": couleur or COULEURS_PICTOS.get(picto, "#8b93a7"),
+        "taille": taille,
+        "gif": bool(reg.get("gif", True)),
+        "position": position,
+    }
+
+
 class Surcouche:
     """Point d'entrée : afficher(picto, pourcent, titre) depuis n'importe quel fil."""
 
@@ -154,15 +211,24 @@ class Surcouche:
             self._cfg_quand = _time.time()
         return self._cfg
 
-    def afficher(self, picto, pourcent=None, titre=""):
+    def afficher(self, picto, pourcent=None, titre="", cle_action=None):
         cfg = self.cfg_fraiche()
         if not cfg["actif"]:
             return
+        # Pastille désactivée individually pour CETTE action ?
+        if cle_action:
+            actions = cfg.get("actions") or {}
+            reg = actions.get(str(cle_action)) or {}
+            if reg.get("pastille") is False:
+                return
         if self.thread is None:
             self.thread = threading.Thread(
                 target=_boucle, args=(self,), daemon=True, name="surcouche")
             self.thread.start()
-        self.file.put((str(picto), pourcent, str(titre)[:22]))
+        # Ne pas tronquer le titre ici : le wrapping sur 2 lignes max avec
+        # ellipse est géré au rendu (voir _wrapper_texte dans _boucle).
+        self.file.put((str(picto), pourcent, str(titre)[:200],
+                       str(cle_action) if cle_action else None))
 
 
 def _dessiner_pilule(L: int, H: int, s: float, theme: dict, coul: str):
@@ -223,8 +289,84 @@ def _boucle(surc):
     from PIL import Image, ImageDraw, ImageTk
     import time as _time
 
+    try:
+        import pictos_animes
+    except Exception:
+        pictos_animes = None
+
     # Pillow ≥ 9.1 : Image.Resampling.LANCZOS ; alias historique sinon.
     RESAMPLE = getattr(Image, "Resampling", Image).LANCZOS
+
+    def _wrapper_texte(titre, taille_police, largeur_max, s):
+        """Wrapper un titre sur 1 ou 2 lignes max, avec ellipse si nécessaire.
+
+        Mesure le texte avec Pillow (police Segoe UI bold) pour déterminer
+        où couper. Retourne une liste de 1 ou 2 chaînes.
+        """
+        from PIL import ImageFont
+        titre = (titre or "").strip()
+        if not titre:
+            return [""]
+        try:
+            font = ImageFont.truetype("segoeui.ttf", int(taille_police * s))
+            font_bold = ImageFont.truetype("segoeuib.ttf", int(taille_police * s))
+        except Exception:
+            font = ImageFont.load_default()
+            font_bold = font
+
+        def mesure(texte):
+            bbox = font_bold.getbbox(texte)
+            return bbox[2] - bbox[0]
+
+        # Si le texte tient sur une ligne, on s'arrête là.
+        if mesure(titre) <= largeur_max:
+            return [titre]
+
+        # Cherche le meilleur point de coupure (espace le plus proche du milieu
+        # qui permette de tenir sur la seconde ligne).
+        mots = titre.split()
+        if len(mots) < 2:
+            # Un seul mot trop long : coupe avec ellipse.
+            return [_ellipse_pour(mesure, titre, largeur_max, font_bold)]
+
+        # Essaie de trouver une coupure qui balance les deux lignes.
+        meilleure = None
+        for i in range(1, len(mots)):
+            l1 = " ".join(mots[:i])
+            l2 = " ".join(mots[i:])
+            if mesure(l1) <= largeur_max and mesure(l2) <= largeur_max:
+                # Préfère la coupure qui équilibre les longueurs.
+                equilibre = abs(mesure(l1) - mesure(l2))
+                if meilleure is None or equilibre < meilleure[0]:
+                    meilleure = (equilibre, l1, l2)
+        if meilleure:
+            return [meilleure[1], meilleure[2]]
+
+        # Aucune coupure ne tient sur 2 lignes : coupe la 1ère ligne à un mot,
+        # et ellipse la 2ème.
+        l1 = mots[0]
+        reste = " ".join(mots[1:])
+        if mesure(l1) > largeur_max:
+            l1 = _ellipse_pour(mesure, l1, largeur_max, font_bold)
+            return [l1, ""]
+        l2 = _ellipse_pour(mesure, reste, largeur_max, font_bold)
+        return [l1, l2]
+
+    def _ellipse_pour(mesure, texte, largeur_max, font):
+        """Tronque un texte avec une ellipse (…) pour tenir dans largeur_max."""
+        if mesure(texte) <= largeur_max:
+            return texte
+        ellipse = "…"
+        # Binaire search sur le nombre de caractères.
+        lo, hi = 0, len(texte)
+        while lo < hi:
+            mid = (lo + hi + 1) // 2
+            candidat = texte[:mid] + ellipse
+            if mesure(candidat) <= largeur_max:
+                lo = mid
+            else:
+                hi = mid - 1
+        return texte[:lo] + ellipse if lo > 0 else ellipse
 
     root = tk.Tk()
     root.overrideredirect(True)          # sans barre ni bord
@@ -237,15 +379,34 @@ def _boucle(surc):
     etat = {"picto": "", "titre": "", "cible": None, "courant": None,
             "visible": False, "deadline": 0.0, "cle": None,
             "alpha": 0.0, "montee": 12.0, "couleur": "#8b93a7",
-            "img_ss": None, "photo": None, "ids": None, "centre": None}
+            "img_ss": None, "photo": None, "ids": None, "centre": None,
+            "taille_type": 1.0,
+            "gif_frames": None, "gif_idx": 0, "gif_quand": 0.0,
+            "gif_actif": False, "gif_picto": None, "picto_origine": "",
+            "cle_action": None, "position": "bas"}
 
-    def geometrie(cfg, decalage=0.0):
+    def geometrie(cfg, decalage=0.0, nb_lignes=1):
         s = cfg["echelle"]
-        L, H = int(L_BASE * s), int(H_BASE * s)
+        # Hauteur dynamique : une ligne de texte supplémentaire ajoute ~22*s px.
+        H = int(H_BASE * s) + (nb_lignes - 1) * int(22 * s)
+        L = int(L_BASE * s)
         ec_w = root.winfo_screenwidth()
         ec_h = root.winfo_screenheight()
-        y = ec_h - H - 90 + int(decalage * s)
-        root.geometry("%dx%d+%d+%d" % (L, H, (ec_w - L) // 2, y))
+        pos = etat.get("position", "bas")
+        marge = 30
+        if pos == "haut":
+            x = (ec_w - L) // 2
+            y = marge + int(decalage * s)
+        elif pos == "bas_gauche":
+            x = marge
+            y = ec_h - H - marge + int(decalage * s)
+        elif pos == "bas_droite":
+            x = ec_w - L - marge
+            y = ec_h - H - marge + int(decalage * s)
+        else:  # "bas" par défaut : bas centre
+            x = (ec_w - L) // 2
+            y = ec_h - H - 90 + int(decalage * s)
+        root.geometry("%dx%d+%d+%d" % (L, H, x, y))
         cv.config(width=L, height=H)
         return L, H
 
@@ -254,11 +415,65 @@ def _boucle(surc):
         from PIL import Image
         theme = THEMES.get(cfg["theme"], THEMES["Nuit"])
         s = cfg["echelle"]
-        L, H = geometrie(cfg)
+        # Calcule les lignes du titre pour ajuster la hauteur de la pastille.
+        taille_police = max(8, int(16 * s))
+        tx = int(100 * s)
+        L_base = int(L_BASE * s)
+        # Largeur disponible pour le texte : de tx jusqu'à la marge droite.
+        largeur_max = L_base - tx - int(20 * s)
+        lignes_titre = _wrapper_texte(etat["titre"], taille_police,
+                                      largeur_max, 1.0)
+        nb_lignes = len([l for l in lignes_titre if l])
+        nb_lignes = max(1, min(2, nb_lignes))
+        etat["lignes_titre"] = lignes_titre
+        etat["nb_lignes"] = nb_lignes
+        L, H = geometrie(cfg, nb_lignes=nb_lignes)
         img_ss, centre = _dessiner_pilule(L, H, s, theme, etat["couleur"])
         etat["img_ss"] = img_ss
         etat["centre"] = centre
         etat["cle"] = (cfg["theme"], cfg["echelle"], etat["couleur"])
+        # GIF animé du type ou de l'action courante, s'il est activé
+        # (réglage "gif", vrai par défaut). Priorité au logo de programme
+        # ("logo" dans la config de l'action) : GIF généré avec le vrai
+        # logo du programme ; sinon animation générique associée au picto.
+        etat["gif_actif"] = False
+        etat["gif_frames"] = None
+        origine = etat.get("picto_origine") or etat["picto"]
+        if pictos_animes is not None:
+            reg = dict((cfg.get("types") or {}).get(origine, {}) or {})
+            cle = etat.get("cle_action")
+            if cle:
+                reg.update((cfg.get("actions") or {}).get(str(cle)) or {})
+            if reg.get("gif", True):
+                try:
+                    logo = reg.get("logo")
+                    if logo:
+                        # GIF animé avec le logo du programme
+                        data = pictos_animes.gif_depuis_icône(logo)
+                        if data:
+                            import io as _io
+                            gif = Image.open(_io.BytesIO(data))
+                            frames = []
+                            for fi in range(gif.n_frames):
+                                gif.seek(fi)
+                                frames.append(gif.convert("RGBA").copy())
+                    elif origine in pictos_animes.PICTOS_ANIMES:
+                        # Animation générique associée au picto
+                        frames = pictos_animes.generer_frames(
+                            pictos_animes.PICTOS_ANIMES[origine],
+                            etat["couleur"])
+                    else:
+                        frames = None
+                except Exception as exc:
+                    import sys as _sys
+                    print("GIF generation impossible pour %s : %r"
+                          % (origine, exc), file=_sys.stderr, flush=True)
+                    frames = None
+                if frames:
+                    etat["gif_frames"] = frames
+                    etat["gif_actif"] = True
+                    etat["gif_idx"] = 0
+                    etat["gif_quand"] = _time.time()
         cv.delete("all")
         etat["photo"] = ImageTk.PhotoImage(
             img_ss.resize((L, H), RESAMPLE), master=root)
@@ -268,17 +483,42 @@ def _boucle(surc):
         cx, cy, r = cx // SUR_ECH, cy // SUR_ECH, r // SUR_ECH
         fond, texte = theme["fond"], theme["texte"]
         # Textes par-dessus l'image (polices Tk nettes et recolorables).
-        picto_id = cv.create_text(cx, cy - int(1 * s), text=etat["picto"],
-                                  font=("Segoe UI Emoji", max(9, int(26 * s))),
-                                  fill=texte)
+        if etat["gif_actif"]:
+            # Le GIF animé est collé sur le badge dans publier() : pas
+            # d'emoji texte par-dessus.
+            picto_id = cv.create_text(cx, cy, text="",
+                                      font=("Segoe UI Emoji", 10), fill=texte)
+        else:
+            picto_id = cv.create_text(cx, cy - int(1 * s), text=etat["picto"],
+                                      font=("Segoe UI Emoji", max(9, int(26 * s))),
+                                      fill=texte)
         tx = int(100 * s)
-        titre_id = cv.create_text(tx, H // 2 - int(11 * s), text=etat["titre"],
-                                  font=("Segoe UI", max(8, int(16 * s)), "bold"),
-                                  fill=texte, anchor="w")
-        pct_id = cv.create_text(tx, H // 2 + int(13 * s), text="",
+        lignes = etat.get("lignes_titre") or [etat["titre"]]
+        nb_lignes = etat.get("nb_lignes", 1)
+        police_titre = ("Segoe UI", max(8, int(16 * s)), "bold")
+        titre_ids = []
+        if nb_lignes == 1:
+            # Une seule ligne : centrée verticalement (comme avant).
+            titre_ids.append(cv.create_text(
+                tx, H // 2 - int(11 * s), text=lignes[0],
+                font=police_titre, fill=texte, anchor="w"))
+        else:
+            # Deux lignes : empilées autour du centre vertical.
+            titre_ids.append(cv.create_text(
+                tx, H // 2 - int(20 * s), text=lignes[0],
+                font=police_titre, fill=texte, anchor="w"))
+            titre_ids.append(cv.create_text(
+                tx, H // 2 + int(2 * s), text=lignes[1] if len(lignes) > 1 else "",
+                font=police_titre, fill=texte, anchor="w"))
+        # Le pourcentage est positionné sous le titre (ou sous la 2ème ligne).
+        if nb_lignes == 1:
+            pct_y = H // 2 + int(13 * s)
+        else:
+            pct_y = H // 2 + int(24 * s)
+        pct_id = cv.create_text(tx, pct_y, text="",
                                 font=("Segoe UI", max(8, int(13 * s)), "bold"),
                                 fill=etat["couleur"], anchor="w")
-        etat["ids"] = (picto_id, titre_id, pct_id)
+        etat["ids"] = (picto_id, titre_ids, pct_id)
         if etat["cible"] is not None and etat["courant"] is not None:
             cv.itemconfig(pct_id, text="%d %%" % round(etat["courant"]))
 
@@ -286,10 +526,15 @@ def _boucle(surc):
         """Réduit l'image sur-échantillonnée (avec l'anneau si progression)."""
         from PIL import Image, ImageDraw
         s = cfg["echelle"]
-        L, H = int(L_BASE * s), int(H_BASE * s)
+        nb_lignes = etat.get("nb_lignes", 1)
+        L = int(L_BASE * s)
+        H = int(H_BASE * s) + (nb_lignes - 1) * int(22 * s)
         img = etat["img_ss"]
-        if courant is not None and img is not None:
+        if img is None:
+            return
+        if courant is not None or etat["gif_actif"]:
             img = img.copy()
+        if courant is not None:
             cx, cy, r = etat["centre"]
             rt = r + int(6 * s) * SUR_ECH
             fond = THEMES.get(cfg["theme"], THEMES["Nuit"])["fond"]
@@ -302,8 +547,13 @@ def _boucle(surc):
                   end=-90 + max(0.5, min(100.0, courant)) * 3.6,
                   fill=_rgb(etat["couleur"]),
                   width=max(2, round(5 * s * SUR_ECH)))
-        elif img is None:
-            return
+        if etat["gif_actif"] and etat["gif_frames"]:
+            # Colle la frame courante du GIF animé au centre du badge.
+            frame = etat["gif_frames"][etat["gif_idx"] % len(etat["gif_frames"])]
+            cx, cy, r = etat["centre"]   # pixels sur-échantillonnés
+            diam = int(1.8 * r)
+            frame = frame.resize((diam, diam), Image.LANCZOS)
+            img.paste(frame, (cx - diam // 2, cy - diam // 2), frame)
         etat["photo"] = ImageTk.PhotoImage(img.resize((L, H), RESAMPLE),
                                            master=root)
         items = cv.find_withtag("img")
@@ -313,9 +563,10 @@ def _boucle(surc):
             cv.create_image(0, 0, anchor="nw", image=etat["photo"], tags="img")
 
     def dessine(cfg):
-        picto_id, titre_id, pct_id = etat["ids"]
+        picto_id, titre_ids, pct_id = etat["ids"]
         s = cfg["echelle"]
-        H = int(H_BASE * s)
+        nb_lignes = etat.get("nb_lignes", 1)
+        H = int(H_BASE * s) + (nb_lignes - 1) * int(22 * s)
         tx = int(100 * s)
         cible = etat["cible"]
         courant = etat["courant"]
@@ -327,19 +578,41 @@ def _boucle(surc):
                 courant = cible
             etat["courant"] = courant
             cv.itemconfig(pct_id, text="%d %%" % round(courant))
-        for item in (titre_id, pct_id):
-            cv.itemconfig(item, state=("normal" if (cible is not None or item == titre_id)
-                                       else "hidden"))
-        # Titre centré seul sans pourcentage, empilé avec lui sinon.
-        y = H // 2 - int(11 * s) if cible is not None else H // 2
-        cv.coords(titre_id, tx, y)
+        # Gère la visibilité des titres et du pourcentage.
+        for item in titre_ids:
+            cv.itemconfig(item, state="normal")
+        cv.itemconfig(pct_id, state=("normal" if cible is not None else "hidden"))
+        # Repositionne les titres selon le nombre de lignes et la présence
+        # du pourcentage.
+        if nb_lignes == 1:
+            y_titre = H // 2 - int(11 * s) if cible is not None else H // 2
+            cv.coords(titre_ids[0], tx, y_titre)
+            for tid in titre_ids[1:]:
+                cv.itemconfig(tid, state="hidden")
+        else:
+            if cible is not None:
+                cv.coords(titre_ids[0], tx, H // 2 - int(20 * s))
+                if len(titre_ids) > 1:
+                    cv.coords(titre_ids[1], tx, H // 2 + int(2 * s))
+                    cv.itemconfig(titre_ids[1], state="normal")
+            else:
+                # Pas de pourcentage : centre les deux lignes verticalement.
+                cv.coords(titre_ids[0], tx, H // 2 - int(14 * s))
+                if len(titre_ids) > 1:
+                    cv.coords(titre_ids[1], tx, H // 2 + int(8 * s))
+                    cv.itemconfig(titre_ids[1], state="normal")
         publier(cfg, courant if cible is not None else None)
 
     def tick():
         maintenant = _time.time()
         cfg = surc.cfg_fraiche()
-        if (cfg["theme"], cfg["echelle"], etat["couleur"]) != etat["cle"]:
-            construire(cfg)
+        # Échelle effective : globale × taille du type de pastille courant.
+        cfg_rendu = dict(cfg)
+        cfg_rendu["echelle"] = round(
+            cfg["echelle"] * etat.get("taille_type", 1.0), 3)
+        if (cfg_rendu["theme"], cfg_rendu["echelle"],
+                etat["couleur"]) != etat["cle"]:
+            construire(cfg_rendu)
         # Vide la file : le dernier evenement gagne.
         dernier = None
         try:
@@ -348,15 +621,37 @@ def _boucle(surc):
         except queue.Empty:
             pass
         if dernier is not None:
-            picto, pourcent, titre = dernier
-            if picto != etat["picto"]:
-                etat["picto"] = picto
-                cv.itemconfig(etat["ids"][0], text=picto)
-                etat["couleur"] = COULEURS_PICTOS.get(picto, "#8b93a7")
-                construire(cfg)   # recolore badge + anneau
-            if titre != etat["titre"]:
-                etat["titre"] = titre
-                cv.itemconfig(etat["ids"][1], text=titre)
+            picto, pourcent, titre, cle_action = dernier
+            # Personnalisation par action (prioritaire) ou par type.
+            pers = personnaliser(cfg, picto, titre, cle_action)
+            change = False
+            if cle_action != etat.get("cle_action"):
+                etat["cle_action"] = cle_action
+                change = True   # nouvelle action : recharge aussi son GIF
+            if picto != etat.get("picto_origine", ""):
+                etat["picto_origine"] = picto
+                change = True   # nouveau type : recharge aussi son GIF
+            if pers["picto"] != etat["picto"]:
+                etat["picto"] = pers["picto"]
+                cv.itemconfig(etat["ids"][0], text=pers["picto"])
+                change = True
+            if pers["couleur"] != etat["couleur"]:
+                etat["couleur"] = pers["couleur"]
+                change = True
+            if pers["taille"] != etat.get("taille_type", 1.0):
+                etat["taille_type"] = pers["taille"]
+                cfg_rendu = dict(cfg)
+                cfg_rendu["echelle"] = round(
+                    cfg["echelle"] * pers["taille"], 3)
+                change = True
+            if pers["titre"] != etat["titre"]:
+                etat["titre"] = pers["titre"]
+                change = True   # recalcule les lignes + hauteur via construire()
+            if pers.get("position") and pers["position"] != etat.get("position", "bas"):
+                etat["position"] = pers["position"]
+                change = True   # repositionne la fenêtre
+            if change:
+                construire(cfg_rendu)   # recolore badge + anneau + taille
             etat["cible"] = None if pourcent is None else max(0.0, min(100.0, float(pourcent)))
             if etat["cible"] is not None and etat["courant"] is None:
                 etat["courant"] = etat["cible"]  # premier affichage : pas de rattrapage
@@ -369,7 +664,7 @@ def _boucle(surc):
                 etat["montee"] = 12.0
                 root.deiconify()
                 root.lift()
-            dessine(cfg)
+            dessine(cfg_rendu)
         elif etat["visible"] and (maintenant >= etat["deadline"] or not cfg["actif"]):
             # Fondu de sortie : l'alpha descend, la fenêtre se retire à 0.
             etat["alpha"] -= 0.18
@@ -388,7 +683,15 @@ def _boucle(surc):
                 pass
             if etat["montee"] > 0.0:
                 etat["montee"] = max(0.0, etat["montee"] - 1.5)
-                geometrie(cfg, etat["montee"])
+                geometrie(cfg_rendu, etat["montee"],
+                          nb_lignes=etat.get("nb_lignes", 1))
+        # Avance l'animation GIF du badge, si active et visible.
+        if etat["visible"] and etat["gif_actif"] and etat["gif_frames"]:
+            if _time.time() - etat["gif_quand"] >= pictos_animes.DUREE_MS / 1000.0:
+                etat["gif_idx"] = (etat["gif_idx"] + 1) % len(etat["gif_frames"])
+                etat["gif_quand"] = _time.time()
+                publier(cfg_rendu,
+                        etat["courant"] if etat["cible"] is not None else None)
         root.after(33 if etat["visible"] else 120, tick)
 
     root.withdraw()
