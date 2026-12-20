@@ -495,13 +495,13 @@ class Parametres:
         rangee_seuils.pack(anchor="w", pady=(8, 0))
 
         tk.Label(rangee_seuils, text="Seuil avertissement (°C)", bg=PANEL,
-                 fg=MUTED, font=("Segoe UI", 9), width=160, anchor="w").pack(side="left")
+                 fg=MUTED, font=("Segoe UI", 9), width=24, anchor="w").pack(side="left")
         self.var_seuil_avert = tk.IntVar(value=int(config_temp.get("seuil_avertissement", 70)))
         ttk.Entry(rangee_seuils, textvariable=self.var_seuil_avert, width=8,
                   style="Champ.TEntry").pack(side="left", padx=(6, 16))
 
         tk.Label(rangee_seuils, text="Seuil critique (°C)", bg=PANEL,
-                 fg=MUTED, font=("Segoe UI", 9), width=120, anchor="w").pack(side="left")
+                 fg=MUTED, font=("Segoe UI", 9), width=20, anchor="w").pack(side="left")
         self.var_seuil_crit = tk.IntVar(value=int(config_temp.get("seuil_critique", 85)))
         ttk.Entry(rangee_seuils, textvariable=self.var_seuil_crit, width=8,
                   style="Champ.TEntry").pack(side="left", padx=(6, 0))
@@ -510,7 +510,7 @@ class Parametres:
         rangee_intervalle = tk.Frame(carte.content, bg=PANEL)
         rangee_intervalle.pack(anchor="w", pady=(6, 0))
         tk.Label(rangee_intervalle, text="Intervalle de mesure (s)", bg=PANEL,
-                 fg=MUTED, font=("Segoe UI", 9), width=160, anchor="w").pack(side="left")
+                 fg=MUTED, font=("Segoe UI", 9), width=24, anchor="w").pack(side="left")
         self.var_intervalle_temp = tk.IntVar(value=int(config_temp.get("intervalle_s", 5)))
         ttk.Entry(rangee_intervalle, textvariable=self.var_intervalle_temp, width=8,
                   style="Champ.TEntry").pack(side="left", padx=(6, 0))
