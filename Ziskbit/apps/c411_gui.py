@@ -562,10 +562,10 @@ class SurveillanceC411:
         w_hauteur = (hauteur - 204) // 3
         if w_hauteur < 120:
             # Pas assez de hauteur pour deux lignes lisibles.
-            cols = max(2, min(6, largeur // 340))
+            cols = max(2, min(9, largeur // 270))
             w = max(minimum, (largeur - 12) // cols - 28)
         else:
-            cols = max(2, min(6, largeur // 340))
+            cols = max(2, min(9, largeur // 270))
             for candidate in range(cols, 13):
                 if (largeur - 12) // candidate - 28 <= w_hauteur:
                     cols = candidate
