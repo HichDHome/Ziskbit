@@ -112,7 +112,7 @@ URL_SYSTEME = "http://127.0.0.1:8415/systeme"
 URL_SANTE = "http://127.0.0.1:8420/sante"
 URL_ETAT = "http://127.0.0.1:8420/etat"
 # Bandeau : (clé, nom affiché, service supervisé ou None).
-# Lanceur reste une pastille simple ; C411 a son propre interrupteur On/Off.
+# Lanceur et C411 ont une bascule On/Off ; celle du Lanceur agit sur sa carte.
 ITEMS_BANDEAU = (
     ("lanceur", "Lanceur", None),
     ("reseau", "Réseau", "stockage"),
@@ -1942,7 +1942,10 @@ class Panneau:
             cfg = json.loads(FICHIER_CONFIG.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             cfg = {}
+        if not isinstance(cfg, dict):
+            cfg = {}
         self.theme = cfg.get("theme", "nuit")   # mode nuit par défaut
+        self.cartes_visibles = self._normaliser_cartes(cfg.get("cartes"))
         _appliquer_theme(self.theme)
         racine.overrideredirect(True)
         racine.configure(bg=TRANSPARENCE)
@@ -1983,8 +1986,8 @@ class Panneau:
         self.jauge_ram = Jauge(self.canvas, 380, 166, "RAM")
         self.jauge_gpu = Jauge(self.canvas, 570, 166, "GPU")
 
-        # Bandeau : tuiles services. Les services supervisés et C411 ont
-        # leur interrupteur ; le Lanceur reste une simple pastille d'état.
+        # Bandeau : tuiles services. Les services supervisés, C411 et le
+        # Lanceur ont leur bascule ; celle du Lanceur agit sur sa carte.
         self.bandeau_ids = {}
         self._bascule_en_cours = False
         for i, (cle, nom, service) in enumerate(ITEMS_BANDEAU):
@@ -1996,7 +1999,7 @@ class Panneau:
                 x + 48, 242, text=nom,
                 font=("Segoe UI Semibold", 9), fill=TEXT)
             cibles = [ids["fond"], ids["nom"]]
-            if service or cle == "c411":
+            if service or cle in ("c411", "lanceur"):
                 # Bouton play/stop à la place de l'interrupteur :
                 # ▶ démarrer, ■ arrêter (toute la pastille est cliquable).
                 ids["action"] = self.canvas.create_text(
@@ -2013,6 +2016,8 @@ class Panneau:
                 self._cible(cibles, lambda s=service: self._basculer_item(s))
             elif cle == "c411":
                 self._cible(cibles, self._basculer_c411)
+            elif cle == "lanceur":
+                self._cible(cibles, self._basculer_carte_lanceur)
 
         # Accès unique aux Paramètres (remplace la rangée d'outils
         # rapides : tout le reste vit dans la fenêtre Paramètres).
@@ -2402,6 +2407,45 @@ class Panneau:
                         identifiant, image=frames[self.pictos_i % len(frames)])
         self.racine.after(50, self._tick_pictos)
 
+    def _normaliser_cartes(self, valeurs):
+        """Normalise les préférences d'affichage des cartes du panneau."""
+        if not isinstance(valeurs, dict):
+            valeurs = {}
+        return {
+            nom: bool(valeurs.get(nom, True))
+            for nom in self.COLONNE_GAUCHE + self.COLONNE_DROITE
+        }
+
+    def _lire_cartes_config(self):
+        """Relit les préférences partagées avec les Paramètres.
+
+        None signifie que la lecture a échoué : on conserve alors l'état
+        courant plutôt que de réafficher des cartes par accident.
+        """
+        try:
+            cfg = json.loads(FICHIER_CONFIG.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        if not isinstance(cfg, dict):
+            return None
+        return cfg.get("cartes")
+
+    def _ecrire_cartes_config(self):
+        """Écrit les préférences sans effacer position et thème."""
+        try:
+            cfg = json.loads(FICHIER_CONFIG.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            cfg = {}
+        if not isinstance(cfg, dict):
+            cfg = {}
+        cfg["cartes"] = self.cartes_visibles
+        try:
+            DOSSIER_CONFIG.mkdir(parents=True, exist_ok=True)
+            FICHIER_CONFIG.write_text(
+                json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
+        except OSError as exc:
+            journaliser("Préférences des cartes impossibles à écrire : %s" % exc)
+
     def _lire_etat_grille(self):
         """État partagé utilisé pour décider quelles cartes sont visibles."""
         with ETAT.verrou:
@@ -2411,6 +2455,9 @@ class Panneau:
         return services, valides, c411_state
 
     def _carte_visible(self, nom, services, services_valides, c411_state):
+        # Préférence manuelle commune aux Paramètres et au bandeau.
+        if not self.cartes_visibles.get(nom, True):
+            return False
         service = self.CARTE_SERVICE.get(nom)
         if service is None:
             return True
@@ -2430,7 +2477,7 @@ class Panneau:
         return tuple(
             (nom, self._carte_visible(
                 nom, services, services_valides, c411_state))
-            for nom in self.CARTE_SERVICE
+            for nom in self.COLONNE_GAUCHE + self.COLONNE_DROITE
         )
 
     def _construire_cartes(self):
@@ -3114,6 +3161,13 @@ class Panneau:
         except OSError as exc:
             journaliser("Échec ouverture Paramètres : %s" % exc)
 
+    def _basculer_carte_lanceur(self):
+        """Masque/affiche la carte Lanceur sans arrêter le lanceur."""
+        self.cartes_visibles["lanceur"] = not self.cartes_visibles.get(
+            "lanceur", True)
+        self._ecrire_cartes_config()
+        self._reconstruire_grille_dynamique()
+
     def _basculer_c411(self):
         """Inverse C411 sans bloquer l'interface ni redémarrer HTTP."""
         if self._bascule_en_cours:
@@ -3544,7 +3598,11 @@ class Panneau:
             self.racine.destroy()
             return
         # Reconstruction uniquement si la visibilité d'une carte change.
-        # Le calcul est trivial et reste dans le thread Tk.
+        # Le calcul est trivial et reste dans le thread Tk. La petite
+        # configuration est relue pour prendre en compte les Paramètres.
+        cartes_lues = self._lire_cartes_config()
+        if cartes_lues is not None:
+            self.cartes_visibles = self._normaliser_cartes(cartes_lues)
         services_grille, valides_grille, c411_grille = self._lire_etat_grille()
         signature = self._signature_etat_grille(
             services_grille, valides_grille, c411_grille)
@@ -3577,9 +3635,11 @@ class Panneau:
             elif cle == "c411":
                 on = (c411_state in c411_control.ETATS_ACTIFS
                       if c411_state is not None else None)
+            elif cle == "lanceur":
+                on = self.cartes_visibles.get("lanceur", True)
             else:
                 on = sante.get(cle)
-            if service or cle == "c411":
+            if service or cle in ("c411", "lanceur"):
                 self.canvas.itemconfigure(
                     ids["action"], text="■" if on else "▶",
                     fill=VERT if on else MUTED)
@@ -3588,9 +3648,12 @@ class Panneau:
             if on is None:
                 statut, coul = "—", MUTED
             elif on:
-                statut, coul = "Actif", VERT
+                statut = "Visible" if cle == "lanceur" else "Actif"
+                coul = VERT
             elif cle == "c411" and c411_state in c411_control.ETATS_PAUSE:
                 statut, coul = "Pause", MUTED
+            elif cle == "lanceur":
+                statut, coul = "Masquée", MUTED
             else:
                 statut, coul = ("Arrêté" if (service or cle == "c411") else "Inactif"), DANGER
             self.canvas.itemconfigure(ids["statut"], text=statut, fill=coul)

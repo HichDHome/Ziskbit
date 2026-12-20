@@ -2287,10 +2287,18 @@ class Parametres:
             ("temperature", "Événements système (température)"),
         ]
         SERVICES_DEMARRAGE_DEFAUT = ["stockage", "midi", "camera", "telephone", "temperature"]
+        CARTE_VISIBILITE = [
+            ("eclairage", "Éclairage"),
+            ("climat", "Climatisation"),
+            ("lanceur", "Lanceur"),
+            ("fiches", "Fiches-révision"),
+            ("minuteur", "Minuteur"),
+        ]
         PORT_CONTROLE = 8420
 
-        # Fichier de configuration des services lancés au démarrage
+        # Fichiers de configuration partagés avec le panneau.
         FICHIER_DEMARRAGE = DOSSIER_CONFIG / "services-demarrage.json"
+        FICHIER_PANNEAU = DOSSIER_CONFIG / "ziskbit-panel.json"
 
         def _lire_demarrage():
             """Lit la liste des services lancés au démarrage."""
@@ -2316,9 +2324,43 @@ class Parametres:
             except Exception:
                 return False
 
+        def _lire_cartes():
+            """Lit les cartes masquées/affichées dans la config du panneau."""
+            try:
+                data = _json.loads(FICHIER_PANNEAU.read_text(encoding="utf-8"))
+                cartes = data.get("cartes", {}) if isinstance(data, dict) else {}
+                if not isinstance(cartes, dict):
+                    cartes = {}
+                return {nom: bool(cartes.get(nom, True))
+                        for nom, _libelle in CARTE_VISIBILITE}
+            except Exception:
+                return {}
+
+        def _ecrire_cartes(cartes):
+            """Met à jour les cartes sans effacer position et thème."""
+            try:
+                try:
+                    data = _json.loads(FICHIER_PANNEAU.read_text(encoding="utf-8"))
+                except Exception:
+                    data = {}
+                if not isinstance(data, dict):
+                    data = {}
+                existantes = data.get("cartes")
+                if not isinstance(existantes, dict):
+                    existantes = {}
+                existantes.update(cartes)
+                data["cartes"] = existantes
+                FICHIER_PANNEAU.parent.mkdir(parents=True, exist_ok=True)
+                FICHIER_PANNEAU.write_text(
+                    _json.dumps(data, ensure_ascii=False, indent=2),
+                    encoding="utf-8")
+                return True
+            except Exception:
+                return False
+
         carte = _carte(parent, "SERVICES")
-        tk.Label(carte.content, text="Pilote tous les services du superviseur "
-                                     "Ziskbit : démarre, arrête, voit l’état en direct.",
+        tk.Label(carte.content, text="Pilote les services du superviseur Ziskbit "
+                                     "et l’affichage des cartes du panneau.",
                  bg=PANEL, fg=MUTED, font=("Segoe UI", 9), wraplength=620,
                  justify="left").pack(anchor="w", pady=(4, 8))
 
@@ -2428,6 +2470,42 @@ class Parametres:
 
         _construire_lignes()
         _rafraichir_etats()
+
+        # Cartes qui ne sont pas des services du superviseur : leur case
+        # commande seulement leur affichage sur le panneau.
+        tk.Label(carte.content, text="CARTES DU PANNEAU",
+                 bg=PANEL, fg=TEXT, font=("Segoe UI", 10, "bold")).pack(
+                     anchor="w", pady=(12, 4))
+        cartes_conteneur = tk.Frame(carte.content, bg=PANEL)
+        cartes_conteneur.pack(fill="x")
+        self._vars_cartes_visibilite = {}
+        cartes = _lire_cartes()
+        for nom, libelle in CARTE_VISIBILITE:
+            ligne_carte = tk.Frame(cartes_conteneur, bg=PANEL)
+            ligne_carte.pack(fill="x", pady=(1, 2))
+            tk.Label(ligne_carte, text=libelle, bg=PANEL, fg=TEXT,
+                     font=("Segoe UI", 9), anchor="w").pack(side="left")
+            var_visible = tk.BooleanVar(value=cartes.get(nom, True))
+            self._vars_cartes_visibilite[nom] = var_visible
+            tk.Checkbutton(
+                ligne_carte, text="Visible", variable=var_visible,
+                bg=PANEL, fg=MUTED, font=("Segoe UI", 8),
+                activebackground=PANEL, selectcolor=PANEL).pack(side="right")
+
+            def _sur_changement_carte(_nom=nom, _var=var_visible):
+                valeurs = _lire_cartes()
+                valeurs[_nom] = _var.get()
+                _ecrire_cartes(valeurs)
+
+            var_visible.trace_add(
+                "write", lambda *_a, f=_sur_changement_carte: f())
+
+        tk.Label(carte.content,
+                 text="Ces cases masquent ou affichent les cartes sans arrêter "
+                      "de service. La pastille Lanceur du panneau fait de même "
+                      "pour sa carte.",
+                 bg=PANEL, fg=MUTED, font=("Segoe UI", 8), wraplength=620,
+                 justify="left").pack(anchor="w", pady=(4, 0))
 
         tk.Label(carte.content, text="La case « Au démarrage » choisit quels services "
                                      "sont lancés au prochain démarrage de Ziskbit. "
