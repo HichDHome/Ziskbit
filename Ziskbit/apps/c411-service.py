@@ -744,6 +744,7 @@ def recherche_payload(query: str, toutes_categories: bool = False, cats: str = "
         resultats = ENGINE.exclusive(search, cfg, ENGINE.ctx, str(query)[:100], toutes)
         for r in resultats:
             r.update(infos_release(r.get("titre", "")))  # résolution / format pour l'affichage
+        _prechauffer_affiches([str(r.get("id") or "") for r in resultats[:16]])
         return {"ok": True, "resultats": resultats}
     except Exception as exc:
         return {"ok": False, "message": f"Recherche impossible : {exc}", "resultats": []}
@@ -811,7 +812,9 @@ def tendances_payload(limite: int = 48) -> dict:
         for groupe, cat, heures, quota in GROUPES_TENDANCES:
             tendance.extend(flux(cat, groupe, heures, quota))
         tendance.sort(key=lambda t: t["seeders"], reverse=True)
-        return {"ok": True, "tendances": tendance[:max(1, min(int(limite), 96))]}
+        selection = tendance[:max(1, min(int(limite), 96))]
+        _prechauffer_affiches([t["id"] for t in selection])
+        return {"ok": True, "tendances": selection}
     except Exception as exc:
         return {"ok": False, "message": f"Tendances indisponibles : {exc}", "tendances": []}
 
@@ -838,6 +841,9 @@ def ajouter_recherche(result_id: str) -> dict:
 
 
 CACHE_DETAILS: dict[str, tuple[float, dict]] = {}
+CACHE_AFFICHES = APPDATA / "Ziskbit" / "c411-cache" / "affiches"
+_PREFETCH_EN_COURS: set[str] = set()
+_LOCK_PREFETCH = threading.Lock()
 _LOCK_DETAILS = threading.Lock()
 DETAILS_TTL = 30 * 60
 
@@ -1033,6 +1039,74 @@ def _affiche_steam(desc: str, nom: str) -> str:
     except Exception:
         pass
     return ""
+
+
+def _type_image(brut: bytes) -> str:
+    if brut[:3] == b"\xff\xd8\xff":
+        return "image/jpeg"
+    if brut[:8] == b"\x89PNG\r\n\x1a\n":
+        return "image/png"
+    if brut[:4] == b"RIFF" and brut[8:12] == b"WEBP":
+        return "image/webp"
+    if brut[:6] in (b"GIF87a", b"GIF89a"):
+        return "image/gif"
+    return "image/jpeg"
+
+
+def affiche_payload(result_id: str):
+    """Image de l'affiche avec **cache disque** : une fois chargée, elle est
+    servie quasi instantanément, y compris après redémarrage de l'application.
+    Retourne (octets, type MIME) ou None."""
+    rid = str(result_id).strip().lower()
+    if not re.fullmatch(r"[0-9a-f]{40}", rid):
+        return None
+    try:
+        CACHE_AFFICHES.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        pass
+    cache = CACHE_AFFICHES / f"{rid}.bin"
+    if cache.is_file():
+        try:
+            brut = cache.read_bytes()
+            if brut:
+                return brut, _type_image(brut)
+        except OSError:
+            pass
+    infos = details_recherche(rid)
+    url = infos.get("affiche") if isinstance(infos, dict) else None
+    if not url:
+        return None
+    try:
+        with _OPENER_AFFICHE.open(Request(url, headers=_UA_AFFICHE), timeout=25) as r:
+            brut = r.read()
+    except Exception:
+        return None
+    if not brut:
+        return None
+    try:
+        cache.write_bytes(brut)
+    except OSError:
+        pass
+    return brut, _type_image(brut)
+
+
+def _prechauffer_affiches(ids: list[str]):
+    """Précharge les affiches en arrière-plan (fiches + cache disque) avec un
+    nombre borné de workers : le volet les reçoit ensuite quasi instantanément."""
+    with _LOCK_PREFETCH:
+        todo = [i for i in ids if i and i not in _PREFETCH_EN_COURS]
+        _PREFETCH_EN_COURS.update(todo)
+    if not todo:
+        return
+    import concurrent.futures
+    def travail():
+        try:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+                list(pool.map(affiche_payload, todo))
+        finally:
+            with _LOCK_PREFETCH:
+                _PREFETCH_EN_COURS.difference_update(todo)
+    threading.Thread(target=travail, daemon=True).start()
 
 
 def details_recherche(result_id: str) -> dict:
@@ -1434,6 +1508,14 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/recherche/details":
             params = urllib.parse.parse_qs(urlparse(self.path).query)
             self._json(200, details_recherche(str(params.get("id", [""])[0])))
+        elif path == "/affiche":
+            params = urllib.parse.parse_qs(urlparse(self.path).query)
+            resultat = affiche_payload(str(params.get("id", [""])[0]))
+            if resultat is None:
+                self._json(404, {"ok": False, "message": "Pas d'affiche pour ce torrent."})
+            else:
+                brut, content_type = resultat
+                self._send(200, brut, content_type)
         elif path == "/journal":
             params = urllib.parse.parse_qs(urlparse(self.path).query)
             self._json(200, journal_payload(int(params.get("lignes", ["40"])[0] or 40)))

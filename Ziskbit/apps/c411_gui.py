@@ -268,6 +268,9 @@ class SurveillanceC411:
         self._rid_selection = ""
         self._file_vignettes = _queue.Queue()
         self._images_pil: dict = {}
+        self._images_brutes: dict = {}
+        self._photos_taille: dict = {}
+        self._survol_courant: dict = {}
         self._ui_queue = _queue.Queue()
         self._vignettes_workers_started = False
         self.cartes: dict[str, dict] = {}
@@ -428,6 +431,8 @@ class SurveillanceC411:
         self.canvas_cartes.pack(side="left", fill="both", expand=True)
         barre_v.pack(side="right", fill="y")
         self.canvas_cartes.bind("<Configure>", self._positionner_cartes)
+        self.canvas_cartes.bind("<Motion>", lambda e: self._survol_canvas(self.canvas_cartes, "tendances", e))
+        self.canvas_cartes.bind("<Leave>", lambda _e: self._quitter_canvas("tendances"))
         self.vide_dl_var = tk.StringVar(value="Chargement des tendances…")
         tk.Label(page, textvariable=self.vide_dl_var, bg=BG, fg=MUTED,
                  font=("Segoe UI", 9)).pack(anchor="w", pady=(4, 0))
@@ -451,6 +456,22 @@ class SurveillanceC411:
         largeur = max(180, int(self.largeur_fenetre * 0.13))
         return largeur, int(largeur * 1.5)
 
+    def _photo_jaquette(self, hash_t: str, taille):
+        """Photo « plein format » : recadrée pour remplir tout le cadre
+        portrait, même si la source est un bandeau panoramique."""
+        if not taille:
+            taille = self._taille_affiche()
+        cle = (hash_t, tuple(taille))
+        photo = self._photos_taille.get(cle)
+        if photo is None:
+            src = self._images_pil.get(hash_t)
+            if src is None:
+                return None
+            from PIL import Image, ImageOps, ImageTk
+            photo = ImageTk.PhotoImage(ImageOps.fit(src, tuple(taille), Image.LANCZOS))
+            self._photos_taille[cle] = photo
+        return photo
+
     def _mélanger(self, de: str, vers: str, alpha: float) -> str:
         """Interpolation de couleurs hexadécimales pour les fondus."""
         a = tuple(int(de[i:i + 2], 16) for i in (1, 3, 5))
@@ -465,14 +486,44 @@ class SurveillanceC411:
     def _attacher_survol(self, carte: dict, nom: str):
         for w in (carte["cadre"], carte["zone_img"], carte["image"], carte["titre"],
                   carte["meta"], carte["overlay"], carte["olabel"]):
-            w.bind("<Enter>", lambda _e, c=carte: self._survol(c, nom, True))
-            w.bind("<Leave>", lambda _e, c=carte: self._survol(c, nom, False))
             w.bind("<ButtonRelease-1>",
                    lambda _e, c=carte: self._clic_carte(c, nom))
 
     def _clic_carte(self, carte: dict, nom: str):
         if nom == "recherche":
             self._selectionner_carte(carte["hash"])
+
+    def _survol_canvas(self, canvas, nom: str, event):
+        """Détecte la carte sous le curseur au niveau du canvas : fiable même
+        pour des widgets embarqués dont les événements Enter/Leave sont capricieux."""
+        collection = self.cartes if nom == "tendances" else self.cartes_recherche
+        cible = None
+        try:
+            items = canvas.find_overlapping(event.x, event.y, event.x, event.y)
+        except tk.TclError:
+            return
+        for item in reversed(items):
+            for cle, carte in collection.items():
+                if carte["window"] == item:
+                    cible = cle
+                    break
+            if cible is not None:
+                break
+        courant = self._survol_courant.get(nom)
+        if cible == courant:
+            return
+        if courant is not None and courant in collection:
+            self._survol(collection[courant], nom, False)
+        self._survol_courant[nom] = cible
+        if cible is not None:
+            self._survol(collection[cible], nom, True)
+
+    def _quitter_canvas(self, nom: str):
+        collection = self.cartes if nom == "tendances" else self.cartes_recherche
+        courant = self._survol_courant.get(nom)
+        self._survol_courant[nom] = None
+        if courant is not None and courant in collection:
+            self._survol(collection[courant], nom, False)
 
     def _survol(self, carte: dict, nom: str, entrant: bool):
         if carte.get("anim"):
@@ -523,12 +574,10 @@ class SurveillanceC411:
         carte["zone_img"].configure(width=w, height=h)
         # La fenêtre canvas doit suivre : sans cela le zoom est rogné à l'affichage.
         carte["canvas"].itemconfigure(carte["window"], width=w + 16, height=h + 96)
-        from PIL import ImageTk
+        from PIL import Image, ImageOps, ImageTk
         src = carte.get("photo_source") or self._images_pil.get(carte.get("hash"))
         if src is not None:
-            im = src.copy()
-            im.thumbnail((w, h))
-            photo = ImageTk.PhotoImage(im)
+            photo = ImageTk.PhotoImage(ImageOps.fit(src, (w, h), Image.LANCZOS))
             carte["image"].configure(image=photo)
             carte["photo"] = photo
         overlay = carte.get("overlay")
@@ -647,7 +696,7 @@ class SurveillanceC411:
             carte["titre"].configure(text=t.get("titre", ""))
             carte["meta"].configure(text=meta)
             if hash_t:
-                photo = self.vignettes.get(hash_t)
+                photo = self._photo_jaquette(hash_t, carte["taille"])
                 if photo is not None:
                     carte["photo"] = photo
                     carte["image"].configure(image=photo)
@@ -670,11 +719,11 @@ class SurveillanceC411:
             cartes = self.cartes
         if not hash_t or hash_t in self.vignettes_en_cours or hash_t in self.vignettes_echecs:
             return
-        photo = self.vignettes.get(hash_t)
-        if photo is not None:
+        if hash_t in self._images_pil:
             for collection in (self.cartes, self.cartes_recherche):
                 for cle2, carte in collection.items():
                     if cle2 == hash_t or carte.get("rid") == hash_t:
+                        photo = self._photo_jaquette(hash_t, carte.get("taille"))
                         carte["photo"] = photo
                         carte["image"].configure(image=photo)
             return
@@ -686,54 +735,68 @@ class SurveillanceC411:
         if self._vignettes_workers_started:
             return
         self._vignettes_workers_started = True
-        for _ in range(4):
+        for _ in range(6):
             threading.Thread(target=self._worker_vignettes, daemon=True).start()
 
     def _worker_vignettes(self):
         while True:
             hash_t, cle, cartes, r = self._file_vignettes.get()
-            data, brut = None, None
+            # 1) L'image d'abord : endpoint à cache disque, le plus rapide.
+            brut = None
+            try:
+                with urllib.request.urlopen(self.base + "/affiche?id=" + urllib.parse.quote(hash_t),
+                                            timeout=45) as reponse:
+                    brut = reponse.read()
+            except Exception:
+                brut = None
+            self._poser_ui(lambda h=hash_t, c=cle, b=brut, cs=cartes:
+                           self._poser_image(h, c, b, cs))
+            # 2) Les métadonnées ensuite (fiche, extension) — préchargées côté service.
+            data = None
             try:
                 data = api_get(self.base, "/recherche/details?id=" + urllib.parse.quote(hash_t),
                                timeout=90)
-                source = data.get("affiche") if isinstance(data, dict) else None
-                if source:
-                    brut = urllib.request.urlopen(source, timeout=20).read()
             except Exception:
-                pass
-            self._poser_ui(lambda h=hash_t, c=cle, d=data, b=brut, cs=cartes, rr=r:
-                            self._poser_vignette(h, c, d, b, cs, rr))
+                data = None
+            self._poser_ui(lambda h=hash_t, c=cle, d=data, cs=cartes, rr=r:
+                           self._poser_meta(h, c, d, cs, rr))
             self._file_vignettes.task_done()
 
-    def _poser_vignette(self, hash_t: str, cle: str, data, brut, cartes: dict, r: dict | None):
-        self.vignettes_en_cours.discard(hash_t)
+    def _poser_image(self, hash_t: str, cle: str, brut, cartes: dict):
         carte = cartes.get(cle)
-        if isinstance(data, dict) and data.get("ok"):
-            self._fiche_cache[hash_t] = (data, brut)
-            if carte is not None and r is not None:
-                extension = data.get("extension") or "—"
-                carte["meta"].configure(text=f"{self._meta_release(r)}\n{extension}")
         if not brut:
             self.vignettes_echecs.add(hash_t)
+            self.vignettes_en_cours.discard(hash_t)
             return
         try:
             import io
-            from PIL import Image, ImageTk
+            from PIL import Image
             image = Image.open(io.BytesIO(brut))
             self._images_pil[hash_t] = image.copy()
+            self._images_brutes[hash_t] = brut
             taille = carte.get("taille") if carte is not None else None
-            image.thumbnail(taille or self._taille_affiche())
-            photo = ImageTk.PhotoImage(image)
+            photo = self._photo_jaquette(hash_t, taille)
         except Exception:
             self.vignettes_echecs.add(hash_t)
+            self.vignettes_en_cours.discard(hash_t)
             return
         self.vignettes[hash_t] = photo
-        # Met à jour toutes les cartes de ce torrent, dans les deux grilles
         for collection in (self.cartes, self.cartes_recherche):
             for cle2, carte2 in collection.items():
-                if cle2 == hash_t or carte2.get("rid") == hash_t:
-                    carte2["photo"] = photo
-                    carte2["image"].configure(image=photo)
+                if cle2 == hash_t or cle2 == cle or carte2.get("rid") == hash_t:
+                    photo2 = self._photo_jaquette(hash_t, carte2.get("taille"))
+                    carte2["photo"] = photo2
+                    carte2["photo_source"] = self._images_pil.get(hash_t)
+                    carte2["image"].configure(image=photo2)
+        self.vignettes_en_cours.discard(hash_t)
+
+    def _poser_meta(self, hash_t: str, cle: str, data, cartes: dict, r: dict | None):
+        if isinstance(data, dict) and data.get("ok"):
+            self._fiche_cache[hash_t] = (data, self._images_brutes.get(hash_t))
+            carte = cartes.get(cle)
+            if carte is not None and r is not None:
+                extension = data.get("extension") or "—"
+                carte["meta"].configure(text=f"{self._meta_release(r)}\n{extension}")
 
     def _construire_recherche(self):
         contenu = tk.Frame(self.host, bg=BG)
@@ -779,6 +842,8 @@ class SurveillanceC411:
         self.canvas_resultats.pack(side="left", fill="both", expand=True)
         barre.pack(side="right", fill="y")
         self.canvas_resultats.bind("<Configure>", self._positionner_resultats)
+        self.canvas_resultats.bind("<Motion>", lambda e: self._survol_canvas(self.canvas_resultats, "recherche", e))
+        self.canvas_resultats.bind("<Leave>", lambda _e: self._quitter_canvas("recherche"))
 
         # Fiche (affiche + synopsis) : affichée à la sélection d'une jaquette
         self.bloc_fiche = tk.Frame(contenu, bg=BG)
@@ -972,6 +1037,7 @@ class SurveillanceC411:
         self._details_photo = None
         if rid in self._fiche_cache:  # jaquette déjà chargée : fiche instantanée
             data, brut = self._fiche_cache[rid]
+            brut = self._images_brutes.get(rid) or brut
             self._details_rid = rid
             self._montrer_details(rid, data, brut)
             return
@@ -1002,10 +1068,9 @@ class SurveillanceC411:
         if brut:
             try:
                 import io
-                from PIL import Image, ImageTk
+                from PIL import Image, ImageOps, ImageTk
                 image = Image.open(io.BytesIO(brut))
-                image.thumbnail((150, 220))
-                self._details_photo = ImageTk.PhotoImage(image)
+                self._details_photo = ImageTk.PhotoImage(ImageOps.fit(image, (150, 220), Image.LANCZOS))
                 self.affiche_label.config(image=self._details_photo)
             except Exception:
                 pass
