@@ -361,9 +361,12 @@ class SurveillanceC411:
         self._appliquer_taille()
         # Barre latérale d'icônes : elle s'ouvre au survol (libellés en fondu,
         # type Plex) et se referme quand la souris s'en éloigne.
-        latte = tk.Frame(self.root, bg=BAR, width=64)
-        latte.pack(side="left", fill="y")
-        latte.pack_propagate(False)
+        # L'espaceur garde le contenu à 64 px en permanence : le volet latéral
+        # est posé AU-DESSUS (place), il ne pousse jamais les jaquettes.
+        espaceur = tk.Frame(self.root, bg=BAR, width=64)
+        espaceur.pack(side="left", fill="y")
+        espaceur.pack_propagate(False)
+        latte = tk.Frame(self.root, bg=BAR, width=64, highlightthickness=0)
         self.latte = latte
         self._latte_etendu = False
         self._latte_largeur = 64
@@ -387,6 +390,9 @@ class SurveillanceC411:
         # Contenu : barre de titre puis pages
         droite = tk.Frame(self.root, bg=BG)
         droite.pack(side="left", fill="both", expand=True)
+        self.contenu = droite
+        latte.place(x=0, y=0, relheight=1.0, width=64)
+        latte.lift()
         barre = tk.Frame(droite, bg=BG)
         barre.pack(fill="x", padx=24, pady=(16, 8))
         self.titre_page_var = tk.StringVar(value="Tendances")
@@ -419,39 +425,42 @@ class SurveillanceC411:
         self.page_courante = nom
 
     def _animer_latte(self, etendre: bool):
-        """Ouverture/fermeture en douceur de la barre latérale (8 étapes) :
-        la largeur glisse et les libellés apparaissent en fondu."""
+        """Volet latéral superposé : seule la largeur glisse (le contenu ne
+        bouge pas). Libellés posés une fois, rétraction rapide à la sortie."""
         if self._latte_anim:
             return
         self._latte_anim = True
+        self.latte.lift()
         depart = self._latte_largeur
-        cible = 200 if etendre else 64
-        etapes = 8
+        cible = 220 if etendre else 64
+        etapes = 8 if etendre else 4
+        if etendre:
+            self._texte_latte(True)
         def pas(i):
             if i > etapes:
                 self._latte_anim = False
                 self._latte_etendu = etendre
                 self._latte_largeur = cible
-                self.latte.configure(width=cible)
-                self._texte_latte(etendre, 1.0 if etendre else 0.0)
+                self.latte.place_configure(width=cible)
+                if not etendre:
+                    self._texte_latte(False)
                 return
             f = i / etapes
             self._latte_largeur = int(depart + (cible - depart) * f)
-            self.latte.configure(width=self._latte_largeur)
-            if etendre:
-                self._texte_latte(True, max(0.0, (f - 0.25) / 0.75))
-            else:
-                self._texte_latte(True, max(0.0, 1.0 - f))
-            self.root.after(20, lambda i=i: pas(i + 1))
+            self.latte.place_configure(width=self._latte_largeur)
+            self.root.after(20 if etendre else 15, lambda i=i: pas(i + 1))
         pas(1)
 
-    def _texte_latte(self, libelles: bool, alpha: float):
+    def _texte_latte(self, libelles: bool):
         for icône in self._icones_texte:
-            if libelles and alpha > 0.02:
+            if libelles:
+                icône.pack_configure(anchor="w", padx=14)
                 icône.configure(text=f"{icône.glyphe}  {icône.infobulle}", anchor="w",
-                                fg=self._mélanger(BAR, TEXT, alpha))
+                                font=("Segoe UI Symbol", 12), fg=TEXT)
             else:
+                icône.pack_configure(anchor="center", padx=0)
                 icône.configure(text=icône.glyphe, anchor="center",
+                                font=("Segoe UI Symbol", 16),
                                 fg=ACCENT if icône.actif else MUTED)
 
     # ------------------------------------------------------------------ tendances
