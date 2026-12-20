@@ -2818,7 +2818,7 @@ class Panneau:
         Démarrer/Arrêter et temps restant. Le service lcd-soeyi.py lit
         %LOCALAPPDATA%\\Ziskbit\\lcd-soeyi.json (clés minuteur_duree en
         secondes, minuteur_debut timestamp) et expose 8417/lcd."""
-        x, y = self.XR, 1032
+        x, y = self.XR, self.Y1 + self.CARTE_OFFSET["minuteur"]
         self._carte(x, y, x + 340, y + 132)
         self._icone_animee(x + 17, y + 18, "minuteur")
         self._titre_carte(x, y, "Minuteur", "Heures · minutes · secondes")
