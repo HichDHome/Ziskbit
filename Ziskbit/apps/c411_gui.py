@@ -315,6 +315,9 @@ class SurveillanceC411:
         self.poll_tendances()
         self.poll_journal()
         self.root.after(120, self._survol_polling)
+        self.root.bind_all("<MouseWheel>", self._molette)
+        self.root.bind_all("<Button-4>", self._molette)
+        self.root.bind_all("<Button-5>", self._molette)
 
     def _poser_ui(self, callback):
         """Planifie un callback sur le thread principal via la file d'UI :
@@ -516,8 +519,8 @@ class SurveillanceC411:
         barre_v.pack(side="right", fill="y")
         self.canvas_cartes.bind("<Configure>",
                                 lambda _e: self._planifier_adaptation("tendances", self._adapter_grille_tendances))
-        for evenement in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
-            self.canvas_cartes.bind(evenement, lambda _e: self.root.after(80, self._charger_visibles_tendances))
+        # La molette est gérée globalement (bind_all) : un canvas Tkinter ne
+        # défile pas nativement et les events ne traversent pas les jaquettes.
         # Le survol est géré par _survol_polling (poll du curseur) : les events
         # <Motion> du canvas ne remontent pas à travers les widgets embarqués.
         self.vide_dl_var = tk.StringVar(value="Chargement des tendances…")
@@ -915,6 +918,24 @@ class SurveillanceC411:
             if hash_t:
                 self._charger_vignette(hash_t, cle, cartes)
 
+    def _molette(self, event):
+        """Molette : fait défiler la grille de la page courante (même quand la
+        souris est sur une jaquette), puis charge les nouvelles visibles."""
+        page = getattr(self, "page_courante", "tendances")
+        if page == "recherche":
+            canvas, apres = self.canvas_resultats, self._charger_visibles_recherche
+        elif page == "tendances":
+            canvas, apres = self.canvas_cartes, self._charger_visibles_tendances
+        else:
+            return  # autres pages : comportement natif conservé
+        delta = getattr(event, "delta", 0)
+        if delta:
+            sens = -1 if delta > 0 else 1
+        else:
+            sens = -1 if getattr(event, "num", 5) == 4 else 1
+        canvas.yview_scroll(sens * 3, "units")
+        self.root.after(80, apres)
+
     def _deplacer_cartes(self, *args):
         self.canvas_cartes.yview(*args)
         self.root.after(80, self._charger_visibles_tendances)
@@ -1097,8 +1118,7 @@ class SurveillanceC411:
         barre.pack(side="right", fill="y")
         self.canvas_resultats.bind("<Configure>",
                                    lambda _e: self._planifier_adaptation("recherche", self._adapter_grille_recherche))
-        for evenement in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
-            self.canvas_resultats.bind(evenement, lambda _e: self.root.after(80, self._charger_visibles_recherche))
+        # Molette gérée globalement, voir _molette.
         # Survol géré par _survol_polling, voir canvas_cartes.
 
         # Fiche (affiche + synopsis) : affichée à la sélection d'une jaquette
