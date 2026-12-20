@@ -100,6 +100,7 @@ class IcôneLatérale(tk.Label):
         super().__init__(parent, text=glyphe, bg=BAR, fg=MUTED,
                          font=("Segoe UI Symbol", 16), width=3, height=2,
                          cursor="hand2")
+        self.glyphe = glyphe
         self.commande = commande
         self.infobulle = infobulle
         self.actif = False
@@ -358,18 +359,29 @@ class SurveillanceC411:
 
     def _construire_coque(self):
         self._appliquer_taille()
-        # Barre latérale d'icônes
+        # Barre latérale d'icônes : elle s'ouvre au survol (libellés en fondu,
+        # type Plex) et se referme quand la souris s'en éloigne.
         latte = tk.Frame(self.root, bg=BAR, width=64)
         latte.pack(side="left", fill="y")
         latte.pack_propagate(False)
+        self.latte = latte
+        self._latte_etendu = False
+        self._latte_largeur = 64
+        self._latte_anim = False
+        self._icones_texte = []
         self.icônes = {}
         for nom, glyphe, titre in self.PAGES:
             icône = IcôneLatérale(latte, glyphe, lambda n=nom: self._montrer_page(n), titre)
             icône.pack(pady=10)
             self.icônes[nom] = icône
-        IcôneLatérale(latte, "≡", self.ouvrir_journal, "Journal").pack(pady=10)
-        IcôneLatérale(latte, "↗", lambda: webbrowser.open(self.base + "/"),
-                      "Tableau de bord web").pack(pady=10)
+            self._icones_texte.append(icône)
+        icône = IcôneLatérale(latte, "≡", self.ouvrir_journal, "Journal")
+        icône.pack(pady=10)
+        self._icones_texte.append(icône)
+        icône = IcôneLatérale(latte, "↗", lambda: webbrowser.open(self.base + "/"),
+                              "Tableau de bord web")
+        icône.pack(pady=10)
+        self._icones_texte.append(icône)
         Bouton(latte, "↻", self._demarrer_service, width=44, height=30).pack(pady=10)
 
         # Contenu : barre de titre puis pages
@@ -405,6 +417,42 @@ class SurveillanceC411:
         titres = dict((cle, titre) for cle, _, titre in self.PAGES)
         self.titre_page_var.set(titres.get(nom, nom))
         self.page_courante = nom
+
+    def _animer_latte(self, etendre: bool):
+        """Ouverture/fermeture en douceur de la barre latérale (8 étapes) :
+        la largeur glisse et les libellés apparaissent en fondu."""
+        if self._latte_anim:
+            return
+        self._latte_anim = True
+        depart = self._latte_largeur
+        cible = 200 if etendre else 64
+        etapes = 8
+        def pas(i):
+            if i > etapes:
+                self._latte_anim = False
+                self._latte_etendu = etendre
+                self._latte_largeur = cible
+                self.latte.configure(width=cible)
+                self._texte_latte(etendre, 1.0 if etendre else 0.0)
+                return
+            f = i / etapes
+            self._latte_largeur = int(depart + (cible - depart) * f)
+            self.latte.configure(width=self._latte_largeur)
+            if etendre:
+                self._texte_latte(True, max(0.0, (f - 0.25) / 0.75))
+            else:
+                self._texte_latte(True, max(0.0, 1.0 - f))
+            self.root.after(20, lambda i=i: pas(i + 1))
+        pas(1)
+
+    def _texte_latte(self, libelles: bool, alpha: float):
+        for icône in self._icones_texte:
+            if libelles and alpha > 0.02:
+                icône.configure(text=f"{icône.glyphe}  {icône.infobulle}", anchor="w",
+                                fg=self._mélanger(BAR, TEXT, alpha))
+            else:
+                icône.configure(text=icône.glyphe, anchor="center",
+                                fg=ACCENT if icône.actif else MUTED)
 
     # ------------------------------------------------------------------ tendances
     def _construire_tendances(self):
@@ -565,6 +613,18 @@ class SurveillanceC411:
                     self._survol_courant[nom] = None
                     if courant in collection:
                         self._survol(collection[courant], nom, False)
+            # Volet latéral : s'ouvre au survol de la barre d'icônes.
+            try:
+                x, y = self.root.winfo_pointerxy()
+                lx, ly = self.latte.winfo_rootx(), self.latte.winfo_rooty()
+                dans_latte = (lx <= x < lx + self.latte.winfo_width()
+                              and ly <= y < ly + self.latte.winfo_height())
+            except tk.TclError:
+                dans_latte = False
+            if dans_latte and not self._latte_etendu and not self._latte_anim:
+                self._animer_latte(True)
+            elif not dans_latte and self._latte_etendu and not self._latte_anim:
+                self._animer_latte(False)
         except tk.TclError:
             return
         self.root.after(60, self._survol_polling)
