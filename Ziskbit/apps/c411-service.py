@@ -27,6 +27,7 @@ import urllib.parse
 
 
 import migration_appdata
+import erreurs
 
 APPDATA = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData/Local"))
 CONFIG_PATH = APPDATA / "Ziskbit" / "c411-service.json"
@@ -787,7 +788,7 @@ def torrents_payload() -> dict:
             "surveille": tag_gere in {_normaliser(x) for x in str(t.get("tags", "")).split(",") if x.strip()},
         } for t in tri]}
     except Exception as exc:
-        return {"ok": False, "error": str(exc)}
+        return {"ok": False, "error": erreurs.court(exc, service="qbittorrent")}
 
 
 CATEGORIES_NUMEROS = {str(n) for sous in ARBRE_C411.values()
@@ -901,7 +902,8 @@ def recherche_payload(query: str, toutes_categories: bool = False, cats: str = "
         _prechauffer_affiches([str(r.get("id") or "") for r in resultats[:48]])
         return {"ok": True, "resultats": resultats}
     except Exception as exc:
-        return {"ok": False, "message": f"Recherche impossible : {exc}", "resultats": []}
+        return {"ok": False, "message": "Recherche impossible : " + erreurs.court(exc, service="c411"),
+                "resultats": []}
 
 
 # (groupe, catégories Torznab, fenêtre en heures, quota) : identifiants réels
@@ -1068,7 +1070,8 @@ def tendances_payload(limite: int = 48, masques=frozenset()) -> dict:
     try:
         tendance = _fetch_tendances(frozenset(cles))
     except Exception as exc:
-        return {"ok": False, "message": str(exc), "tendances": []}
+        return {"ok": False, "message": "Tendances indisponibles : " + erreurs.court(exc, service="c411"),
+                "tendances": []}
     now = time.time()
     with _LOCK_TENDANCES:
         _TENDANCES_MEM = (now, tendance)
@@ -1175,7 +1178,9 @@ def ajouter_recherche(result_id: str) -> dict:
                 resultat["message"] = f"{resultat.get('message', 'Ajouté')} · Rangé dans {cible}"
         return resultat
     except Exception as exc:
-        return {"ok": False, "message": f"Ajout impossible : {exc}"}
+        write_service_log(f"Ajout manuel refusé : {exc.__class__.__name__} "
+                          f"(code {getattr(exc, 'code', '—')})")
+        return {"ok": False, "message": "Ajout impossible : " + erreurs.court(exc, service="c411")}
 
 
 CACHE_DETAILS: dict[str, tuple[float, dict]] = {}
@@ -1510,7 +1515,7 @@ def details_recherche(result_id: str) -> dict:
         c411 = ENGINE.ctx["c411"]
         data = json.loads(c411._get(f"{c411.base}/api/torrents/{rid}").decode("utf-8"))
     except Exception as exc:
-        return {"ok": False, "message": f"Détails indisponibles : {exc}"}
+        return {"ok": False, "message": "Détails indisponibles : " + erreurs.court(exc, service="c411")}
     desc = str(data.get("description") or "")
     # Jeu PC : la description ne montre que des bannières Steam (header.jpg) ;
     # on préfère la vraie jaquette officielle HD en portrait.
