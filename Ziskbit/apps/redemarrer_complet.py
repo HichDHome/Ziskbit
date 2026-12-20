@@ -23,7 +23,8 @@ DOSSIER = os.path.dirname(os.path.abspath(__file__))
 APPS = DOSSIER
 LANCEUR = os.path.join(os.path.dirname(DOSSIER), "lanceur", "ziskbit-launcher.py")
 PORT_CONTROLE = 8420
-SERVICES = ["stockage", "nfc", "midi", "camera", "telephone", "temperature"]
+# NFC exclu : peu utilisé, ne pas le relancer au redémarrage global.
+SERVICES = ["stockage", "midi", "camera", "telephone", "temperature"]
 
 # Processus Ziskbit connus et leur rôle
 PROCESSUS_CONNUS = {
