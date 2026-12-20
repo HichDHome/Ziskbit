@@ -648,7 +648,7 @@ class SurveillanceC411:
                    lambda _e, c=carte, n=nom: self._double_clic_carte(c, n))
             if nom == "tendances":
                 w.bind("<Button-3>",
-                       lambda _e, c=carte: self._masquer_tendance(c))
+                       lambda ev, c=carte: self._menu_contexte_tendance(c, ev))
 
     def _clic_carte(self, carte: dict, nom: str):
         if nom == "recherche":
@@ -689,6 +689,49 @@ class SurveillanceC411:
         prefs["tendances_masquees"] = sorted(self.tendances_masquees)
         ecrire_prefs(prefs)
 
+    def _menu_contexte_tendance(self, carte: dict, event):
+        """Clic droit sur une tendance : télécharger, lire le synopsis, masquer."""
+        hash_t = str(carte.get("hash") or "")
+        if not hash_t:
+            return
+        menu = tk.Menu(self.root, tearoff=0)
+        menu.add_command(label="Télécharger", command=lambda: self._telecharger_tendance(hash_t))
+        menu.add_command(label="Lire le synopsis", command=lambda: self._lire_synopsis_tendance(hash_t))
+        menu.add_separator()
+        menu.add_command(label="Masquer", command=lambda: self._masquer_tendance(carte))
+        try:
+            menu.tk_popup(event.x_root, event.y_root)
+        finally:
+            menu.grab_release()
+
+    def _lire_synopsis_tendance(self, hash_t: str):
+        fiche = self._fiche_cache.get(hash_t)
+        if fiche and isinstance(fiche[0], dict) and fiche[0].get("ok"):
+            self._fenetre_synopsis(hash_t, fiche[0])
+            return
+        def travail():
+            try:
+                data = api_get(self.base, "/recherche/details?id=" + urllib.parse.quote(hash_t),
+                               timeout=60)
+            except Exception as exc:
+                data = {"ok": False, "message": erreurs.court(exc)}
+            self._poser_ui(lambda: self._fenetre_synopsis(hash_t, data))
+        threading.Thread(target=travail, daemon=True).start()
+
+    def _fenetre_synopsis(self, hash_t: str, infos: dict):
+        carte = self.cartes.get(hash_t)
+        titre = carte["titre"].cget("text") if carte is not None else hash_t
+        fen = tk.Toplevel(self.root)
+        fen.title(f"Synopsis — {titre}")
+        fen.geometry("640x420")
+        texte = tk.Text(fen, wrap="word", bg=BG, fg=TEXT, font=(POLICE, 10))
+        texte.pack(fill="both", expand=True, padx=10, pady=10)
+        meta = " · ".join(p for p in (infos.get("resolution"), infos.get("format"),
+                                      infos.get("extension")) if p)
+        corps = infos.get("synopsis") or infos.get("message") or "Pas de synopsis."
+        texte.insert("1.0", (meta + "\n\n" if meta else "") + corps)
+        texte.configure(state="disabled")
+
     def _masquer_tendance(self, carte: dict):
         """Clic droit sur une tendance : la masquer durablement."""
         hash_t = str(carte.get("hash") or "")
@@ -697,6 +740,7 @@ class SurveillanceC411:
         self.tendances_masquees.add(hash_t)
         self._sauvegarder_masques()
         self._afficher_cartes()
+        self._recharger_tendances()  # un nouveau titre prend sa place
 
     def _afficher_masques(self):
         """Bouton « Masqués (n) » : réaffiche toutes les tendances masquées."""
@@ -705,6 +749,7 @@ class SurveillanceC411:
         self.tendances_masquees.clear()
         self._sauvegarder_masques()
         self._afficher_cartes()
+        self._recharger_tendances()
 
     def _enregistrer_survol(self, cle: str, nom: str, carte: dict):
         """Associe tous les widgets de la carte à sa clé : permet de retrouver
@@ -965,14 +1010,20 @@ class SurveillanceC411:
                 for n in nums}
 
     def poll_tendances(self):
+        self._recharger_tendances()
+        self.root.after(60000, self.poll_tendances)  # les tendances changent peu : 1 min
+
+    def _recharger_tendances(self):
+        chemin = "/tendances?limite=200"
+        if self.tendances_masquees:
+            chemin += "&masques=" + urllib.parse.quote(",".join(sorted(self.tendances_masquees)))
         def travail():
             try:
-                data = api_get(self.base, "/tendances?limite=200", timeout=90)
+                data = api_get(self.base, chemin, timeout=90)
             except Exception as exc:
                 data = {"ok": False, "error": erreurs.court(exc)}
             self._poser_ui(lambda: self._afficher_tendances(data))
         threading.Thread(target=travail, daemon=True).start()
-        self.root.after(60000, self.poll_tendances)  # les tendances changent peu : 1 min
 
     def _afficher_tendances(self, data):
         if not data.get("ok"):

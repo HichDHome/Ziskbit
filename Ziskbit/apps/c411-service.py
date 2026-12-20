@@ -194,29 +194,37 @@ CATEGORIES_LEGACY = {
 # sans catégorie) : ajouter la ligne ici pour la faire correspondre.
 CATEGORIES_QBIT = {
     "Films & Vidéos · Film": "FILMS",
-    "Films & Vidéos · Série TV": "SERIES",
-    "Films & Vidéos · Série Documentaire": "SERIES",
+    "Films & Vidéos · Série TV": "SÉRIES",
+    "Films & Vidéos · Série Documentaire": "SÉRIES",
     "Films & Vidéos · Animation": "ANIMATION",
     "Films & Vidéos · Animation Série": "ANIMÉS",
-    "Films & Vidéos · Documentaire": "TV",
+    "Films & Vidéos · Documentaire": "DOCUMENTAIRES",
     "Films & Vidéos · Emission TV": "TV",
-    "Films & Vidéos · Sport": "TV",
+    "Films & Vidéos · Sport": "SPORT",
     "Films & Vidéos · Concert": "SPECTACLE",
     "Films & Vidéos · Spectacle": "SPECTACLE",
     "Films & Vidéos · Vidéo-clips": "MUSIQUE",
-    "Ebook · Ebooks": "EBOOKS",
-    "Ebook · BDs": "EBOOKS",
-    "Ebook · Comics": "EBOOKS",
-    "Ebook · Magazines": "EBOOKS",
-    "Ebook · Livres audio": "EBOOKS",
+    "Jeu Vidéo · Windows": "JEUX",
+    "Jeu Vidéo · Linux": "JEUX",
+    "Jeu Vidéo · Mac": "JEUX",
+    "Jeu Vidéo · PlayStation": "JEUX",
+    "Jeu Vidéo · Xbox": "JEUX",
+    "Jeu Vidéo · Wii": "JEUX",
+    "Jeu Vidéo · NDS / 3DS": "JEUX",
+    "Jeu Vidéo · Autre": "JEUX",
+    "Ebook · Ebooks": "EBOOK",
+    "Ebook · BDs": "EBOOK",
+    "Ebook · Comics": "EBOOK",
+    "Ebook · Magazines": "EBOOK",
+    "Ebook · Livres audio": "LIVRES AUDIOS",
     "Musique · Musique": "MUSIQUE",
     "Musique · Podcast Radio": "MUSIQUE",
     "Musique · Samples": "MUSIQUE",
 }
 
 # Dossier parent où créer le dossier d'une nouvelle catégorie qBittorrent :
-# \\serveur\p\<NOM DE LA CATEGORIE>. Le partage doit être accessible.
-DOSSIER_CATEGORIES = r"\\serveur\p"
+# \\HICHEM\P\<NOM DE LA CATEGORIE>. Le partage doit être accessible.
+DOSSIER_CATEGORIES = r"\\HICHEM\P"
 
 SEPARATEUR_CATEGORIE = " · "
 
@@ -821,11 +829,12 @@ GROUPES_TENDANCES = (
 FENETRE_TENDANCES_H = 48
 
 
-def _fetch_tendances() -> list:
+def _fetch_tendances(masques=frozenset()) -> list:
     """Interroge les 4 flux Torznab séquentiellement (pour ne pas augmenter
     la fréquence des requêtes vers le tracker) et renvoie la liste complète.
     Films/séries/animation : 48 h ; jeux PC : 30 jours. La pubDate est lue
-    dans le flux Torznab."""
+    dans le flux Torznab. Les infohashes masqués sont exclus AVANT les
+    quotas, pour qu'un nouveau titre prenne leur place."""
     if ENGINE is None:
         raise RuntimeError("Le moteur n'est pas démarré : vérifie la configuration C411.")
     try:
@@ -856,9 +865,12 @@ def _fetch_tendances() -> list:
                 titre = it.findtext("title") or "?"
                 if not _release_vf(titre):
                     continue  # uniquement les versions françaises
+                infohash = str(attrs.get("infohash") or "").lower()
+                if infohash in masques:
+                    continue  # masqué : on le remplace dans le quota
                 lien = (enclosure.get("url") if enclosure is not None else None) or it.findtext("link") or ""
                 out.append({
-                    "id": str(attrs.get("infohash") or "").lower(),
+                    "id": infohash,
                     "titre": titre,
                     "taille": int(taille) if str(taille).isdigit() else 0,
                     "seeders": int(attrs.get("seeders") or 0),
@@ -895,6 +907,7 @@ TENDANCES_TTL_MEM = 60
 TENDANCES_TTL_DISQUE = 24 * 3600
 TENDANCES_FICHIER = APPDATA / "Ziskbit" / "c411-cache" / "tendances.json"
 _TENDANCES_MEM: tuple[float, list] | None = None
+_TENDANCES_MEM_CLE = ""  # tuple trié des infohashes masqués servis en mémoire
 _LOCK_TENDANCES = threading.Lock()
 _TENDANCES_REFRESH = False
 
@@ -917,7 +930,7 @@ def _ecrire_cache_tendances(date: float, tendance: list):
 
 
 def _tendances_rafraichir_en_arriere_plan():
-    global _TENDANCES_MEM, _TENDANCES_REFRESH
+    global _TENDANCES_MEM, _TENDANCES_REFRESH, _TENDANCES_MEM_CLE
     try:
         tendance = _fetch_tendances()
     except Exception:
@@ -927,43 +940,51 @@ def _tendances_rafraichir_en_arriere_plan():
     now = time.time()
     with _LOCK_TENDANCES:
         _TENDANCES_MEM = (now, tendance)
+        _TENDANCES_MEM_CLE = ""
         _TENDANCES_REFRESH = False
     _ecrire_cache_tendances(now, tendance)
 
 
-def tendances_payload(limite: int = 48) -> dict:
+def tendances_payload(limite: int = 48, masques=frozenset()) -> dict:
     """Tendances C411 servies depuis le cache local : la grille s'affiche
-    instantanément, y compris au premier lancement après redémarrage."""
-    global _TENDANCES_MEM, _TENDANCES_REFRESH
+    instantanément, y compris au premier lancement après redémarrage.
+    Les masqués sont exclus avant les quotas : un nouveau titre les remplace."""
+    global _TENDANCES_MEM, _TENDANCES_REFRESH, _TENDANCES_MEM_CLE
+    cles = tuple(sorted(masques or ()))
     now = time.time()
     with _LOCK_TENDANCES:
         mem = _TENDANCES_MEM
-    if mem and now - mem[0] < TENDANCES_TTL_MEM:
+        mem_cle = _TENDANCES_MEM_CLE
+    if mem and mem_cle == cles and now - mem[0] < TENDANCES_TTL_MEM:
         return _tendances_reponse(mem[1], limite)
-    try:
-        if TENDANCES_FICHIER.is_file():
-            entree = json.loads(TENDANCES_FICHIER.read_text(encoding="utf-8"))
-            date = float(entree.get("date") or 0)
-            tendance = entree.get("tendances") or []
-            if date and now - date < TENDANCES_TTL_DISQUE and isinstance(tendance, list):
-                with _LOCK_TENDANCES:
-                    _TENDANCES_MEM = (date, tendance)
-                    a_rafraichir = now - date >= TENDANCES_TTL_MEM and not _TENDANCES_REFRESH
+    if not cles:
+        try:
+            if TENDANCES_FICHIER.is_file():
+                entree = json.loads(TENDANCES_FICHIER.read_text(encoding="utf-8"))
+                date = float(entree.get("date") or 0)
+                tendance = entree.get("tendances") or []
+                if date and now - date < TENDANCES_TTL_DISQUE and isinstance(tendance, list):
+                    with _LOCK_TENDANCES:
+                        _TENDANCES_MEM = (date, tendance)
+                        _TENDANCES_MEM_CLE = ""
+                        a_rafraichir = now - date >= TENDANCES_TTL_MEM and not _TENDANCES_REFRESH
+                        if a_rafraichir:
+                            _TENDANCES_REFRESH = True
                     if a_rafraichir:
-                        _TENDANCES_REFRESH = True
-                if a_rafraichir:
-                    threading.Thread(target=_tendances_rafraichir_en_arriere_plan, daemon=True).start()
-                return _tendances_reponse(tendance, limite)
-    except (OSError, ValueError, TypeError):
-        pass
+                        threading.Thread(target=_tendances_rafraichir_en_arriere_plan, daemon=True).start()
+                    return _tendances_reponse(tendance, limite)
+        except (OSError, ValueError, TypeError):
+            pass
     try:
-        tendance = _fetch_tendances()
+        tendance = _fetch_tendances(frozenset(cles))
     except Exception as exc:
         return {"ok": False, "message": str(exc), "tendances": []}
     now = time.time()
     with _LOCK_TENDANCES:
         _TENDANCES_MEM = (now, tendance)
-    _ecrire_cache_tendances(now, tendance)
+        _TENDANCES_MEM_CLE = cles
+    if not cles:
+        _ecrire_cache_tendances(now, tendance)
     return _tendances_reponse(tendance, limite)
 
 
@@ -999,6 +1020,50 @@ def _tendance_par_id(result_id: str):
     return None
 
 
+def _categorie_qbit_pour_torznab(numero: str) -> str:
+    """Mapped une catégorie Torznab vers la catégorie qBittorrent de
+    CATEGORIES_QBIT, via l'arbre C411 (« Films & Vidéos · Film »…)."""
+    numero = str(numero or "").strip()
+    for domaine, sous in ARBRE_C411.items():
+        for nom, nums in sous.items():
+            if numero in {str(n) for n in nums}:
+                return CATEGORIES_QBIT.get(f"{domaine}{SEPARATEUR_CATEGORIE}{nom}", "")
+    return ""
+
+
+def _ranger_ajout(item: dict) -> str:
+    """Après un ajout manuel : range le torrent dans la catégorie qBittorrent
+    de CATEGORIES_QBIT et son dossier sous DOSSIER_CATEGORIES. Crée le dossier
+    et la catégorie si absents. Retourne le nom de catégorie appliqué."""
+    try:
+        nom = _categorie_qbit_pour_torznab(item.get("category") or "")
+        if not nom or ENGINE is None:
+            return ""
+        qbit = ENGINE.ctx["qbit"]
+        qbit.login(quiet=True)
+        dossier = Path(DOSSIER_CATEGORIES) / nom
+        dossier.mkdir(parents=True, exist_ok=True)
+        savepath = str(dossier).replace("\\", "/")
+        qbit.ensure_category(nom, savepath)
+        titre = str(item.get("title") or "")
+        h = ""
+        for torrent in qbit.torrents():
+            if torrent.get("name") == titre:
+                h = torrent.get("hash", "")
+                break
+        if not h:
+            write_service_log(f"Rangement manuel : torrent introuvable ({titre})")
+            return ""
+        qbit.set_auto_management(h, False)
+        qbit.set_category(h, nom)
+        qbit._form("torrents/setLocation", {"hashes": h, "location": str(dossier)})
+        write_service_log(f"Rangement manuel : {titre} -> {nom} ({dossier})")
+        return nom
+    except Exception as exc:
+        write_service_log(f"Rangement manuel impossible : {exc}")
+        return ""
+
+
 def ajouter_recherche(result_id: str) -> dict:
     """Télécharge un résultat de recherche ou de tendance (protections du
     moteur incluses : doublon, espace disque, ratio, budget du jour)."""
@@ -1015,6 +1080,9 @@ def ajouter_recherche(result_id: str) -> dict:
         resultat = ENGINE.exclusive(manual_add, ENGINE.cfg, ENGINE.ctx, item, "le volet Ziskbit")
         if resultat.get("ok"):
             write_service_log(f"Ajout manuel depuis le volet : {item.get('title', '')}")
+            cible = _ranger_ajout(item)
+            if cible:
+                resultat["message"] = f"{resultat.get('message', 'Ajouté')} · Rangé dans {cible}"
         return resultat
     except Exception as exc:
         return {"ok": False, "message": f"Ajout impossible : {exc}"}
@@ -1753,7 +1821,9 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, journal_payload(int(params.get("lignes", ["40"])[0] or 40)))
         elif path == "/tendances":
             params = urllib.parse.parse_qs(urlparse(self.path).query)
-            self._json(200, tendances_payload(int(params.get("limite", ["24"])[0] or 24)))
+            masques = frozenset(c.strip().lower() for c in
+                                str(params.get("masques", [""])[0]).split(",") if c.strip())
+            self._json(200, tendances_payload(int(params.get("limite", ["24"])[0] or 24), masques))
         elif path == "/panneau":
             s = snapshot()
             state = str(s.get("state", "hors_ligne")).replace(";", " ")
