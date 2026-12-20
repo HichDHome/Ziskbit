@@ -277,6 +277,7 @@ class SurveillanceC411:
         self._photos_taille: dict = {}
         self._survol_courant: dict = {}
         self._widgets_cartes: dict = {}  # widget -> (clé carte, page) pour le survol
+        self._after_adapt: dict = {}  # debounce des adaptations au redimensionnement
         self._ui_queue = _queue.Queue()
         self._vignettes_workers_started = False
         self.cartes: dict[str, dict] = {}
@@ -437,7 +438,8 @@ class SurveillanceC411:
         self.canvas_cartes.configure(yscrollcommand=barre_v.set)
         self.canvas_cartes.pack(side="left", fill="both", expand=True)
         barre_v.pack(side="right", fill="y")
-        self.canvas_cartes.bind("<Configure>", self._positionner_cartes)
+        self.canvas_cartes.bind("<Configure>",
+                                lambda _e: self._planifier_adaptation("tendances", self._adapter_grille_tendances))
         for evenement in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
             self.canvas_cartes.bind(evenement, lambda _e: self.root.after(80, self._charger_visibles_tendances))
         # Le survol est géré par _survol_polling (poll du curseur) : les events
@@ -460,10 +462,21 @@ class SurveillanceC411:
         self.tri_var.set("Par date d'ajout" if self._tri == "ajout" else "Par seeders")
         self._afficher_cartes()
 
+    def _taille_grille(self, canvas, minimum: int) -> tuple[int, int]:
+        """Jaquettes grandes et responsive : 2 à 6 colonnes selon la largeur
+        réelle du canvas, recalculée à chaque redimensionnement."""
+        try:
+            largeur = canvas.winfo_width()
+        except tk.TclError:
+            largeur = 0
+        if largeur < 50:
+            largeur = max(minimum * 3, int(self.largeur_fenetre * 0.6))
+        cols = max(2, min(6, largeur // 340))
+        w = max(minimum, (largeur - 12) // cols - 28)
+        return w, int(w * 1.5)
+
     def _taille_affiche(self) -> tuple[int, int]:
-        """Jaquettes agrandies : 13 % de la largeur de fenêtre minimum (180 px)."""
-        largeur = max(180, int(self.largeur_fenetre * 0.13))
-        return largeur, int(largeur * 1.5)
+        return self._taille_grille(self.canvas_cartes, 180)
 
     def _photo_jaquette(self, hash_t: str, taille):
         """Photo « plein format » : recadrée pour remplir tout le cadre
@@ -617,6 +630,44 @@ class SurveillanceC411:
             else:
                 overlay.place(relx=0, rely=1, anchor="sw", width=w, height=haut)
 
+    def _planifier_adaptation(self, cle: str, callback):
+        """Debounce : on n'adapte la grille qu'une fois le redimensionnement
+        terminé, pour éviter les saccades pendant le glissement de la fenêtre."""
+        ancien = self._after_adapt.get(cle)
+        if ancien is not None:
+            try:
+                self.root.after_cancel(ancien)
+            except tk.TclError:
+                pass
+        self._after_adapt[cle] = self.root.after(150, callback)
+
+    def _adapter_grille_tendances(self):
+        """Redimensionnement : si la taille des jaquettes change, on reconstruit
+        la grille (les images en cache sont réutilisées, rien n'est retéléchargé)."""
+        if not self.cartes:
+            self._positionner_cartes()
+            return
+        if next(iter(self.cartes.values()))["taille"] != self._taille_affiche():
+            for cle in list(self.cartes):
+                self.canvas_cartes.delete(self.cartes[cle]["window"])
+                self._oublier_survol(self.cartes[cle])
+                self.cartes[cle]["cadre"].destroy()
+            self.cartes = {}
+            self._survol_courant["tendances"] = None
+            self._afficher_cartes()
+        else:
+            self._positionner_cartes()
+
+    def _adapter_grille_recherche(self):
+        if not self.cartes_recherche:
+            self._positionner_resultats()
+            return
+        if next(iter(self.cartes_recherche.values()))["taille"] != self._taille_affiche_recherche():
+            if getattr(self, "_derniers_resultats", None):
+                self._afficher_resultats(self._derniers_resultats)
+        else:
+            self._positionner_resultats()
+
     def _positionner_cartes(self, _e=None):
         """Position absolue des cartes : permet le zoom au survol sans
         déplacer les voisines (contrairement à une grille)."""
@@ -685,7 +736,7 @@ class SurveillanceC411:
     def poll_tendances(self):
         def travail():
             try:
-                data = api_get(self.base, "/tendances?limite=96", timeout=90)
+                data = api_get(self.base, "/tendances?limite=200", timeout=90)
             except Exception as exc:
                 data = {"ok": False, "error": erreurs.court(exc)}
             self._poser_ui(lambda: self._afficher_tendances(data))
@@ -732,7 +783,9 @@ class SurveillanceC411:
             carte = self.cartes[cle]
             carte["poids"] = format_taille(t.get("taille"))
             carte["titre"].configure(text=t.get("titre", ""))
-            carte["meta"].configure(text=carte["poids"])
+            fiche = self._fiche_cache.get(hash_t) if hash_t else None
+            infos = fiche[0] if fiche and isinstance(fiche[0], dict) and fiche[0].get("ok") else None
+            self._meta_carte(carte, infos)
             if hash_t:
                 photo = self._photo_jaquette(hash_t, carte["taille"])
                 if photo is not None:
@@ -894,17 +947,22 @@ class SurveillanceC411:
                     carte2["image"].configure(image=photo2)
         self.vignettes_en_cours.discard(hash_t)
 
+    def _meta_carte(self, carte: dict, infos: dict | None = None):
+        """Sous la carte : poids du fichier + format (résolution, format,
+        extension) quand la fiche est connue."""
+        parties = [carte.get("poids") or ""]
+        if infos:
+            for champ in ("resolution", "format", "extension"):
+                if infos.get(champ):
+                    parties.append(str(infos[champ]))
+        carte["meta"].configure(text=" · ".join(p for p in parties if p))
+
     def _poser_meta(self, hash_t: str, cle: str, data, cartes: dict, r: dict | None):
         if isinstance(data, dict) and data.get("ok"):
             self._fiche_cache[hash_t] = (data, self._images_brutes.get(hash_t))
             carte = cartes.get(cle)
             if carte is not None:
-                # Carte : titre + poids du fichier + format (résolution, format, extension).
-                parties = [carte.get("poids") or ""]
-                for champ in ("resolution", "format", "extension"):
-                    if data.get(champ):
-                        parties.append(str(data[champ]))
-                carte["meta"].configure(text=" · ".join(p for p in parties if p))
+                self._meta_carte(carte, data)
 
     def _construire_recherche(self):
         contenu = tk.Frame(self.host, bg=BG)
@@ -949,7 +1007,8 @@ class SurveillanceC411:
         self.canvas_resultats.configure(yscrollcommand=barre.set)
         self.canvas_resultats.pack(side="left", fill="both", expand=True)
         barre.pack(side="right", fill="y")
-        self.canvas_resultats.bind("<Configure>", self._positionner_resultats)
+        self.canvas_resultats.bind("<Configure>",
+                                   lambda _e: self._planifier_adaptation("recherche", self._adapter_grille_recherche))
         for evenement in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
             self.canvas_resultats.bind(evenement, lambda _e: self.root.after(80, self._charger_visibles_recherche))
         # Survol géré par _survol_polling, voir canvas_cartes.
@@ -1027,8 +1086,7 @@ class SurveillanceC411:
         return " · ".join(parts)
 
     def _taille_affiche_recherche(self) -> tuple[int, int]:
-        largeur = max(150, int(self.largeur_fenetre * 0.11))
-        return largeur, int(largeur * 1.5)
+        return self._taille_grille(self.canvas_resultats, 150)
 
     def _positionner_resultats(self, _e=None):
         try:
@@ -1093,6 +1151,7 @@ class SurveillanceC411:
         self.afficher_details()
 
     def _afficher_resultats(self, data):
+        self._derniers_resultats = data
         self.bouton_recherche.set_text("Chercher")
         for cle in list(self.cartes_recherche):
             self.canvas_resultats.delete(self.cartes_recherche[cle]["window"])

@@ -758,7 +758,7 @@ def recherche_payload(query: str, toutes_categories: bool = False, cats: str = "
         resultats = [r for r in resultats if _release_vf(r.get("titre", ""))]
         for r in resultats:
             r.update(infos_release(r.get("titre", "")))  # résolution / format pour l'affichage
-        _prechauffer_affiches([str(r.get("id") or "") for r in resultats])
+        _prechauffer_affiches([str(r.get("id") or "") for r in resultats[:48]])
         return {"ok": True, "resultats": resultats}
     except Exception as exc:
         return {"ok": False, "message": f"Recherche impossible : {exc}", "resultats": []}
@@ -768,10 +768,13 @@ def recherche_payload(query: str, toutes_categories: bool = False, cats: str = "
 # du tracker (films 2030, animation 2060 + séries animées 5070, séries 5000,
 # jeux PC 4050). Les jeux PC ont des critères assouplis (30 jours, 25 titres).
 GROUPES_TENDANCES = (
-    ("Films", "2030", 48, 16),
-    ("Série TV", "5000", 48, 16),
-    ("Animation", "2060,5070", 48, 16),
-    ("Jeux PC", "4050", 24 * 30, 25),
+    # Quotas augmentés de 30 : mêmes 4 requêtes vers l'API, juste plus de
+    # torrents par réponse. Le préchargement des affiches est borné pour ne
+    # pas saturer l'API (voir _tendances_reponse).
+    ("Films", "2030", 48, 46),
+    ("Série TV", "5000", 48, 46),
+    ("Animation", "2060,5070", 48, 46),
+    ("Jeux PC", "4050", 24 * 30, 55),
 )
 FENETRE_TENDANCES_H = 48
 
@@ -852,8 +855,10 @@ _TENDANCES_REFRESH = False
 
 
 def _tendances_reponse(tendance: list, limite: int) -> dict:
-    selection = tendance[:max(1, min(int(limite), 96))]
-    _prechauffer_affiches([t["id"] for t in selection])
+    selection = tendance[:max(1, min(int(limite), 200))]
+    # Préchargement borné : le reste charge à la demande via le scroll
+    # (chaque affiche non cachée demande une fiche à l'API C411).
+    _prechauffer_affiches([t["id"] for t in selection[:48]])
     return {"ok": True, "tendances": selection}
 
 
