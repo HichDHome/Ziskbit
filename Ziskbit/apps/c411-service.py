@@ -118,16 +118,19 @@ MAX_SURVEILLANCES = 15
 
 ARBRE_C411 = {
     "Films & Vidéos": {
-        "Film": (2000,),
+        # Numéros réels du tracker (README du moteur + sondes API) :
+        # 2030 films, 2060 animés films, 2070 documentaires, 2080 spectacles,
+        # 2090 concerts, 5000 séries, 5070 animés séries, 5060 sport, 5080 émissions TV.
+        "Film": (2030,),
         "Série TV": (5000,),
-        "Animation": (2000, 5060),
-        "Animation Série": (5060,),
-        "Documentaire": (5070,),
-        "Série Documentaire": (5070,),
-        "Emission TV": (5050,),
-        "Concert": (3020,),
-        "Spectacle": (2000,),
-        "Sport": (2000,),
+        "Animation": (2060,),
+        "Animation Série": (5070,),
+        "Documentaire": (2070,),
+        "Série Documentaire": (2070,),
+        "Emission TV": (5080,),
+        "Concert": (2090,),
+        "Spectacle": (2080,),
+        "Sport": (5060,),
         "Vidéo-clips": (2000,),
         "Autre": (2000,),
     },

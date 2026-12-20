@@ -191,9 +191,12 @@ def service_local() -> tuple[dict, dict]:
 
 ARBRE_SECOURS = {
     "Films & Vidéos": {
-        "Film": ["2000"], "Série TV": ["5000"], "Animation": ["2000", "5060"],
-        "Animation Série": ["5060"], "Documentaire": ["5070"], "Série Documentaire": ["5070"],
-        "Emission TV": ["5050"], "Concert": ["3020"], "Spectacle": ["2000"], "Sport": ["2000"],
+        # Numéros réels du tracker : 2030 films, 2060 animés films, 2070 documentaires,
+        # 2080 spectacles, 2090 concerts, 5000 séries, 5070 animés séries,
+        # 5060 sport, 5080 émissions TV.
+        "Film": ["2030"], "Série TV": ["5000"], "Animation": ["2060"],
+        "Animation Série": ["5070"], "Documentaire": ["2070"], "Série Documentaire": ["2070"],
+        "Emission TV": ["5080"], "Concert": ["2090"], "Spectacle": ["2080"], "Sport": ["5060"],
         "Vidéo-clips": ["2000"], "Autre": ["2000"],
     },
     "Ebook": {
@@ -890,6 +893,15 @@ class SurveillanceC411:
             chemin += "&cat=" + urllib.parse.quote(numeros)
         self.bouton_recherche.set_text("Recherche…")
         self.message_recherche.set("Recherche en cours sur C411…")
+        # On vide la grille : sinon les anciens résultats restent affichés
+        # pendant la recherche et prêtent à confusion.
+        for cle in list(self.cartes_recherche):
+            self.canvas_resultats.delete(self.cartes_recherche[cle]["window"])
+            self.cartes_recherche[cle]["cadre"].destroy()
+        self.cartes_recherche = {}
+        self._ordre_resultats = []
+        self._rid_selection = ""
+        self.bloc_fiche.pack_forget()
         def travail():
             try:
                 data = api_get(self.base, chemin, timeout=90)
