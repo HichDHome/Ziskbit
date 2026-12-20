@@ -60,6 +60,34 @@ SERVICES = {
 # peu utilisé ; la caméra / vidéosurveillance est incluse.
 SERVICES_DEMARRAGE = ["stockage", "midi", "camera", "telephone", "temperature"]
 
+# Fichier de configuration persistante pour les services lancés au démarrage.
+# Format : {"services": ["stockage", "midi", ...]}
+FICHIER_DEMARRAGE = os.path.join(
+    os.environ.get("LOCALAPPDATA", os.path.expanduser("~")),
+    "Ziskbit", "services-demarrage.json")
+
+
+def services_demarrage():
+    """Liste des services à lancer au démarrage de Ziskbit.
+
+    Lit %LOCALAPPDATA%\\Ziskbit\\services-demarrage.json. Retourne la
+    constante SERVICES_DEMARRAGE en cas de fichier absent, illisible,
+    ou si un nom ne correspond pas à un service connu.
+    """
+    try:
+        with open(FICHIER_DEMARRAGE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        services = data.get("services")
+        if not isinstance(services, list):
+            return list(SERVICES_DEMARRAGE)
+        # Valide que chaque nom est dans SERVICES
+        valides = [s for s in services if s in SERVICES]
+        if len(valides) != len(services):
+            return list(SERVICES_DEMARRAGE)
+        return valides
+    except (OSError, ValueError, json.JSONDecodeError):
+        return list(SERVICES_DEMARRAGE)
+
 ESSAIS_MAX = 5
 DELAI_RELANCÉ = 5.0
 
@@ -330,7 +358,7 @@ def transmettre_commande(args, essais=5, delai=0.5):
     pris). Quelques essais courts : le gagnant vient à peine de démarrer
     et peut ne pas répondre tout de suite. Renvoie True si au moins un
     démarrage a été accepté."""
-    cibles = [a for a in args if a in SERVICES] or list(SERVICES_DEMARRAGE)
+    cibles = [a for a in args if a in SERVICES] or services_demarrage()
     for _ in range(essais):
         if port_repond(PORT_CONTROLE, 0.3):
             accepte = False
@@ -398,7 +426,7 @@ def main():
                                     name="controle")
     fil_controle.start()
 
-    for nom in (args or list(SERVICES_DEMARRAGE)):
+    for nom in (args or services_demarrage()):
         demarrer_service(nom)
     journaliser("superviseur", "Prêt. Port de contrôle : %d" % PORT_CONTROLE)
     try:

@@ -2286,7 +2286,35 @@ class Parametres:
             ("telephone", "Téléphone"),
             ("temperature", "Événements système (température)"),
         ]
+        SERVICES_DEMARRAGE_DEFAUT = ["stockage", "midi", "camera", "telephone", "temperature"]
         PORT_CONTROLE = 8420
+
+        # Fichier de configuration des services lancés au démarrage
+        FICHIER_DEMARRAGE = DOSSIER_CONFIG / "services-demarrage.json"
+
+        def _lire_demarrage():
+            """Lit la liste des services lancés au démarrage."""
+            try:
+                data = _json.loads(FICHIER_DEMARRAGE.read_text(encoding="utf-8"))
+                services = data.get("services")
+                if isinstance(services, list):
+                    noms = [s for s in SERVICES if s in services]
+                    if len(noms) == len(services):
+                        return noms
+            except Exception:
+                pass
+            return list(SERVICES_DEMARRAGE_DEFAUT)
+
+        def _ecrire_demarrage(services):
+            """Écrit la liste des services lancés au démarrage."""
+            try:
+                FICHIER_DEMARRAGE.parent.mkdir(parents=True, exist_ok=True)
+                FICHIER_DEMARRAGE.write_text(
+                    _json.dumps({"services": services}, ensure_ascii=False, indent=2),
+                    encoding="utf-8")
+                return True
+            except Exception:
+                return False
 
         carte = _carte(parent, "SERVICES")
         tk.Label(carte.content, text="Pilote tous les services du superviseur "
@@ -2326,6 +2354,7 @@ class Parametres:
                 enfant.destroy()
             self._lignes_services.clear()
             etat = _api_etat()
+            demarrage = _lire_demarrage()
             for nom, libelle in SERVICES:
                 ligne = tk.Frame(conteneur, bg=PANEL)
                 ligne.pack(fill="x", pady=2)
@@ -2340,6 +2369,22 @@ class Parametres:
                 btn_arr = PillButton(ligne, "Arrêter",
                                      lambda n=nom: _action(n, "arreter"), "quiet")
                 btn_arr.pack(side="left", padx=(4, 0))
+                # Case à cocher « Au démarrage de Ziskbit »
+                var_dem = tk.BooleanVar(value=nom in demarrage)
+                case_dem = tk.Checkbutton(
+                    ligne, text="Au démarrage", variable=var_dem,
+                    bg=PANEL, fg=MUTED, font=("Segoe UI", 8),
+                    activebackground=PANEL, selectcolor=PANEL)
+                case_dem.pack(side="left", padx=(8, 0))
+
+                def _sur_changement_dem(_nom=nom, _var=var_dem):
+                    services = _lire_demarrage()
+                    if _var.get() and _nom not in services:
+                        services.append(_nom)
+                    elif not _var.get() and _nom in services:
+                        services = [s for s in services if s != _nom]
+                    _ecrire_demarrage(services)
+                var_dem.trace_add("write", lambda *_a, f=_sur_changement_dem: f())
                 self._lignes_services[nom] = lbl_etat
 
         def _action(nom, action):
@@ -2375,6 +2420,13 @@ class Parametres:
 
         _construire_lignes()
         _rafraichir_etats()
+
+        tk.Label(carte.content, text="La case « Au démarrage » choisit quels services "
+                                     "sont lancés au prochain démarrage de Ziskbit. "
+                                     "Elle ne démarre/arrête pas le service tout de suite — "
+                                     "utilise les boutons ci-dessus.",
+                 bg=PANEL, fg=MUTED, font=("Segoe UI", 8), wraplength=620,
+                 justify="left").pack(anchor="w", pady=(6, 0))
 
         # Arrête le rafraîchissement quand la page n'est plus visible
         def _sur_detruire(_e):
