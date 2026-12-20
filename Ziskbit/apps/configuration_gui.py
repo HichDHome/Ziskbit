@@ -581,25 +581,40 @@ class Parametres:
         fenetre.title("Gérer les pastilles")
         fenetre.configure(bg=BG)
         fenetre.transient(self.root)
-        fenetre.geometry("820x560")
+        fenetre.geometry("900x620")
+        fenetre.minsize(700, 450)
 
         tk.Label(fenetre, text="Pastilles par action",
                  bg=BG, fg=TEXT, font=("Segoe UI Semibold", 12)
                  ).pack(anchor="w", padx=14, pady=(12, 2))
-        tk.Label(fenetre, text="Chaque action mappée (MIDI) ou événement a sa "
-                 "propre pastille : active/désactive, nom, icône, couleur, "
-                 "taille, GIF animé, logo et position à l’écran.",
-                 bg=BG, fg=MUTED, font=("Segoe UI", 9), wraplength=780,
+        tk.Label(fenetre, text="Chaque action a sa propre pastille : active/désactive, nom, "
+                 "icône, couleur, taille, GIF animé, logo et position à l’écran.",
+                 bg=BG, fg=MUTED, font=("Segoe UI", 9), wraplength=860,
                  justify="left").pack(anchor="w", padx=14)
 
-        corps = tk.Frame(fenetre, bg=BG)
-        corps.pack(fill="both", expand=True, padx=14, pady=10)
+        # Layout principal : Panedwindow horizontal (volet gauche redimensionnable)
+        paned = ttk.Panedwindow(fenetre, orient="horizontal")
+        paned.pack(fill="both", expand=True, padx=14, pady=10)
 
-        liste_cadre = tk.Frame(corps, bg=PANEL, highlightthickness=1,
-                               highlightbackground=LINE)
-        liste_cadre.pack(side="left", fill="y", padx=(0, 10))
-        arbre = ttk.Treeview(liste_cadre, show="tree", selectmode="browse")
-        scroll = ttk.Scrollbar(liste_cadre, orient="vertical",
+        # --- Volet gauche : recherche + arbre des actions ---
+        volet_gauche = tk.Frame(paned, bg=PANEL, highlightthickness=1,
+                                highlightbackground=LINE, width=280)
+        paned.add(volet_gauche, weight=1)
+
+        # Barre de recherche / filtrage
+        recherche_cadre = tk.Frame(volet_gauche, bg=PANEL)
+        recherche_cadre.pack(fill="x", padx=8, pady=(8, 4))
+        tk.Label(recherche_cadre, text="🔍", bg=PANEL, fg=MUTED,
+                 font=("Segoe UI", 10)).pack(side="left")
+        var_recherche = tk.StringVar()
+        entree_recherche = ttk.Entry(recherche_cadre, textvariable=var_recherche,
+                                     font=("Segoe UI", 9))
+        entree_recherche.pack(side="left", fill="x", expand=True, padx=(4, 0))
+
+        arbre_cadre = tk.Frame(volet_gauche, bg=PANEL)
+        arbre_cadre.pack(fill="both", expand=True, padx=8, pady=(0, 8))
+        arbre = ttk.Treeview(arbre_cadre, show="tree", selectmode="browse")
+        scroll = ttk.Scrollbar(arbre_cadre, orient="vertical",
                                command=arbre.yview)
         arbre.config(yscrollcommand=scroll.set)
         arbre.pack(side="left", fill="both", expand=True)
@@ -616,9 +631,17 @@ class Parametres:
 
         def remplir_arbre():
             arbre.delete(*arbre.get_children())
+            terme = var_recherche.get().strip().lower()
             groupes = {}
             for a in actions:
+                # Filtre par nom d'action, type ou catégorie
                 cat = CATEGORIES.get(a["type"], "Autres")
+                if terme:
+                    haystack = " ".join([
+                        a["titre"], a["type"], cat, a["cle"]
+                    ]).lower()
+                    if terme not in haystack:
+                        continue
                 groupes.setdefault(cat, []).append(a)
             for cat in sorted(groupes):
                 noeud_cat = arbre.insert("", "end", text=cat, open=True)
@@ -629,6 +652,9 @@ class Parametres:
                                  text="%s  [%s]%s" % (
                                      a["titre"], a["type"] or "?", suffixe),
                                  value=a["cle"])
+
+        # Redessine l'arbre à chaque frappe dans la recherche
+        var_recherche.trace_add("write", lambda *_a: remplir_arbre())
 
         def selectionner_action(index):
             if index is None:
@@ -643,9 +669,38 @@ class Parametres:
 
         remplir_arbre()
 
-        form = tk.Frame(corps, bg=PANEL, highlightthickness=1,
-                        highlightbackground=LINE)
-        form.pack(side="left", fill="both", expand=True)
+        # --- Volet droit : formulaire dans un canvas scrollable ---
+        volet_droit = tk.Frame(paned, bg=PANEL, highlightthickness=1,
+                               highlightbackground=LINE)
+        paned.add(volet_droit, weight=3)
+
+        # Canvas scrollable pour le formulaire
+        form_canvas = tk.Canvas(volet_droit, bg=PANEL, highlightthickness=0)
+        form_scroll = ttk.Scrollbar(volet_droit, orient="vertical",
+                                    command=form_canvas.yview)
+        form_canvas.config(yscrollcommand=form_scroll.set)
+        form_scroll.pack(side="right", fill="y")
+        form_canvas.pack(side="left", fill="both", expand=True)
+
+        form_interieur = tk.Frame(form_canvas, bg=PANEL)
+        form_window = form_canvas.create_window((0, 0), window=form_interieur,
+                                                anchor="nw")
+
+        def _on_form_configure(e):
+            form_canvas.configure(scrollregion=form_canvas.bbox("all"))
+        form_interieur.bind("<Configure>", _on_form_configure)
+
+        def _on_canvas_configure(e):
+            form_canvas.itemconfig(form_window, width=e.width)
+        form_canvas.bind("<Configure>", _on_canvas_configure)
+
+        # Molette de souris sur le canvas scrollable
+        def _on_mousewheel(e):
+            form_canvas.yview_scroll(int(-1 * (e.delta / 120)), "units")
+        form_canvas.bind("<MouseWheel>", _on_mousewheel)
+        form_interieur.bind("<MouseWheel>", _on_mousewheel)
+
+        form = form_interieur
 
         etat = {"index": None}
         var_active = tk.BooleanVar(value=True)
