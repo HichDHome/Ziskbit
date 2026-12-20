@@ -14,6 +14,7 @@ import re
 import subprocess
 import sys
 import threading
+import time
 import tkinter as tk
 import urllib.error
 import urllib.request
@@ -264,7 +265,7 @@ class SurveillanceC411:
         self.editee = -1
         self.vignettes: dict[str, object] = {}
         self.vignettes_en_cours: set[str] = set()
-        self.vignettes_echecs: set[str] = set()
+        self.vignettes_echecs: dict[str, float] = {}  # hash -> date du dernier échec
         self._fiche_cache: dict[str, tuple] = {}
         self.cartes_recherche: dict[str, dict] = {}
         self._ordre_resultats: list[str] = []
@@ -687,17 +688,25 @@ class SurveillanceC411:
             donnees.sort(key=lambda t: float(t.get("ajoute") or 0), reverse=True)
         else:
             donnees.sort(key=lambda t: int(t.get("seeders") or 0), reverse=True)
+        # Déduplication par release : un même infohash présent deux fois dans
+        # les tendances créait deux positions pour une seule carte (trou vide
+        # dans la grille).
+        vus = set()
+        uniques = []
+        for i, t in enumerate(donnees):
+            cle = str(t.get("id") or "") or f"local-{i}"
+            if cle in vus:
+                continue
+            vus.add(cle)
+            uniques.append((cle, t))
+        donnees = [t for _, t in uniques]
         self.compte_tend_var.set(f"{len(donnees)} titres · 48 h (jeux PC : 30 jours)")
         self.vide_dl_var.set("" if donnees else "Aucun titre dans ce groupe.")
 
-        vus = set()
-        for i, t in enumerate(donnees):
+        for cle, t in uniques:
             hash_t = str(t.get("id") or "")
-            cle = hash_t or f"local-{i}"
-            vus.add(cle)
             if cle not in self.cartes:
                 self.cartes[cle] = self._nouvelle_carte(hash_t, t)
-                self._ordre_cartes.append(cle)
             carte = self.cartes[cle]
             meta = f"{age_texte(t.get('ajoute'))} · ▲ {t.get('seeders', 0)} seeders"
             carte["titre"].configure(text=t.get("titre", ""))
@@ -712,9 +721,8 @@ class SurveillanceC411:
                 self.canvas_cartes.delete(self.cartes[cle]["window"])
                 self.cartes[cle]["cadre"].destroy()
                 del self.cartes[cle]
-                self._ordre_cartes = [c for c in self._ordre_cartes if c != cle]
-        # L'ordre d'affichage suit le filtre/tri : on réordonne la liste
-        self._ordre_cartes = [str(t.get("id") or f"local-{i}") for i, t in enumerate(donnees)]
+        # L'ordre d'affichage suit le filtre/tri, sans doublon.
+        self._ordre_cartes = [cle for cle, _ in uniques]
         self._positionner_cartes()
 
     def _charger_visibles(self, canvas, cartes: dict, ordre: list, taille: tuple[int, int]):
@@ -764,8 +772,12 @@ class SurveillanceC411:
         requêtes simultanées. Les jaquettes en cache sont posées direct."""
         if cartes is None:
             cartes = self.cartes
-        if not hash_t or hash_t in self.vignettes_en_cours or hash_t in self.vignettes_echecs:
+        if not hash_t or hash_t in self.vignettes_en_cours:
             return
+        echec = self.vignettes_echecs.get(hash_t)
+        if echec and time.time() - echec < 3600:
+            return  # échec récent : on réessaiera au prochain passage (1 h)
+        self.vignettes_echecs.pop(hash_t, None)
         if hash_t in self._images_pil:
             for collection in (self.cartes, self.cartes_recherche):
                 for cle2, carte in collection.items():
@@ -834,7 +846,7 @@ class SurveillanceC411:
     def _poser_image(self, hash_t: str, cle: str, brut, cartes: dict):
         carte = cartes.get(cle)
         if not brut:
-            self.vignettes_echecs.add(hash_t)
+            self.vignettes_echecs[hash_t] = time.time()
             self.vignettes_en_cours.discard(hash_t)
             return
         try:
@@ -846,7 +858,7 @@ class SurveillanceC411:
             taille = carte.get("taille") if carte is not None else None
             photo = self._photo_jaquette(hash_t, taille)
         except Exception:
-            self.vignettes_echecs.add(hash_t)
+            self.vignettes_echecs[hash_t] = time.time()
             self.vignettes_en_cours.discard(hash_t)
             return
         self.vignettes[hash_t] = photo

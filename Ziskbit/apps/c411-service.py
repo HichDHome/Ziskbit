@@ -813,7 +813,14 @@ def _fetch_tendances() -> list:
         tendance = []
         for groupe, cat, heures, quota in GROUPES_TENDANCES:
             tendance.extend(flux(cat, groupe, heures, quota))
-        tendance.sort(key=lambda t: t["seeders"], reverse=True)
+        # Déduplication par infohash : un même torrent peut apparaître dans
+        # plusieurs flux ; on garde la release la mieux seedée.
+        uniques = {}
+        for i, t in enumerate(tendance):
+            cle = t["id"] or f"local-{i}"
+            if cle not in uniques or int(t.get("seeders") or 0) > int(uniques[cle].get("seeders") or 0):
+                uniques[cle] = t
+        tendance = sorted(uniques.values(), key=lambda t: int(t.get("seeders") or 0), reverse=True)
         return tendance
     except Exception as exc:
         raise RuntimeError(f"Tendances indisponibles : {exc}") from exc
@@ -921,6 +928,24 @@ CACHE_DETAILS: dict[str, tuple[float, dict]] = {}
 CACHE_AFFICHES = APPDATA / "Ziskbit" / "c411-cache" / "affiches"
 CACHE_DETAILS_DISQUE = APPDATA / "Ziskbit" / "c411-cache" / "details"
 DETAILS_TTL_DISQUE = 24 * 3600  # les fiches sont réutilisées 24 h, même après redémarrage
+CACHE_TTL_JOURS = 30  # purge des entrées de cache plus vieilles que 30 jours
+_PURGE_FAITE = False
+
+
+def _purger_cache_vieux():
+    """Bornage de la croissance du cache disque local."""
+    limite = time.time() - CACHE_TTL_JOURS * 86400
+    for dossier in (CACHE_AFFICHES, CACHE_DETAILS_DISQUE):
+        try:
+            fichiers = list(dossier.iterdir())
+        except OSError:
+            continue
+        for fichier in fichiers:
+            try:
+                if fichier.is_file() and fichier.stat().st_mtime < limite:
+                    fichier.unlink()
+            except OSError:
+                pass
 _PREFETCH_EN_COURS: set[str] = set()
 _LOCK_PREFETCH = threading.Lock()
 _LOCK_DETAILS = threading.Lock()
@@ -1175,6 +1200,10 @@ def affiche_payload(result_id: str):
 def _prechauffer_affiches(ids: list[str]):
     """Précharge les affiches en arrière-plan (fiches + cache disque) avec un
     nombre borné de workers : le volet les reçoit ensuite quasi instantanément."""
+    global _PURGE_FAITE
+    if not _PURGE_FAITE:
+        _PURGE_FAITE = True
+        _purger_cache_vieux()
     with _LOCK_PREFETCH:
         todo = [i for i in ids if i and i not in _PREFETCH_EN_COURS]
         _PREFETCH_EN_COURS.update(todo)
