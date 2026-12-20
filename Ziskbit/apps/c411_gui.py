@@ -16,6 +16,23 @@ import sys
 import threading
 import time
 import tkinter as tk
+
+# Police UI choisie au lancement (Candara si disponible).
+POLICE = "Segoe UI"
+
+
+def _choisir_polices(root: tk.Tk):
+    """Police sans serif plus ronde et moderne si elle est installée
+    (Candara, Corbel, Trebuchet MS…), Segoe UI en secours."""
+    global POLICE
+    try:
+        familles = set(root.tk.call("font", "families"))
+    except tk.TclError:
+        return
+    for candidate in ("Candara", "Corbel", "Trebuchet MS", "Segoe UI Variable Text", "Segoe UI"):
+        if candidate in familles:
+            POLICE = candidate
+            return
 import urllib.error
 import urllib.request
 import webbrowser
@@ -80,7 +97,7 @@ class Bouton(tk.Canvas):
             *points_arrondi(1, 1, self.largeur - 1, self.hauteur - 1, self.hauteur / 2),
             smooth=True, splinesteps=16, fill=fond, outline="")
         self.create_text(self.largeur / 2, self.hauteur / 2, text=self.label,
-                         fill=fg, font=("Segoe UI Semibold", 9))
+                         fill=fg, font=(POLICE, 9, "bold"))
 
     def _clic(self, _event):
         if self.commande:
@@ -243,6 +260,7 @@ class SurveillanceC411:
 
     def __init__(self, root: tk.Tk):
         self.root = root
+        _choisir_polices(root)
         root.title("Ziskbit · C411")
         _iconer(root, "ziskbit-c411.ico", "Ziskbit.C411")
         root.configure(bg=BG)
@@ -323,14 +341,14 @@ class SurveillanceC411:
         except tk.TclError:
             pass
         style.configure("TFrame", background=BG)
-        style.configure("TLabel", background=BG, foreground=TEXT, font=("Segoe UI", 10))
+        style.configure("TLabel", background=BG, foreground=TEXT, font=(POLICE, 10))
         style.configure("TCombobox", fieldbackground=CARTE, background=CARTE,
                         foreground=TEXT, arrowcolor=TEXT, bordercolor=LINE,
                         lightcolor=CARTE, darkcolor=CARTE)
         style.map("TCombobox", fieldbackground=[("readonly", CARTE)],
                   foreground=[("readonly", TEXT)])
         style.configure("Resultats.Treeview", background=BG, fieldbackground=BG,
-                        foreground=TEXT, rowheight=26, font=("Segoe UI", 9), borderwidth=0)
+                        foreground=TEXT, rowheight=26, font=(POLICE, 9), borderwidth=0)
         style.configure("Resultats.Treeview.Heading", background=BG, foreground=MUTED,
                         font=("Consolas", 8, "bold"), borderwidth=0)
         style.map("Resultats.Treeview", background=[("selected", "#2c3a55")],
@@ -397,10 +415,10 @@ class SurveillanceC411:
         barre.pack(fill="x", padx=24, pady=(16, 8))
         self.titre_page_var = tk.StringVar(value="Tendances")
         tk.Label(barre, textvariable=self.titre_page_var, bg=BG, fg=TEXT,
-                 font=("Segoe UI Semibold", 17)).pack(side="left")
+                 font=(POLICE, 17, "bold")).pack(side="left")
         self.etat_var = tk.StringVar(value="Connexion…")
         self.etat_label = tk.Label(barre, textvariable=self.etat_var, bg=BG, fg=MUTED,
-                                   font=("Segoe UI Semibold", 10))
+                                   font=(POLICE, 10, "bold"))
         self.etat_label.pack(side="right", padx=(0, 12))
         Bouton(barre, "Mode compact" if self.etendu else "Mode étendu",
                self._basculer_affichage, width=116).pack(side="right")
@@ -475,18 +493,18 @@ class SurveillanceC411:
         self.boutons_filtres = {}
         for groupe in ("Tout", "Films", "Série TV", "Animation", "Jeux PC"):
             b = tk.Label(filtres, text=groupe, bg=BG, fg=MUTED,
-                         font=("Segoe UI Semibold", 10), cursor="hand2", padx=10, pady=4)
+                         font=(POLICE, 10, "bold"), cursor="hand2", padx=10, pady=4)
             b.pack(side="left")
             b.bind("<ButtonRelease-1>", lambda _e, g=groupe: self._filtrer_groupe(g))
             self.boutons_filtres[groupe] = b
         self.tri_var = tk.StringVar(value="Par seeders")
         tri = tk.Label(filtres, textvariable=self.tri_var, bg=BG, fg=ACCENT,
-                       font=("Segoe UI Semibold", 10), cursor="hand2", padx=10, pady=4)
+                       font=(POLICE, 10, "bold"), cursor="hand2", padx=10, pady=4)
         tri.pack(side="left", padx=(14, 0))
         tri.bind("<ButtonRelease-1>", lambda _e: self._basculer_tri())
         self.compte_tend_var = tk.StringVar(value="")
         tk.Label(filtres, textvariable=self.compte_tend_var, bg=BG, fg=MUTED,
-                 font=("Segoe UI", 9)).pack(side="right")
+                 font=(POLICE, 9)).pack(side="right")
 
         # Grille de jaquettes, défilement vertical
         cadre = tk.Frame(page, bg=BG)
@@ -504,10 +522,10 @@ class SurveillanceC411:
         # <Motion> du canvas ne remontent pas à travers les widgets embarqués.
         self.vide_dl_var = tk.StringVar(value="Chargement des tendances…")
         tk.Label(page, textvariable=self.vide_dl_var, bg=BG, fg=MUTED,
-                 font=("Segoe UI", 9)).pack(anchor="w", pady=(4, 0))
+                 font=(POLICE, 9)).pack(anchor="w", pady=(4, 0))
         self.erreur_dl_var = tk.StringVar(value="")
         tk.Label(page, textvariable=self.erreur_dl_var, bg=BG, fg=DANGER,
-                 font=("Segoe UI", 8), wraplength=620, justify="left").pack(fill="x", pady=(4, 0))
+                 font=(POLICE, 8), wraplength=620, justify="left").pack(fill="x", pady=(4, 0))
 
     def _filtrer_groupe(self, groupe: str):
         self._filtre_groupe = groupe
@@ -772,18 +790,18 @@ class SurveillanceC411:
         zone_img.pack(padx=8, pady=(8, 6))
         zone_img.pack_propagate(False)
         image = tk.Label(zone_img, bg=CARTE, fg=MUTED, text="affiche…",
-                         font=("Segoe UI", 9))
+                         font=(POLICE, 9))
         image.place(relx=0.5, rely=0.5, anchor="center")
         overlay = tk.Frame(zone_img, bg=CARTE)
         olabel = tk.Label(overlay, text=self._texte_overlay_tendances(t), bg=CARTE, fg=CARTE,
-                          font=("Segoe UI", 9), justify="left", anchor="nw",
+                          font=(POLICE, 9), justify="left", anchor="nw",
                           wraplength=taille[0] - 16)
         olabel.pack(fill="both", expand=True, padx=8, pady=6)
         titre = tk.Label(cadre, text=self._tronquer(t.get("titre", ""), taille[0]), bg=BG, fg=TEXT,
-                         font=("Segoe UI Semibold", 10), wraplength=taille[0],
+                         font=(POLICE, 10, "bold"), wraplength=taille[0],
                          justify="left", anchor="nw", height=2)
         titre.pack(fill="x", padx=8)
-        meta = tk.Label(cadre, text="", bg=BG, fg=MUTED, font=("Segoe UI", 9),
+        meta = tk.Label(cadre, text="", bg=BG, fg=MUTED, font=(POLICE, 9),
                         wraplength=taille[0], justify="left", anchor="nw", height=2)
         meta.pack(fill="x", padx=8, pady=(2, 0))
         carte = {"cadre": cadre, "window": window, "canvas": self.canvas_cartes,
@@ -1039,7 +1057,7 @@ class SurveillanceC411:
         self.pages["recherche"] = contenu
         tk.Label(contenu, text="Cherche un titre sur C411, limite-le à une catégorie. Clique une jaquette "
                                "pour la fiche, puis télécharge ou surveille.",
-                 bg=BG, fg=MUTED, font=("Segoe UI", 9), wraplength=900,
+                 bg=BG, fg=MUTED, font=(POLICE, 9), wraplength=900,
                  justify="left").pack(anchor="w", pady=(0, 10))
 
         ligne = tk.Frame(contenu, bg=BG)
@@ -1050,7 +1068,7 @@ class SurveillanceC411:
         self.combo_sous_recherche.pack(side="left", padx=(0, 6))
         self.combo_dom_recherche.bind("<<ComboboxSelected>>", lambda _e: self._remplir_sous_recherche())
         self._remplir_categories_recherche()
-        self.champ_recherche = tk.Entry(ligne, font=("Segoe UI", 10), relief="flat", bg=CARTE,
+        self.champ_recherche = tk.Entry(ligne, font=(POLICE, 10), relief="flat", bg=CARTE,
                                         fg=TEXT, insertbackground=TEXT,
                                         highlightthickness=1, highlightbackground=LINE,
                                         highlightcolor=ACCENT)
@@ -1067,7 +1085,7 @@ class SurveillanceC411:
                width=160).pack(side="left", padx=(8, 0))
         self.message_recherche = tk.StringVar(value="")
         tk.Label(contenu, textvariable=self.message_recherche, bg=BG, fg=MUTED,
-                 font=("Segoe UI", 9)).pack(anchor="w")
+                 font=(POLICE, 9)).pack(anchor="w")
 
         # Grille type Plex Desktop : jaquettes, titre, poids, résolution, extension
         cadre = tk.Frame(contenu, bg=BG)
@@ -1087,7 +1105,7 @@ class SurveillanceC411:
         self.bloc_fiche = tk.Frame(contenu, bg=BG)
         self.affiche_label = tk.Label(self.bloc_fiche, bg=BG, anchor="nw")
         self.affiche_label.pack(side="left", padx=(0, 12))
-        self.details_text = tk.Label(self.bloc_fiche, bg=BG, fg=TEXT, font=("Segoe UI", 9),
+        self.details_text = tk.Label(self.bloc_fiche, bg=BG, fg=TEXT, font=(POLICE, 9),
                                      wraplength=620, justify="left", anchor="nw")
         self.details_text.pack(side="left", fill="both", expand=True)
         self._details_photo = None
@@ -1190,19 +1208,19 @@ class SurveillanceC411:
         zone_img.pack(padx=8, pady=(8, 6))
         zone_img.pack_propagate(False)
         image = tk.Label(zone_img, bg=CARTE, fg=MUTED, text="affiche…",
-                         font=("Segoe UI", 9))
+                         font=(POLICE, 9))
         image.place(relx=0.5, rely=0.5, anchor="center")
         overlay = tk.Frame(zone_img, bg=CARTE)
         olabel = tk.Label(overlay, text=self._meta_release(r), bg=CARTE, fg=CARTE,
-                          font=("Segoe UI", 9), justify="left", anchor="nw",
+                          font=(POLICE, 9), justify="left", anchor="nw",
                           wraplength=taille[0] - 16)
         olabel.pack(fill="both", expand=True, padx=8, pady=6)
         titre = tk.Label(cadre, text=self._tronquer(r.get("titre", ""), taille[0]), bg=BG, fg=TEXT,
-                         font=("Segoe UI Semibold", 10), wraplength=taille[0],
+                         font=(POLICE, 10, "bold"), wraplength=taille[0],
                          justify="left", anchor="nw", height=2)
         titre.pack(fill="x", padx=8)
         meta = tk.Label(cadre, text=self._meta_release(r), bg=BG, fg=MUTED,
-                        font=("Segoe UI", 9), wraplength=taille[0],
+                        font=(POLICE, 9), wraplength=taille[0],
                         justify="left", anchor="nw", height=2)
         meta.pack(fill="x", padx=8, pady=(2, 0))
         carte = {"cadre": cadre, "window": window, "canvas": self.canvas_resultats,
@@ -1338,12 +1356,12 @@ class SurveillanceC411:
         tk.Label(contenu, text="Les titres que tu attends : à chaque passage, le moteur les cherche sur C411, "
                                "télécharge la meilleure release et la range dans la catégorie qBittorrent de ton choix. "
                                "Rien d'autre n'est téléchargé.",
-                 bg=BG, fg=MUTED, font=("Segoe UI", 9), wraplength=900,
+                 bg=BG, fg=MUTED, font=(POLICE, 9), wraplength=900,
                  justify="left").pack(anchor="w", pady=(0, 10))
 
         formulaire = tk.Frame(contenu, bg=BG)
         formulaire.pack(fill="x")
-        self.champ_nom = tk.Entry(formulaire, font=("Segoe UI", 10), relief="flat", bg=CARTE,
+        self.champ_nom = tk.Entry(formulaire, font=(POLICE, 10), relief="flat", bg=CARTE,
                                   fg=TEXT, insertbackground=TEXT,
                                   highlightthickness=1, highlightbackground=LINE,
                                   highlightcolor=ACCENT)
@@ -1370,10 +1388,10 @@ class SurveillanceC411:
 
         self.compte_var = tk.StringVar(value="0 / 15")
         tk.Label(contenu, textvariable=self.compte_var, bg=BG, fg=MUTED,
-                 font=("Segoe UI", 9)).pack(anchor="w")
+                 font=(POLICE, 9)).pack(anchor="w")
         self.statut_var = tk.StringVar(value="")
         tk.Label(contenu, textvariable=self.statut_var, bg=BG, fg=MUTED,
-                 font=("Segoe UI", 9), wraplength=900, justify="left").pack(anchor="w", pady=(2, 6))
+                 font=(POLICE, 9), wraplength=900, justify="left").pack(anchor="w", pady=(2, 6))
         self.zone_liste = tk.Frame(contenu, bg=BG)
         self.zone_liste.pack(fill="both", expand=True, pady=(4, 0))
 
@@ -1412,13 +1430,13 @@ class SurveillanceC411:
         self.compte_var.set(f"{len(self.surveillances)} / {data.get('max', 15) if data else 15}")
         if not self.surveillances:
             tk.Label(self.zone_liste, text="Aucune surveillance. Ajoute un titre ci-dessus.",
-                     bg=BG, fg=MUTED, font=("Segoe UI", 9)).pack(anchor="w", pady=6)
+                     bg=BG, fg=MUTED, font=(POLICE, 9)).pack(anchor="w", pady=6)
             return
         for i, s in enumerate(self.surveillances):
             ligne = tk.Frame(self.zone_liste, bg=BG)
             ligne.pack(fill="x", pady=3)
             tk.Label(ligne, text=s.get("nom", ""), bg=BG, fg=TEXT,
-                     font=("Segoe UI Semibold", 10)).pack(side="left")
+                     font=(POLICE, 10, "bold")).pack(side="left")
             if s.get("categorie") or s.get("qbit"):
                 cible = str(s.get("qbit", "")).strip() or self.categories_qbit.get(s.get("categorie", ""))
                 source = s.get("categorie", "")
@@ -1427,7 +1445,7 @@ class SurveillanceC411:
                 else:
                     etiquette = f"{source} (sans rangement)"
                 tk.Label(ligne, text=etiquette, bg="#22304a", fg=ACCENT,
-                         font=("Segoe UI Semibold", 8), padx=8, pady=2).pack(side="left", padx=(8, 0))
+                         font=(POLICE, 8, "bold"), padx=8, pady=2).pack(side="left", padx=(8, 0))
             Bouton(ligne, "Modifier", lambda i=i: self.modifier(i), width=70, height=26).pack(side="right")
             Bouton(ligne, "Supprimer", lambda i=i: self.supprimer(i), variant="danger",
                    width=80, height=26).pack(side="right", padx=(0, 6))
@@ -1531,7 +1549,7 @@ class SurveillanceC411:
         tk.Label(fenetre, text="JOURNAL DU MOTEUR", bg=BG, fg=MUTED,
                  font=("Consolas", 9, "bold")).pack(anchor="w", padx=16, pady=(12, 2))
         tk.Label(fenetre, text="Recherches, ajouts, rangements, refus — actualisé toutes les 8 secondes.",
-                 bg=BG, fg=MUTED, font=("Segoe UI", 9)).pack(anchor="w", padx=16, pady=(0, 8))
+                 bg=BG, fg=MUTED, font=(POLICE, 9)).pack(anchor="w", padx=16, pady=(0, 8))
         cadre = tk.Frame(fenetre, bg=BG)
         cadre.pack(fill="both", expand=True, padx=16, pady=(0, 16))
         self.journal_text = tk.Text(cadre, font=("Consolas", 9), bg=CARTE, fg=TEXT,
