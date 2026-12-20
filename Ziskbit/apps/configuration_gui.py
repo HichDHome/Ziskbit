@@ -2356,26 +2356,34 @@ class Parametres:
             etat = _api_etat()
             demarrage = _lire_demarrage()
             for nom, libelle in SERVICES:
-                ligne = tk.Frame(conteneur, bg=PANEL)
-                ligne.pack(fill="x", pady=2)
-                tk.Label(ligne, text=libelle, bg=PANEL, fg=TEXT,
-                         font=("Segoe UI", 9), width=28, anchor="w").pack(side="left")
-                lbl_etat = tk.Label(ligne, text="…", bg=PANEL, fg=MUTED,
-                                    font=("Segoe UI", 9, "bold"), width=14)
+                # Bloc par service : deux lignes pour tenir à toutes les largeurs
+                bloc = tk.Frame(conteneur, bg=PANEL)
+                bloc.pack(fill="x", pady=(2, 6))
+
+                # --- Ligne 1 : nom, état, case « Au démarrage » ---
+                ligne1 = tk.Frame(bloc, bg=PANEL)
+                ligne1.pack(fill="x")
+                tk.Label(ligne1, text=libelle, bg=PANEL, fg=TEXT,
+                         font=("Segoe UI", 9), anchor="w").pack(side="left")
+                lbl_etat = tk.Label(ligne1, text="…", bg=PANEL, fg=MUTED,
+                                    font=("Segoe UI", 9, "bold"))
                 lbl_etat.pack(side="left", padx=(8, 0))
-                btn_dem = PillButton(ligne, "Démarrer",
-                                     lambda n=nom: _action(n, "demarrer"), "quiet")
-                btn_dem.pack(side="left", padx=(4, 0))
-                btn_arr = PillButton(ligne, "Arrêter",
-                                     lambda n=nom: _action(n, "arreter"), "quiet")
-                btn_arr.pack(side="left", padx=(4, 0))
-                # Case à cocher « Au démarrage de Ziskbit »
                 var_dem = tk.BooleanVar(value=nom in demarrage)
                 case_dem = tk.Checkbutton(
-                    ligne, text="Au démarrage", variable=var_dem,
+                    ligne1, text="Au démarrage", variable=var_dem,
                     bg=PANEL, fg=MUTED, font=("Segoe UI", 8),
                     activebackground=PANEL, selectcolor=PANEL)
-                case_dem.pack(side="left", padx=(8, 0))
+                case_dem.pack(side="right")
+
+                # --- Ligne 2 : boutons Démarrer / Arrêter ---
+                ligne2 = tk.Frame(bloc, bg=PANEL)
+                ligne2.pack(fill="x", pady=(2, 0))
+                btn_dem = PillButton(ligne2, "Démarrer",
+                                     lambda n=nom: _action(n, "demarrer"), "quiet")
+                btn_dem.pack(side="left")
+                btn_arr = PillButton(ligne2, "Arrêter",
+                                     lambda n=nom: _action(n, "arreter"), "quiet")
+                btn_arr.pack(side="left", padx=(6, 0))
 
                 def _sur_changement_dem(_nom=nom, _var=var_dem):
                     services = _lire_demarrage()
