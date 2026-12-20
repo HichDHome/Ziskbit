@@ -274,6 +274,7 @@ class SurveillanceC411:
         self.titres_par_ligne = int(prefs.get("titres_par_ligne", 8) or 8)
         if self.titres_par_ligne not in (8, 12, 16):
             self.titres_par_ligne = 8
+        self.tendances_masquees = set(prefs.get("tendances_masquees", []) or [])
 
         cfg = lire_config()
         self.base = f"http://127.0.0.1:{int(cfg.get('port') or 8412)}"
@@ -517,6 +518,10 @@ class SurveillanceC411:
         self.combo_ligne.set(str(self.titres_par_ligne))
         self.combo_ligne.pack(side="left")
         self.combo_ligne.bind("<<ComboboxSelected>>", self._changer_titres_par_ligne)
+        self.bouton_masques = tk.Label(filtres, text="Masqués (0)", bg=BG, fg=MUTED,
+                                       font=(POLICE, 9), cursor="hand2")
+        self.bouton_masques.pack(side="left", padx=(14, 0))
+        self.bouton_masques.bind("<ButtonRelease-1>", lambda _e: self._afficher_masques())
         self.compte_tend_var = tk.StringVar(value="")
         tk.Label(filtres, textvariable=self.compte_tend_var, bg=BG, fg=MUTED,
                  font=(POLICE, 9)).pack(side="right")
@@ -636,10 +641,35 @@ class SurveillanceC411:
                   carte["meta"], carte["overlay"], carte["olabel"]):
             w.bind("<ButtonRelease-1>",
                    lambda _e, c=carte: self._clic_carte(c, nom))
+            if nom == "tendances":
+                w.bind("<Button-3>",
+                       lambda _e, c=carte: self._masquer_tendance(c))
 
     def _clic_carte(self, carte: dict, nom: str):
         if nom == "recherche":
             self._selectionner_carte(carte["hash"])
+
+    def _sauvegarder_masques(self):
+        prefs = lire_prefs()
+        prefs["tendances_masquees"] = sorted(self.tendances_masquees)
+        ecrire_prefs(prefs)
+
+    def _masquer_tendance(self, carte: dict):
+        """Clic droit sur une tendance : la masquer durablement."""
+        hash_t = str(carte.get("hash") or "")
+        if not hash_t:
+            return
+        self.tendances_masquees.add(hash_t)
+        self._sauvegarder_masques()
+        self._afficher_cartes()
+
+    def _afficher_masques(self):
+        """Bouton « Masqués (n) » : réaffiche toutes les tendances masquées."""
+        if not self.tendances_masquees:
+            return
+        self.tendances_masquees.clear()
+        self._sauvegarder_masques()
+        self._afficher_cartes()
 
     def _enregistrer_survol(self, cle: str, nom: str, carte: dict):
         """Associe tous les widgets de la carte à sa clé : permet de retrouver
@@ -922,6 +952,8 @@ class SurveillanceC411:
         """Applique le filtre de groupe et le tri, puis reconstruit la grille."""
         donnees = [t for t in self._tendance_data
                    if self._filtre_groupe == "Tout" or t.get("groupe") == self._filtre_groupe]
+        donnees = [t for t in donnees
+                   if str(t.get("id") or "") not in self.tendances_masquees]
         if self._tri == "ajout":
             donnees.sort(key=lambda t: float(t.get("ajoute") or 0), reverse=True)
         else:
@@ -939,6 +971,8 @@ class SurveillanceC411:
             uniques.append((cle, t))
         donnees = [t for _, t in uniques]
         self.compte_tend_var.set(f"{len(donnees)} titres · 48 h (jeux PC : 30 jours)")
+        if getattr(self, "bouton_masques", None) is not None:
+            self.bouton_masques.configure(text=f"Masqués ({len(self.tendances_masquees)})")
         self.vide_dl_var.set("" if donnees else "Aucun titre dans ce groupe.")
 
         for cle, t in uniques:
