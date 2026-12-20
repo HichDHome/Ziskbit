@@ -311,6 +311,8 @@ class SurveillanceC411:
         self._tendance_data: list = []
         self._filtre_groupe = "Tout"
         self._tri = "seeders"  # ou "ajout"
+        self.profil_marge_var = tk.StringVar(value="⬇ …")
+        self.profil_zen_var = tk.StringVar(value="Z …")
 
         self._style()
         self._construire_coque()
@@ -318,6 +320,7 @@ class SurveillanceC411:
         self.root.after(200, self._poll_ui_queue)
         self.actualiser_surveillances()
         self.poll_etat()
+        self.poll_profil()
         self.poll_tendances()
         self.poll_journal()
         self.root.after(120, self._survol_polling)
@@ -425,6 +428,19 @@ class SurveillanceC411:
         self.titre_page_var = tk.StringVar(value="Tendances")
         tk.Label(barre, textvariable=self.titre_page_var, bg=BG, fg=TEXT,
                  font=(POLICE, 17, "bold")).pack(side="left")
+        # Compteurs C411 : icônes inspirées du site, valeurs en Go et en Zen.
+        self.profil_zone = tk.Frame(barre, bg=BG)
+        self.profil_zone.pack(side="right", padx=(0, 12))
+        self.profil_marge_label = tk.Label(
+            self.profil_zone, textvariable=self.profil_marge_var, bg=BG, fg=TEAL,
+            font=(POLICE, 9, "bold"), cursor="hand2")
+        self.profil_marge_label.pack(side="left", padx=(0, 10))
+        self.profil_zen_label = tk.Label(
+            self.profil_zone, textvariable=self.profil_zen_var, bg=BG, fg="#e5b94f",
+            font=(POLICE, 9, "bold"), cursor="hand2")
+        self.profil_zen_label.pack(side="left")
+        for label in (self.profil_marge_label, self.profil_zen_label):
+            label.bind("<ButtonRelease-1>", lambda _e: self.actualiser_profil(True))
         self.etat_var = tk.StringVar(value="Connexion…")
         self.etat_label = tk.Label(barre, textvariable=self.etat_var, bg=BG, fg=MUTED,
                                    font=(POLICE, 10, "bold"))
@@ -1812,6 +1828,45 @@ class SurveillanceC411:
             pass
 
     # -------------------------------------------------------------------- pollinage
+    def actualiser_profil(self, force: bool = False):
+        """Charge la marge et le Zen sans bloquer tkinter."""
+        chemin = "/profil?actualiser=1" if force else "/profil"
+        def travail():
+            try:
+                data = api_get(self.base, chemin, timeout=90)
+            except Exception as exc:
+                data = {"ok": False, "message": erreurs.court(exc)}
+            self._poser_ui(lambda: self._afficher_profil(data))
+        threading.Thread(target=travail, daemon=True).start()
+
+    def poll_profil(self):
+        # Le service met le profil en cache 5 min : ce poll ne multiplie pas
+        # les appels à C411, et un clic sur le libellé force le rafraîchissement.
+        self.actualiser_profil()
+        self.root.after(60000, self.poll_profil)
+
+    def _afficher_profil(self, data):
+        if not data or not data.get("ok"):
+            self.profil_marge_var.set("⬇ —")
+            self.profil_zen_var.set("Z —")
+            self.profil_marge_label.configure(fg=MUTED)
+            self.profil_zen_label.configure(fg=MUTED)
+            return
+        if data.get("en_cours") and data.get("marge") is None and data.get("zen") is None:
+            self.profil_marge_var.set("⬇ …")
+            self.profil_zen_var.set("Z …")
+            return
+        marge = data.get("marge")
+        zen = data.get("zen")
+        self.profil_marge_var.set(
+            "⬇ " + format_taille(marge).replace(".", ",") if marge is not None else "⬇ —")
+        self.profil_zen_var.set(
+            "Z " + f"{int(zen):,}".replace(",", " ") if zen is not None else "Z —")
+        bloque = (data.get("telechargement_autorise") is False
+                  or (marge is not None and marge <= 0))
+        self.profil_marge_label.configure(fg=DANGER if bloque else (TEAL if marge is not None else MUTED))
+        self.profil_zen_label.configure(fg="#e5b94f" if zen is not None else MUTED)
+
     def poll_etat(self):
         def travail():
             try:

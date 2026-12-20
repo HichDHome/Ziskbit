@@ -44,6 +44,14 @@ PORT = 8412
 C411_ROOT: Path | None = None
 LOG = logging.getLogger("ziskbit.c411")
 
+# Le profil C411 change lentement : on le met en cache plutôt que d'interroger
+# l'API à chaque rafraîchissement de l'interface (qui lit /status toutes les 3 s).
+PROFIL_TTL = 300
+_PROFIL_CACHE: dict | None = None
+_PROFIL_CACHE_DATE = 0.0
+_PROFIL_LOCK = threading.Lock()
+_PROFIL_EN_COURS = False
+
 
 def write_service_log(message: str) -> None:
     line = time.strftime("%Y-%m-%d %H:%M:%S") + " " + message
@@ -109,6 +117,88 @@ def write_status() -> None:
     temp = STATUS_PATH.with_suffix(".tmp")
     temp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
     temp.replace(STATUS_PATH)
+
+
+def _entier_profil(valeur):
+    try:
+        return int(valeur)
+    except (TypeError, ValueError):
+        return None
+
+
+def _profil_depuis_reponse(reponse: dict) -> dict:
+    """Extrait uniquement les compteurs publics utiles à l'interface.
+
+    La marge du site C411 est ``upload / 0,8 - download`` : le téléchargement
+    est bloqué lorsque l'upload descend sous 80 % du download. Les volumes
+    ``total`` incluent le crédit de téléchargement, comme sur le site.
+    """
+    transfer = reponse.get("transfer") or {}
+    uploaded = transfer.get("uploaded") or {}
+    downloaded = transfer.get("downloaded") or {}
+    up = _entier_profil(uploaded.get("total"))
+    down = _entier_profil(downloaded.get("total"))
+    marge = max(int(up / 0.8 - down), 0) if up is not None and down is not None else None
+    zen_brut = (reponse.get("zen") or {}).get("balance")
+    zen = zen_brut if isinstance(zen_brut, (int, float)) else _entier_profil(zen_brut)
+    return {
+        "ok": True,
+        "zen": zen,
+        "marge": marge,
+        "upload": up,
+        "download": down,
+        "ratio": up / down if up is not None and down else None,
+        "upload_credit": _entier_profil(uploaded.get("credit")),
+        "download_credit": _entier_profil(downloaded.get("credit")),
+        "telechargement_autorise": bool((reponse.get("download") or {}).get("allowed", True)),
+        "mis_a_jour": time.time(),
+    }
+
+
+def profil_payload(rafraichir: bool = False) -> dict:
+    """Profil C411 mis en cache, sans exposer les clés ni le nom du compte.
+
+    Le moteur utilise déjà la clé API Profil pour son ratio. Cet endpoint la
+    réutilise même quand la protection de ratio est désactivée (MIN_RATIO=0).
+    Une requête en cours partage le même cache pour éviter les appels simultanés.
+    """
+    global _PROFIL_CACHE, _PROFIL_CACHE_DATE, _PROFIL_EN_COURS
+    if ENGINE is None:
+        return {"ok": False, "message": "Le moteur C411 n'est pas démarré.",
+                "zen": None, "marge": None}
+    with _PROFIL_LOCK:
+        if (_PROFIL_CACHE and not rafraichir
+                and time.time() - _PROFIL_CACHE_DATE < PROFIL_TTL):
+            return dict(_PROFIL_CACHE)
+        if _PROFIL_EN_COURS:
+            if _PROFIL_CACHE:
+                return dict(_PROFIL_CACHE)
+            return {"ok": True, "en_cours": True, "zen": None, "marge": None}
+        _PROFIL_EN_COURS = True
+    try:
+        client = ENGINE.ctx["profile"]
+        client.ratio()  # charge aussi client.last_profile avec la réponse complète
+        brut = getattr(client, "last_profile", None) or {}
+        if not brut:
+            raise RuntimeError("réponse de profil vide")
+        data = _profil_depuis_reponse(brut)
+    except Exception as exc:
+        write_service_log("Profil C411 indisponible : " + str(exc)[:240])
+        with _PROFIL_LOCK:
+            if _PROFIL_CACHE:
+                # Garder les dernières valeurs connues plutôt que vider l'affichage.
+                data = dict(_PROFIL_CACHE)
+                data["cache"] = True
+                return data
+        return {"ok": False, "message": "Profil C411 indisponible.",
+                "zen": None, "marge": None}
+    finally:
+        with _PROFIL_LOCK:
+            _PROFIL_EN_COURS = False
+    with _PROFIL_LOCK:
+        _PROFIL_CACHE = data
+        _PROFIL_CACHE_DATE = time.time()
+    return dict(data)
 
 
 GROUPES_FILTRES = ("filtres", "qualite", "upload")
@@ -1783,6 +1873,10 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, dashboard_html(TOKEN), "text/html; charset=utf-8")
         elif path == "/status":
             self._json(200, snapshot())
+        elif path == "/profil":
+            params = urllib.parse.parse_qs(urlparse(self.path).query)
+            rafraichir = str(params.get("actualiser", ["0"])[0]).lower() in ("1", "true", "oui")
+            self._json(200, profil_payload(rafraichir))
         elif path == "/reglages":
             try:
                 self._json(200, reglages_payload())
