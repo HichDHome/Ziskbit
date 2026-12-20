@@ -17,6 +17,8 @@ import threading
 import time
 import tkinter as tk
 
+import geometrie_volets
+
 # Police UI choisie au lancement (Candara si disponible).
 POLICE = "Segoe UI"
 
@@ -1648,9 +1650,43 @@ class SurveillanceC411:
         self.statut_var.set(demarrer_service())
 
 
+def _maximiser_fenetre(root: tk.Tk):
+    if sys.platform == "win32":
+        try:
+            root.attributes("-zoomed", True)
+            return
+        except tk.TclError:
+            pass
+    try:
+        root.state("zoomed")
+    except tk.TclError:
+        root.geometry(f"{root.winfo_screenwidth()}x{root.winfo_screenheight()}")
+
+
 def main() -> int:
     root = tk.Tk()
     SurveillanceC411(root)
+    cle = "c411"
+    mem = geometrie_volets.lire()
+    if mem.get(cle + "_max") == "1":
+        _maximiser_fenetre(root)
+    elif not geometrie_volets.restaurer(root, cle):
+        _maximiser_fenetre(root)  # première ouverture : fenêtre maximisée
+
+    def fermer():
+        # Mémorise position + taille, et l'état maximisé, pour la prochaine
+        # ouverture (même script que les autres volets Ziskbit).
+        geometrie_volets.sauvegarder(root, cle)
+        try:
+            mem = geometrie_volets.lire()
+            mem[cle + "_max"] = "1" if root.state() == "zoomed" else "0"
+            geometrie_volets.FICHIER.write_text(
+                json.dumps(mem, ensure_ascii=False, indent=2), encoding="utf-8")
+        except Exception:
+            pass
+        root.destroy()
+
+    root.protocol("WM_DELETE_WINDOW", fermer)
     if sys.platform == "win32":
         try:
             root.attributes("-topmost", False)
