@@ -553,11 +553,12 @@ def _boucle() -> None:
                     _arret_mesures_fond.set()
                     thread_mesures = None
                 # Calage de l'affichage sur minuteur_zero : si le minuteur
-                # vient d'être lancé (quelques secondes), la première trame
+                # vient d'être lancé (moins d'une minute), la première trame
                 # affichée doit montrer 9999, pas un compte déjà entamé par
-                # le délai entre le clic et la première écriture. Un minuteur
-                # en cours (redémarrage du service) garde sa valeur réelle.
-                if minuteur_duree and 0 <= maintenant - minuteur_debut < 5:
+                # le délai entre le clic et la première écriture (ou un
+                # redémarrage rapide du service). Au-delà, on suppose un
+                # minuteur en cours et on garde sa valeur réelle.
+                if minuteur_duree and 0 <= maintenant - minuteur_debut < 60:
                     minuteur_zero = maintenant
                 else:
                     minuteur_zero = minuteur_debut
