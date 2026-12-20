@@ -577,17 +577,10 @@ def _boucle() -> None:
                                         "duree": duree})
                     valeur = None
                     if t < duree:
-                        if duree > 60:
-                            # Plus d'une minute : cycle complet 0→9999→0,
-                            # calculé sur l'horloge pour tenir la durée.
-                            demi = duree / 2
-                            if t <= demi:
-                                valeur = int(round(9999 * t / demi))
-                            else:
-                                valeur = int(round(9999 * (duree - t) / demi))
-                        else:
-                            # Une minute ou moins : compte à rebours 9999→0.
-                            valeur = int(round(9999 * max(0.0, 1 - t / duree)))
+                        # Compte à rebours 9999 → 0 sur toute la durée,
+                        # calculé sur l'horloge pour tenir la durée quelle
+                        # que soit la cadence d'écriture.
+                        valeur = int(round(9999 * max(0.0, 1 - t / duree)))
                     else:
                         # Fin : 5 clignotements (0,4 s éteint / 0,4 s allumé)
                         # + pastille « Minuteur terminé » comme les signaux MIDI.
