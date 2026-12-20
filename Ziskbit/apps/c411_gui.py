@@ -271,6 +271,9 @@ class SurveillanceC411:
         self.hauteur_ecran = root.winfo_screenheight()
         prefs = lire_prefs()
         self.etendu = bool(prefs.get("etendu", self.largeur_ecran >= 2400))
+        self.titres_par_ligne = int(prefs.get("titres_par_ligne", 8) or 8)
+        if self.titres_par_ligne not in (8, 12, 16):
+            self.titres_par_ligne = 8
 
         cfg = lire_config()
         self.base = f"http://127.0.0.1:{int(cfg.get('port') or 8412)}"
@@ -507,6 +510,13 @@ class SurveillanceC411:
                        font=(POLICE, 10, "bold"), cursor="hand2", padx=10, pady=4)
         tri.pack(side="left", padx=(14, 0))
         tri.bind("<ButtonRelease-1>", lambda _e: self._basculer_tri())
+        tk.Label(filtres, text="Par ligne", bg=BG, fg=MUTED,
+                 font=(POLICE, 9)).pack(side="left", padx=(14, 4))
+        self.combo_ligne = ttk.Combobox(filtres, state="readonly", width=4,
+                                       values=["8", "12", "16"])
+        self.combo_ligne.set(str(self.titres_par_ligne))
+        self.combo_ligne.pack(side="left")
+        self.combo_ligne.bind("<<ComboboxSelected>>", self._changer_titres_par_ligne)
         self.compte_tend_var = tk.StringVar(value="")
         tk.Label(filtres, textvariable=self.compte_tend_var, bg=BG, fg=MUTED,
                  font=(POLICE, 9)).pack(side="right")
@@ -547,10 +557,9 @@ class SurveillanceC411:
         """Calcule (taille, colonnes, pas_x) pour afficher **2 lignes
         entièrement visibles**, titres inclus, avec un peu de marge.
 
-        La hauteur disponible pilote la taille : w ≤ (H - 204) / 3 car une
-        ligne fait 1,5·w + 96 px. On augmente le nombre de colonnes si
-        nécessaire pour que les jaquettes tenant sur 2 lignes remplissent
-        la largeur, avec un espacement de 12 px entre les cartes."""
+        La hauteur disponible pilote la taille : w ≤ (H - 240) / 3 car une
+        ligne fait 1,5·w + 96 px. Le nombre de colonnes suit l'option
+        d'affichage (8, 12 ou 16 titres par ligne), avec 12 px d'espacement."""
         try:
             largeur = canvas.winfo_width()
             hauteur = canvas.winfo_height()
@@ -560,18 +569,19 @@ class SurveillanceC411:
             largeur = max(minimum * 3, int(self.largeur_fenetre * 0.6))
             hauteur = max(minimum * 4, int(self.hauteur_fenetre * 0.6))
         w_hauteur = (hauteur - 240) // 3  # garde ~40 px de marge verticale
+        # Nombre de titres par ligne choisi dans l'option d'affichage
+        # (8, 12 ou 16) ; réduit seulement si la largeur est trop juste.
+        cols = int(getattr(self, "titres_par_ligne", 8) or 8)
+        if cols not in (8, 12, 16):
+            cols = 8
+        while cols > 2 and (largeur - 12) // cols - 28 < 80:
+            cols -= 1
         if w_hauteur < 120:
             # Pas assez de hauteur pour deux lignes lisibles.
-            cols = max(2, min(8, largeur // 224))
             w = max(minimum, (largeur - 12) // cols - 28)
         else:
-            cols = max(2, min(8, largeur // 224))
-            # On ne dépasse jamais 8 colonnes : si la hauteur impose des
-            # jaquettes plus petites, on les réduit et on centre la grille.
-            for candidate in range(cols, 9):
-                if (largeur - 12) // candidate - 28 <= w_hauteur:
-                    cols = candidate
-                    break
+            # La hauteur réduit la taille des jaquettes, pas le nombre de
+            # colonnes ; la grille est centrée s'il reste de la place.
             w = max(80, min(w_hauteur, (largeur - 12) // cols - 28))
         pas_x = w + 28  # 16 px de carte + 12 px d'espacement
         return (w, int(w * 1.5)), cols, pas_x
@@ -749,6 +759,28 @@ class SurveillanceC411:
                 overlay.place_forget()
             else:
                 overlay.place(relx=0, rely=1, anchor="sw", width=w, height=haut)
+
+    def _changer_titres_par_ligne(self, _e=None):
+        """Applique l'option « titres par ligne » (8, 12 ou 16) et la mémorise."""
+        try:
+            self.titres_par_ligne = int(self.combo_ligne.get())
+        except (ValueError, tk.TclError):
+            return
+        prefs = lire_prefs()
+        prefs["titres_par_ligne"] = self.titres_par_ligne
+        ecrire_prefs(prefs)
+        if self.cartes:
+            for cle in list(self.cartes):
+                self.canvas_cartes.delete(self.cartes[cle]["window"])
+                self._oublier_survol(self.cartes[cle])
+                self.cartes[cle]["cadre"].destroy()
+            self.cartes = {}
+            self._survol_courant["tendances"] = None
+            self._afficher_cartes()
+        if self.cartes_recherche and getattr(self, "_derniers_resultats", None):
+            self._afficher_resultats(self._derniers_resultats)
+        self._positionner_cartes()
+        self._positionner_resultats()
 
     def _planifier_adaptation(self, cle: str, callback):
         """Debounce : on n'adapte la grille qu'une fois le redimensionnement
