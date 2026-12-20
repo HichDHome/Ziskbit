@@ -125,7 +125,7 @@ ITEMS_BANDEAU = (
     ("eclairage", "Éclairage", None, "eclairage"),
     ("climat", "Climat", None, "climat"),
     ("fiches", "Fiches", None, "fiches"),
-    ("minuteur", "Minuteur", "monitoring_lcd", "minuteur"),
+    ("minuteur", "Monitoring LCD", "monitoring_lcd", "minuteur"),
 )
 URL_METEO = "http://127.0.0.1:8415/meteo"
 URL_STOCKAGE = "http://127.0.0.1:8415/stockage"
@@ -2004,7 +2004,7 @@ class Panneau:
                                   fill=BG, outline=LINE)
             ids["nom"] = self.canvas.create_text(
                 x + 48, y + 16, text=nom,
-                font=("Segoe UI Semibold", 9), fill=TEXT)
+                font=("Segoe UI Semibold", 8 if cle == "minuteur" else 9), fill=TEXT)
             cibles = [ids["fond"], ids["nom"]]
             if service or carte:
                 # Bouton play/stop à la place de l'interrupteur :
