@@ -13,7 +13,7 @@ Contenu :
   - cartes : Éclairage, Climat, Caméra, Lanceur, C411 (vitesse live), MIDI
     (banque/profil, badges M-Audio et Arturia, 4 faders, 4 knobs) ;
   - Gestion réseau : 4 disques (8415/stockage, cliquables) + débit réseau ;
-  - Fiches-révision (interface.py et glossaire_gui.py) ;
+  - Fiches-révision (fiche_gui.py, interface Flet) ;
   - Minuteur de l'écran LCD du boîtier (lcd-soeyi.json + 8415/lcd).
   Les actions passent par apps/launch.py (dispatcher) via lance-silencieux.exe.
 
@@ -437,15 +437,18 @@ def attendre_affichage(h_event, courant):
 
 # --- Dessin -------------------------------------------------------------
 def arrondi(canvas, x1, y1, x2, y2, rayon, **kwargs):
-    """Rectangle arrondi sur un Canvas (polygone lissé)."""
+    """Rectangle a coins DROITS sur un Canvas. Polygone non lisse
+    (compatible avec canvas.coords pour le redimensionnement des
+    faders MIDI) ; le rayon est force a zero."""
+    kwargs["smooth"] = False
     return canvas.create_polygon(
-        *_points_arrondi(x1, y1, x2, y2, rayon), smooth=True, **kwargs)
+        *_points_arrondi(x1, y1, x2, y2, 0), **kwargs)
 
 
 def _points_arrondi(x1, y1, x2, y2, rayon):
     """Points du polygone arrondi — séparé pour pouvoir déplacer un
     polygone existant avec canvas.coords sans le recréer (faders MIDI)."""
-    rayon = max(0, min(rayon, (x2 - x1) / 2, (y2 - y1) / 2))
+    rayon = 0          # coins droits : le rayon est ignore
     return (x1 + rayon, y1, x2 - rayon, y1, x2, y1, x2, y1 + rayon,
             x2, y2 - rayon, x2, y2, x2 - rayon, y2, x1 + rayon, y2,
             x1, y2, x1, y2 - rayon, x1, y1 + rayon, x1, y1)
@@ -1847,6 +1850,76 @@ class PictosVifs:
         self._reflet(img, s, masque, alpha=20)
         return img
 
+    def px_minuteur(self, t):
+        """Sablier animé : le sable coule de la partie haute vers la basse.
+
+        t = 0..1 : le sable du haut diminue, celui du bas augmente,
+        un filet coule au goulot. Tuile bleutée assortie au minuteur.
+        """
+        s = self.TAILLE * self.SS
+        img, masque = self._tuile(s, self._couleur_tuile("#dfe6f5"))
+        d = ImageDraw.Draw(img)
+        cx = s * .5
+
+        # Dimensions du sablier
+        larg = s * .24          # demi-largeur maximale
+        haut_y = s * .16        # haut
+        milieu_y = s * .48      # goulot
+        bas_y = s * .80         # bas
+        goulot = s * .025       # demi-largeur du goulot
+        ep = max(2, s // 90)    # épaisseur du contour
+
+        contour = (70, 90, 140, 255)
+        sable = (245, 200, 90, 255)  # sable doré
+
+        def larg_a(y, y_haut, y_bas, l_haut, l_bas):
+            if y_bas == y_haut:
+                return l_haut
+            r = max(0.0, min(1.0, (y - y_haut) / (y_bas - y_haut)))
+            return l_haut + (l_bas - l_haut) * r
+
+        # Contour du sablier : deux trapèzes (verre)
+        d.polygon([(cx - larg, haut_y), (cx + larg, haut_y),
+                   (cx + goulot, milieu_y), (cx - goulot, milieu_y)],
+                  outline=contour, width=ep)
+        d.polygon([(cx - goulot, milieu_y), (cx + goulot, milieu_y),
+                   (cx + larg, bas_y), (cx - larg, bas_y)],
+                  outline=contour, width=ep)
+        # Plateaux
+        d.line([(cx - larg - s*.04, haut_y), (cx + larg + s*.04, haut_y)],
+               fill=contour, width=ep)
+        d.line([(cx - larg - s*.04, bas_y), (cx + larg + s*.04, bas_y)],
+               fill=contour, width=ep)
+
+        # Sable haut : surface qui descend quand t augmente
+        if t < 0.98:
+            surface = haut_y + ep + (milieu_y - haut_y - 2*ep) * t
+            if surface < milieu_y - ep:
+                l_surf = larg_a(surface, haut_y+ep, milieu_y-ep, larg-ep, goulot-ep)
+                d.polygon([(cx - l_surf, surface), (cx + l_surf, surface),
+                           (cx + goulot - ep, milieu_y - ep),
+                           (cx - goulot + ep, milieu_y - ep)], fill=sable)
+
+        # Sable bas : surface qui monte quand t augmente
+        if t > 0.02:
+            surface = bas_y - ep - (bas_y - milieu_y - 2*ep) * t
+            if surface > milieu_y + ep:
+                l_surf = larg_a(surface, milieu_y+ep, bas_y-ep, goulot-ep, larg-ep)
+                d.polygon([(cx - goulot + ep, milieu_y + ep),
+                           (cx + goulot - ep, milieu_y + ep),
+                           (cx + l_surf, surface), (cx - l_surf, surface)],
+                          fill=sable)
+
+        # Filet de sable au goulot (pulse)
+        if 0.02 < t < 0.98:
+            pulse = 0.5 + 0.5 * math.sin(2 * math.pi * t * 10)
+            fw = goulot * 0.5 + pulse * s * .012
+            d.rectangle([cx - fw, milieu_y - s*.02,
+                         cx + fw, milieu_y + s*.08], fill=sable)
+
+        self._reflet(img, s, masque, alpha=18)
+        return img
+
 
 class Panneau:
     def __init__(self, racine, essai_au_dessus=False):
@@ -1854,6 +1927,7 @@ class Panneau:
         self._au_dessus_temporaire = False
         self._edition_minuteur = False   # un champ HH/MM/SS a le focus clavier
         self.redemarrer = False
+        self.fermeture = False   # fermeture differee au tick (hors dispatch clic)
         self.racine = racine
         try:
             cfg = json.loads(FICHIER_CONFIG.read_text(encoding="utf-8"))
@@ -1964,7 +2038,7 @@ class Panneau:
         # Menu contextuel (clic droit)
         self.menu = tk.Menu(racine, tearoff=0)
         self.menu.add_command(label="Rafraîchir", command=self.rafraichir_tout)
-        self.menu.add_command(label="Quitter", command=racine.destroy)
+        self.menu.add_command(label="Quitter", command=self._quitter)
         self.canvas.bind("<Button-3>", self._menu)
         self.canvas.bind("<Button-1>", self._debut_deplacement)
         self.canvas.bind("<B1-Motion>", self._deplacement)
@@ -2017,8 +2091,9 @@ class Panneau:
             self._sprite_halo((63, 191, 143), 180, 4),    # turquoise
         ]
         masque = Image.new("L", (w, h), 0)
-        ImageDraw.Draw(masque).rounded_rectangle(
-            (2, 2, w - 3, h - 3), 24, fill=255)
+        # Coins a 90 degres : rectangle plein cadre, aucune zone de
+        # couleur-cle résiduelle aux coins du panneau principal.
+        ImageDraw.Draw(masque).rectangle((0, 0, w, h), fill=255)
         self._masque_arrondi = masque
         self.id_image_fond = self.canvas.create_image(0, 0, anchor="nw",
                                                       image="")
@@ -2450,14 +2525,14 @@ class Panneau:
         self._tuile(self.XR + 235, y + 18, "", TEAL, "#e4f0ee",
                     taille=40, picto="crayon",
                     action=lambda: self._lancer_python(
-                        FICHES_REVISION / "interface.py"))
+                        FICHES_REVISION / "fiche_gui.py"))
         self._tuile(self.XR + 283, y + 18, "", TEAL, "#e4f0ee",
                     taille=40, picto="liste",
                     action=lambda: self._lancer_python(
-                        FICHES_REVISION / "glossaire_gui.py"))
+                        FICHES_REVISION / "fiche_gui.py", "--vue", "encyclo"))
         self._pilule(self.XR + 71, y + 75, 130, "Ouvrir les fiches  ›",
                      TEAL, lambda: self._lancer_python(
-                         FICHES_REVISION / "interface.py"))
+                         FICHES_REVISION / "fiche_gui.py"))
 
     def _carte_minuteur(self):
         """Minuteur de l'écran LCD du boîtier : champs HH/MM/SS, boutons
@@ -2466,7 +2541,7 @@ class Panneau:
         secondes, minuteur_debut timestamp) et expose 8415/lcd."""
         x, y = self.XR, 1032
         self._carte(x, y, x + 340, y + 132)
-        self._icone_minuteur(x + 17, y + 18)
+        self._icone_animee(x + 17, y + 18, "minuteur")
         self._titre_carte(x, y, "Minuteur", "Heures · minutes · secondes")
         # Trois champs Heures / Minutes / Secondes (00 / 05 / 00 par défaut).
         # La fenêtre du panneau étant NOACTIVATE, un clic dans un champ
@@ -2884,10 +2959,10 @@ class Panneau:
         except OSError as exc:
             journaliser("Échec lancement %s : %s" % (module, exc))
 
-    def _lancer_python(self, script):
+    def _lancer_python(self, script, *args):
         journaliser("Carte : script %s" % script)
         try:
-            subprocess.Popen([sys.executable, str(script)],
+            subprocess.Popen([sys.executable, str(script), *args],
                              close_fds=True, creationflags=DETACHE)
         except OSError as exc:
             journaliser("Échec lancement %s : %s" % (script, exc))
@@ -3144,6 +3219,12 @@ class Panneau:
         except OSError:
             pass
 
+    def _quitter(self):
+        """Fermeture demandee depuis le menu : differee au tick suivant,
+        jamais dans le dispatcher d'evenements (voir _basculer_theme)."""
+        self.redemarrer = False
+        self.fermeture = True
+
     def _basculer_theme(self):
         """Bascule jour / nuit : sauvegarde le choix puis demande la
         reconstruction de la fenêtre dans le MÊME processus (pas de
@@ -3158,8 +3239,12 @@ class Panneau:
             FICHIER_CONFIG.write_text(json.dumps(cfg), encoding="utf-8")
         except OSError:
             pass
+        # AUCUN appel Tk ici : nous sommes dans le dispatcher d'evenements
+        # du clic. Détruire l'interpreter (ou meme appeler after) a cet
+        # instant corrompt le tas Tk et tue le processus (crash natif).
+        # Le flag est traite par _tick_seconde, hors dispatch.
         self.redemarrer = True
-        self.racine.destroy()
+        self.fermeture = True
 
     def _hwnd(self):
         return ctypes.windll.user32.GetParent(self.racine.winfo_id())
@@ -3217,6 +3302,10 @@ class Panneau:
 
     # --- rafraîchissement ---
     def _tick_seconde(self):
+        if self.fermeture:
+            # Hors dispatcher d'evenements : destruction sure de la fenetre.
+            self.racine.destroy()
+            return
         maintenant = datetime.now()
         self.canvas.itemconfigure(self.id_heure, text=maintenant.strftime("%H:%M"))
         # En français : la locale C de Python donnerait l'anglais.

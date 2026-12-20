@@ -28,6 +28,21 @@ from concurrent.futures import ThreadPoolExecutor
 
 import tinytuya
 
+
+def _pastille_lumiere(nom, allume):
+    """Émet une pastille de surcouche quand une lampe change d'état
+    (allumée / éteinte). Ne jamais interférer avec le contrôle de la
+    lampe : toutes les erreurs sont ignorées."""
+    try:
+        import surcouche
+        etat = "allumée" if allume else "éteinte"
+        surcouche.SURCOUCHE.afficher(
+            "💡", None, "Lumière %s %s" % (nom, etat),
+            cle_action="lumiere/%s/%s" % (nom, "on" if allume else "off"))
+    except Exception:
+        pass
+
+
 # =====================================================================
 #  CONFIGURATION
 # =====================================================================
@@ -229,10 +244,12 @@ class OpenRgbDevice:
     def turn_on(self, nowait=False):
         if self._connecter():
             self._allume = True
+            _pastille_lumiere(self.nom, True)
 
     def turn_off(self, nowait=False):
         self._allume = False
         self._appliquer(0, 0, 0)
+        _pastille_lumiere(self.nom, False)
 
     def set_brightness_percentage(self, niveau, nowait=False):
         niveau = max(0, min(100, int(niveau)))
@@ -422,10 +439,12 @@ class CloudBulbDevice:
     def turn_on(self, nowait=False):
         self._send([("switch_led", True)])
         self._allume = True
+        _pastille_lumiere(self.nom, True)
 
     def turn_off(self, nowait=False):
         self._send([("switch_led", False)])
         self._allume = False
+        _pastille_lumiere(self.nom, False)
 
     def set_brightness_percentage(self, niveau, nowait=False):
         niveau = max(0, min(100, int(niveau)))

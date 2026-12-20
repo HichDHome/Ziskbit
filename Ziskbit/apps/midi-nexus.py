@@ -1174,7 +1174,11 @@ def executer_action(entry, identifiant_appareil: str, control_id: str, dernier_b
         # sinon le pictogramme par défaut du type d'action.
         picto = str(entry.get("picto") or "").strip() or \
             surcouche.PICTOS.get(type_action, "🎛️")
-        surcouche.SURCOUCHE.afficher(picto, pourcent, titre)
+        # Clé stable de L'ACTION mappée : permet une pastille personnalisée
+        # par action précise (Dofus ≠ Chrome), pas seulement par type.
+        cle_action = "%s/%s" % (identifiant_appareil, control_id)
+        surcouche.SURCOUCHE.afficher(picto, pourcent, titre,
+                                     cle_action=cle_action)
     except Exception:
         pass
     # Action continue (gain/volume suivi de fader) : pas de notification

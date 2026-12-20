@@ -18,9 +18,6 @@ import urllib.request
 import winreg
 import ctypes
 
-import c411_control
-import erreurs
-
 CREATE_NO_WINDOW = 0x08000000
 CREATE_NEW_CONSOLE = 0x00000010
 
@@ -305,11 +302,13 @@ def action_c411():
     except Exception:
         actif = False
     if not actif:
-        try:
-            c411_control.on()
-        except Exception as exc:
-            message(erreurs.court(exc), "Ziskbit - C411")
-            return
+        ctrl = os.path.join(root, "apps", "c411-control.ps1")
+        if not os.path.isfile(ctrl):
+            ctrl = os.path.join(root, "c411-control.ps1")
+        if os.path.isfile(ctrl):
+            powershell_cache(["-NoProfile", "-ExecutionPolicy", "Bypass",
+                              "-File", ctrl, "-Action", "start"])
+            time.sleep(1.5)
     os.startfile(url)
 
 

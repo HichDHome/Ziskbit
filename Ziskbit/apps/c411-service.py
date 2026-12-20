@@ -27,7 +27,6 @@ import urllib.parse
 
 
 import migration_appdata
-import erreurs
 
 APPDATA = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData/Local"))
 CONFIG_PATH = APPDATA / "Ziskbit" / "c411-service.json"
@@ -44,14 +43,6 @@ TOKEN = ""
 PORT = 8412
 C411_ROOT: Path | None = None
 LOG = logging.getLogger("ziskbit.c411")
-
-# Le profil C411 change lentement : on le met en cache plutôt que d'interroger
-# l'API à chaque rafraîchissement de l'interface (qui lit /status toutes les 3 s).
-PROFIL_TTL = 300
-_PROFIL_CACHE: dict | None = None
-_PROFIL_CACHE_DATE = 0.0
-_PROFIL_LOCK = threading.Lock()
-_PROFIL_EN_COURS = False
 
 
 def write_service_log(message: str) -> None:
@@ -118,88 +109,6 @@ def write_status() -> None:
     temp = STATUS_PATH.with_suffix(".tmp")
     temp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
     temp.replace(STATUS_PATH)
-
-
-def _entier_profil(valeur):
-    try:
-        return int(valeur)
-    except (TypeError, ValueError):
-        return None
-
-
-def _profil_depuis_reponse(reponse: dict) -> dict:
-    """Extrait uniquement les compteurs publics utiles à l'interface.
-
-    La marge du site C411 est ``upload / 0,8 - download`` : le téléchargement
-    est bloqué lorsque l'upload descend sous 80 % du download. Les volumes
-    ``total`` incluent le crédit de téléchargement, comme sur le site.
-    """
-    transfer = reponse.get("transfer") or {}
-    uploaded = transfer.get("uploaded") or {}
-    downloaded = transfer.get("downloaded") or {}
-    up = _entier_profil(uploaded.get("total"))
-    down = _entier_profil(downloaded.get("total"))
-    marge = max(int(up / 0.8 - down), 0) if up is not None and down is not None else None
-    zen_brut = (reponse.get("zen") or {}).get("balance")
-    zen = zen_brut if isinstance(zen_brut, (int, float)) else _entier_profil(zen_brut)
-    return {
-        "ok": True,
-        "zen": zen,
-        "marge": marge,
-        "upload": up,
-        "download": down,
-        "ratio": up / down if up is not None and down else None,
-        "upload_credit": _entier_profil(uploaded.get("credit")),
-        "download_credit": _entier_profil(downloaded.get("credit")),
-        "telechargement_autorise": bool((reponse.get("download") or {}).get("allowed", True)),
-        "mis_a_jour": time.time(),
-    }
-
-
-def profil_payload(rafraichir: bool = False) -> dict:
-    """Profil C411 mis en cache, sans exposer les clés ni le nom du compte.
-
-    Le moteur utilise déjà la clé API Profil pour son ratio. Cet endpoint la
-    réutilise même quand la protection de ratio est désactivée (MIN_RATIO=0).
-    Une requête en cours partage le même cache pour éviter les appels simultanés.
-    """
-    global _PROFIL_CACHE, _PROFIL_CACHE_DATE, _PROFIL_EN_COURS
-    if ENGINE is None:
-        return {"ok": False, "message": "Le moteur C411 n'est pas démarré.",
-                "zen": None, "marge": None}
-    with _PROFIL_LOCK:
-        if (_PROFIL_CACHE and not rafraichir
-                and time.time() - _PROFIL_CACHE_DATE < PROFIL_TTL):
-            return dict(_PROFIL_CACHE)
-        if _PROFIL_EN_COURS:
-            if _PROFIL_CACHE:
-                return dict(_PROFIL_CACHE)
-            return {"ok": True, "en_cours": True, "zen": None, "marge": None}
-        _PROFIL_EN_COURS = True
-    try:
-        client = ENGINE.ctx["profile"]
-        client.ratio()  # charge aussi client.last_profile avec la réponse complète
-        brut = getattr(client, "last_profile", None) or {}
-        if not brut:
-            raise RuntimeError("réponse de profil vide")
-        data = _profil_depuis_reponse(brut)
-    except Exception as exc:
-        write_service_log("Profil C411 indisponible : " + str(exc)[:240])
-        with _PROFIL_LOCK:
-            if _PROFIL_CACHE:
-                # Garder les dernières valeurs connues plutôt que vider l'affichage.
-                data = dict(_PROFIL_CACHE)
-                data["cache"] = True
-                return data
-        return {"ok": False, "message": "Profil C411 indisponible.",
-                "zen": None, "marge": None}
-    finally:
-        with _PROFIL_LOCK:
-            _PROFIL_EN_COURS = False
-    with _PROFIL_LOCK:
-        _PROFIL_CACHE = data
-        _PROFIL_CACHE_DATE = time.time()
-    return dict(data)
 
 
 GROUPES_FILTRES = ("filtres", "qualite", "upload")
@@ -786,8 +695,33 @@ def verifier_nouveaux_telechargements() -> list[dict]:
     return nouveaux
 
 
+def _pastille_c411(nom: str, evenement: str) -> None:
+    """Émet une pastille de surcouche pour un événement C411.
+
+    evenement : "debut" (téléchargement lancé) ou "fin" (terminé).
+    Ne jamais interférer avec le service : toutes les erreurs sont ignorées.
+    """
+    try:
+        import surcouche
+        if evenement == "debut":
+            titre = "C411 : téléchargement lancé"
+            cle = "c411/telechargement/debut"
+        else:
+            titre = "C411 : téléchargement terminé"
+            cle = "c411/telechargement/fin"
+        surcouche.SURCOUCHE.afficher("⬇️", None, titre, cle_action=cle)
+    except Exception:
+        pass
+
+
+# État des progressions des torrents pour détecter les transitions.
+# hash -> progression (0.0 .. 1.0)
+_ETAT_PROGRESSIONS: dict[str, float] = {}
+
+
 def boucle_notifications_qbittorrent() -> None:
-    """Bulle Windows à chaque nouveau téléchargement qBittorrent.
+    """Bulle Windows + pastille à chaque nouveau téléchargement qBittorrent,
+    et pastille quand un téléchargement se termine.
 
     Premier passage silencieux : les torrents déjà présents au démarrage
     du service ne déclenchent pas de notification (pas de doublon après
@@ -795,6 +729,11 @@ def boucle_notifications_qbittorrent() -> None:
     """
     time.sleep(30)
     verifier_nouveaux_telechargements()  # premier tour : mémorise sans prévenir
+    # Initialise l'état des progressions sans émettre de pastille
+    resultat = torrents_payload()
+    if resultat.get("ok"):
+        for t in resultat.get("torrents", []):
+            _ETAT_PROGRESSIONS[t.get("hash", "")] = float(t.get("progression") or 0)
     write_service_log("Notifications « nouveau téléchargement » actives (qBittorrent).")
     while not STOP_EVENT.is_set():
         if STOP_EVENT.wait(INTERVALLE_NOTIFICATIONS):
@@ -807,6 +746,26 @@ def boucle_notifications_qbittorrent() -> None:
                     "Nouveau(x) téléchargement(s) qBittorrent : "
                     + "; ".join(str(t.get("nom", "")) for t in nouveaux)
                 )
+                for t in nouveaux:
+                    _pastille_c411(str(t.get("nom", "")), "debut")
+
+            # Détecte les téléchargements terminés (progression → 1.0)
+            resultat = torrents_payload()
+            if resultat.get("ok"):
+                for t in resultat.get("torrents", []):
+                    h = t.get("hash", "")
+                    prog = float(t.get("progression") or 0)
+                    avant = _ETAT_PROGRESSIONS.get(h)
+                    if avant is not None and avant < 1.0 and prog >= 1.0:
+                        _pastille_c411(str(t.get("nom", "")), "fin")
+                        write_service_log(
+                            "Téléchargement terminé : %s" % t.get("nom", ""))
+                    _ETAT_PROGRESSIONS[h] = prog
+                # Nettoie les torrents supprimés
+                hashes_actuels = {t.get("hash", "") for t in resultat.get("torrents", [])}
+                for h in list(_ETAT_PROGRESSIONS):
+                    if h not in hashes_actuels:
+                        del _ETAT_PROGRESSIONS[h]
         except Exception as exc:
             write_service_log("Notifications qBittorrent : " + str(exc))
 
@@ -853,7 +812,7 @@ def torrents_payload() -> dict:
             "surveille": tag_gere in {_normaliser(x) for x in str(t.get("tags", "")).split(",") if x.strip()},
         } for t in tri]}
     except Exception as exc:
-        return {"ok": False, "error": erreurs.court(exc, service="qbittorrent")}
+        return {"ok": False, "error": str(exc)}
 
 
 CATEGORIES_NUMEROS = {str(n) for sous in ARBRE_C411.values()
@@ -967,8 +926,7 @@ def recherche_payload(query: str, toutes_categories: bool = False, cats: str = "
         _prechauffer_affiches([str(r.get("id") or "") for r in resultats[:48]])
         return {"ok": True, "resultats": resultats}
     except Exception as exc:
-        return {"ok": False, "message": "Recherche impossible : " + erreurs.court(exc, service="c411"),
-                "resultats": []}
+        return {"ok": False, "message": f"Recherche impossible : {exc}", "resultats": []}
 
 
 # (groupe, catégories Torznab, fenêtre en heures, quota) : identifiants réels
@@ -1135,8 +1093,7 @@ def tendances_payload(limite: int = 48, masques=frozenset()) -> dict:
     try:
         tendance = _fetch_tendances(frozenset(cles))
     except Exception as exc:
-        return {"ok": False, "message": "Tendances indisponibles : " + erreurs.court(exc, service="c411"),
-                "tendances": []}
+        return {"ok": False, "message": str(exc), "tendances": []}
     now = time.time()
     with _LOCK_TENDANCES:
         _TENDANCES_MEM = (now, tendance)
@@ -1243,9 +1200,7 @@ def ajouter_recherche(result_id: str) -> dict:
                 resultat["message"] = f"{resultat.get('message', 'Ajouté')} · Rangé dans {cible}"
         return resultat
     except Exception as exc:
-        write_service_log(f"Ajout manuel refusé : {exc.__class__.__name__} "
-                          f"(code {getattr(exc, 'code', '—')})")
-        return {"ok": False, "message": "Ajout impossible : " + erreurs.court(exc, service="c411")}
+        return {"ok": False, "message": f"Ajout impossible : {exc}"}
 
 
 CACHE_DETAILS: dict[str, tuple[float, dict]] = {}
@@ -1580,7 +1535,7 @@ def details_recherche(result_id: str) -> dict:
         c411 = ENGINE.ctx["c411"]
         data = json.loads(c411._get(f"{c411.base}/api/torrents/{rid}").decode("utf-8"))
     except Exception as exc:
-        return {"ok": False, "message": "Détails indisponibles : " + erreurs.court(exc, service="c411")}
+        return {"ok": False, "message": f"Détails indisponibles : {exc}"}
     desc = str(data.get("description") or "")
     # Jeu PC : la description ne montre que des bannières Steam (header.jpg) ;
     # on préfère la vraie jaquette officielle HD en portrait.
@@ -1943,10 +1898,6 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, dashboard_html(TOKEN), "text/html; charset=utf-8")
         elif path == "/status":
             self._json(200, snapshot())
-        elif path == "/profil":
-            params = urllib.parse.parse_qs(urlparse(self.path).query)
-            rafraichir = str(params.get("actualiser", ["0"])[0]).lower() in ("1", "true", "oui")
-            self._json(200, profil_payload(rafraichir))
         elif path == "/reglages":
             try:
                 self._json(200, reglages_payload())

@@ -983,17 +983,6 @@ C411_SERVICE_LOG = os.path.join(os.environ.get('TEMP', ''),
                                 'ziskbit-c411-service.log')
 
 
-def module_c411():
-    """Charge le contrôleur commun sans dépendre du répertoire courant."""
-    if APPS not in sys.path:
-        sys.path.insert(0, APPS)
-    try:
-        import c411_control
-        return c411_control
-    except Exception as exc:
-        raise Exception("Module de contrôle C411 introuvable. Mets à jour Ziskbit.") from exc
-
-
 def lire_config_c411():
     """Get-C411Config du PS."""
     if not os.path.isfile(C411_CONFIG_PATH):
@@ -1005,26 +994,24 @@ def lire_config_c411():
         cfg = {}
     if not cfg.get('token') or not cfg.get('port'):
         raise Exception('Configuration du service C411 invalide.')
-    if str(cfg.get('token') or '').startswith('dpapi:'):
-        # Ne jamais envoyer le blob DPAPI à l'API locale.
-        cfg['token'] = module_c411().lire_config()['token']
     return cfg
 
 
 def statut_c411(cfg):
-    """GET /status local, None si le service ne répond pas."""
+    """Get-C411Status du PS : GET /status, None si le service ne répond pas."""
     try:
-        return module_c411().etat(cfg)
+        return requete_json('http://127.0.0.1:{0}/status'.format(cfg['port']),
+                            delai=2)
     except Exception:
         return None
 
 
 def action_c411(cfg, action):
-    """POST local avec le jeton déchiffré et sans proxy."""
-    if str(cfg.get('token') or '').startswith('dpapi:'):
-        cfg = dict(cfg)
-        cfg['token'] = module_c411().lire_config()['token']
-    return module_c411().action_locale(cfg, action)
+    """Invoke-C411Action du PS : POST /action/<action> avec le token."""
+    return requete_json('http://127.0.0.1:{0}/action/{1}'.format(cfg['port'], action),
+                        methode='POST',
+                        entetes={'X-Ziskbit-Token': str(cfg['token'])},
+                        delai=5)
 
 
 def demarrer_service_c411():
@@ -2362,8 +2349,9 @@ def handler_c411_reprise():
 
 def handler_c411_restart():
     try:
-        module_c411().redemarrer()
-        journaliser('Moteur C411 relancé sans redémarrer le serveur HTTP.')
+        arreter_service_c411()
+        time.sleep(2)
+        demarrer_service_c411()
     except Exception as erreur:
         erreur_c411('redémarrage', str(erreur))
 

@@ -53,6 +53,7 @@ SERVICES = {
     "midi": "midi-nexus.py",
     "camera": "camera-surveillance.py",
     "telephone": "telephone-surveillance.py",
+    "temperature": "evenements_systeme.py",
 }
 ESSAIS_MAX = 5
 DELAI_RELANCÉ = 5.0

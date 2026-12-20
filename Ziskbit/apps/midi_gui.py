@@ -23,7 +23,6 @@ from pathlib import Path
 from tkinter import ttk
 
 import erreurs
-import geometrie_volets
 import interface
 import ui_commun
 from ui_commun import RoundedPanel, PillButton, _iconer, melange
@@ -230,10 +229,6 @@ class EtatPartage:
         if fen in self.fenetres:
             self.fenetres.remove(fen)
         try:
-            geometrie_volets.sauvegarder(fen.fenetre_parametres, fen._cle_parametres)
-        except Exception:
-            pass
-        try:
             fen.fenetre_parametres.destroy()
         except Exception:
             pass
@@ -247,10 +242,6 @@ class EtatPartage:
     def fermer_tout(self):
         for fen in self.fenetres:
             self.sauvegarder_geometrie(fen)
-            try:
-                geometrie_volets.sauvegarder(fen.fenetre_parametres, fen._cle_parametres)
-            except Exception:
-                pass
             try:
                 fen.deck = midi_nexus.charger_deck()
             except Exception:
@@ -360,9 +351,8 @@ class VoletMidi:
         self.fenetre_parametres.minsize(560, 480)
         self.fenetre_parametres.withdraw()
         _iconer(self.fenetre_parametres, "ziskbit-midi.ico", "Ziskbit.MIDI")
-        self._cle_parametres = f"midi-parametres-{identifiant}"
         self.fenetre_parametres.protocol(
-            "WM_DELETE_WINDOW", self._fermer_parametres)
+            "WM_DELETE_WINDOW", self.fenetre_parametres.withdraw)
         self._construire_parametres(interface.volet_defilant(self.fenetre_parametres))
         # Construits masqués, les RoundedPanel restent à leur hauteur de
         # création : au premier mapage (et à chaque réouverture), on
@@ -393,31 +383,20 @@ class VoletMidi:
                     pass
         self.fenetre_parametres.after_idle(ajuste)
 
-    def _fermer_parametres(self):
-        """Masque la fenêtre Paramètres en mémorisant sa géométrie (script
-        geometrie_volets, comme les autres volets)."""
-        try:
-            geometrie_volets.sauvegarder(self.fenetre_parametres, self._cle_parametres)
-        except Exception:
-            pass
-        self.fenetre_parametres.withdraw()
-
     def ouvrir_parametres(self):
-        """Affiche la fenêtre Paramètres : géométrie mémorisée si elle existe,
-        sinon position automatique à côté du volet."""
+        """Affiche (et positionne) la fenêtre Paramètres à côté du volet."""
         fen = self.fenetre_parametres
         if fen.state() == "withdrawn" or not fen.winfo_ismapped():
-            if not geometrie_volets.restaurer(fen, self._cle_parametres):
-                h = min(1260, fen.winfo_screenheight() - 90)
-                fen.geometry(f"860x{h}")
-                try:
-                    x = self.root.winfo_x() + self.root.winfo_width() + 20
-                    y = max(10, self.root.winfo_y())
-                    ecran_w = fen.winfo_screenwidth()
-                    x = max(5, min(x, ecran_w - 880))
-                    fen.geometry(f"860x{h}+{x}+{y}")
-                except Exception:
-                    pass
+            h = min(1260, fen.winfo_screenheight() - 90)
+            fen.geometry(f"860x{h}")
+            try:
+                x = self.root.winfo_x() + self.root.winfo_width() + 20
+                y = max(10, self.root.winfo_y())
+                ecran_w = fen.winfo_screenwidth()
+                x = max(5, min(x, ecran_w - 880))
+                fen.geometry(f"860x{h}+{x}+{y}")
+            except Exception:
+                pass
         fen.deiconify()
         fen.lift()
         self._raffraichir_panneaux_parametres()
