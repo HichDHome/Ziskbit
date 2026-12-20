@@ -543,21 +543,41 @@ class SurveillanceC411:
         self.tri_var.set("Par date d'ajout" if self._tri == "ajout" else "Par seeders")
         self._afficher_cartes()
 
-    def _taille_grille(self, canvas, minimum: int) -> tuple[int, int]:
-        """Jaquettes grandes et responsive : 2 à 6 colonnes selon la largeur
-        réelle du canvas, recalculée à chaque redimensionnement."""
+    def _calcul_grille(self, canvas, minimum: int):
+        """Calcule (taille, colonnes, pas_x) pour afficher **2 lignes
+        entièrement visibles**, titres inclus, avec un peu de marge.
+
+        La hauteur disponible pilote la taille : w ≤ (H - 204) / 3 car une
+        ligne fait 1,5·w + 96 px. On augmente le nombre de colonnes si
+        nécessaire pour que les jaquettes tenant sur 2 lignes remplissent
+        la largeur, avec un espacement de 12 px entre les cartes."""
         try:
             largeur = canvas.winfo_width()
+            hauteur = canvas.winfo_height()
         except tk.TclError:
-            largeur = 0
-        if largeur < 50:
+            largeur = hauteur = 0
+        if largeur < 50 or hauteur < 50:
             largeur = max(minimum * 3, int(self.largeur_fenetre * 0.6))
-        cols = max(2, min(6, largeur // 340))
-        w = max(minimum, (largeur - 12) // cols - 28)
-        return w, int(w * 1.5)
+            hauteur = max(minimum * 4, int(self.hauteur_fenetre * 0.6))
+        w_hauteur = (hauteur - 204) // 3
+        if w_hauteur < 120:
+            # Pas assez de hauteur pour deux lignes lisibles.
+            cols = max(2, min(6, largeur // 340))
+            w = max(minimum, (largeur - 12) // cols - 28)
+        else:
+            cols = max(2, min(6, largeur // 340))
+            for candidate in range(cols, 13):
+                if (largeur - 12) // candidate - 28 <= w_hauteur:
+                    cols = candidate
+                    break
+            else:
+                cols = 12
+            w = max(80, min(w_hauteur, (largeur - 12) // cols - 28))
+        pas_x = w + 28  # 16 px de carte + 12 px d'espacement
+        return (w, int(w * 1.5)), cols, pas_x
 
     def _taille_affiche(self) -> tuple[int, int]:
-        return self._taille_grille(self.canvas_cartes, 180)
+        return self._calcul_grille(self.canvas_cartes, 180)[0]
 
     def _photo_jaquette(self, hash_t: str, taille):
         """Photo « plein format » : recadrée pour remplir tout le cadre
@@ -687,6 +707,13 @@ class SurveillanceC411:
         if zoom_cible > zoom_depart:
             carte["canvas"].tag_raise(carte["window"])
         def pas(i):
+            try:
+                if not carte["cadre"].winfo_exists():
+                    carte["anim"] = False
+                    return  # carte reconstruite pendant le redimensionnement
+            except tk.TclError:
+                carte["anim"] = False
+                return
             if i > etapes:
                 carte["anim"] = False
                 carte["zoom"], carte["ov"] = zoom_cible, ov_cible
@@ -770,9 +797,7 @@ class SurveillanceC411:
             return
         if largeur < 50:
             return
-        taille = self._taille_affiche()
-        pas_x = taille[0] + 28
-        cols = max(1, (largeur - 12) // pas_x)
+        taille, cols, pas_x = self._calcul_grille(self.canvas_cartes, 180)
         haut_carte = taille[1] + 96
         for i, cle in enumerate(self._ordre_cartes):
             carte = self.cartes.get(cle)
@@ -894,19 +919,17 @@ class SurveillanceC411:
         self._ordre_cartes = [cle for cle, _ in uniques]
         self._positionner_cartes()
 
-    def _charger_visibles(self, canvas, cartes: dict, ordre: list, taille: tuple[int, int]):
+    def _charger_visibles(self, canvas, cartes: dict, ordre: list, minimum: int):
         """Ne met en file que les jaquettes visibles à l'écran (+ une ligne de
         marge) : le reste charge au scroll, ce qui allège le démarrage."""
         try:
-            largeur = canvas.winfo_width()
             hauteur = canvas.winfo_height()
             haut = canvas.canvasy(0)
         except tk.TclError:
             return
-        if largeur < 50 or hauteur < 50:
+        if hauteur < 50:
             return
-        pas_x = taille[0] + 28
-        cols = max(1, (largeur - 12) // pas_x)
+        taille, cols, pas_x = self._calcul_grille(canvas, minimum)
         haut_carte = taille[1] + 96
         premiere = max(0, int(haut // haut_carte) - 1)
         derniere = int((haut + hauteur) // haut_carte) + 1
@@ -947,11 +970,11 @@ class SurveillanceC411:
         self.root.after(80, self._charger_visibles_recherche)
 
     def _charger_visibles_tendances(self):
-        self._charger_visibles(self.canvas_cartes, self.cartes, self._ordre_cartes, self._taille_affiche())
+        self._charger_visibles(self.canvas_cartes, self.cartes, self._ordre_cartes, 180)
 
     def _charger_visibles_recherche(self):
         self._charger_visibles(self.canvas_resultats, self.cartes_recherche,
-                               self._ordre_resultats, self._taille_affiche_recherche())
+                               self._ordre_resultats, 150)
 
     def _charger_vignette(self, hash_t: str, cle: str, cartes: dict | None = None, r: dict | None = None):
         """Met la jaquette en file d'attente : des workers bornés (4) la
@@ -1196,7 +1219,7 @@ class SurveillanceC411:
         return " · ".join(parts)
 
     def _taille_affiche_recherche(self) -> tuple[int, int]:
-        return self._taille_grille(self.canvas_resultats, 150)
+        return self._calcul_grille(self.canvas_resultats, 150)[0]
 
     def _positionner_resultats(self, _e=None):
         try:
@@ -1205,9 +1228,7 @@ class SurveillanceC411:
             return
         if largeur < 50:
             return
-        taille = self._taille_affiche_recherche()
-        pas_x = taille[0] + 28
-        cols = max(1, (largeur - 12) // pas_x)
+        taille, cols, pas_x = self._calcul_grille(self.canvas_resultats, 150)
         haut_carte = taille[1] + 96
         for i, rid in enumerate(self._ordre_resultats):
             carte = self.cartes_recherche.get(rid)
