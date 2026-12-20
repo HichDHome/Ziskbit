@@ -27,8 +27,7 @@ from tkinter import ttk
 
 # --- Thème sombre (local au volet : le kit partagé ui_commun ne change pas) ---
 BG = "#0e1116"        # fond de la fenêtre
-PANEL = "#161c26"     # cartes
-CARTE = "#1e2632"     # cartes d'affiches
+CARTE = "#1e2632"     # cartes d'affiches et champs de saisie
 CARTE_SURVOL = "#26303f"
 TEXT = "#e9edf5"
 MUTED = "#8a94a6"
@@ -65,52 +64,6 @@ ETATS_QBIT = {
     "checkingDL": "Vérification", "checkingUP": "Vérification",
     "moving": "Déplacement", "error": "Erreur", "missingFiles": "Fichiers manquants",
 }
-
-
-class Carte(tk.Frame):
-    """Panneau arrondi sombre (version locale de ui_commun.RoundedPanel)."""
-
-    def __init__(self, parent, fill=PANEL, pad=16, radius=18):
-        super().__init__(parent, bg=BG, bd=0, highlightthickness=0)
-        self.fill, self.pad, self.radius = fill, pad, radius
-        self.canvas = tk.Canvas(self, bg=BG, bd=0, highlightthickness=0, height=40)
-        self.canvas.pack(fill="both", expand=True)
-        self.content = tk.Frame(self.canvas, bg=fill, bd=0, highlightthickness=0)
-        self.window = self.canvas.create_window((pad, pad), anchor="nw", window=self.content)
-        self.canvas.bind("<Configure>", self._resize)
-        self.content.bind("<Configure>", self._content_resize)
-        self._background = []
-
-    def _content_resize(self, event=None):
-        hauteur = self.content.winfo_reqheight() + self.pad * 2 + 5
-        if abs(self.canvas.winfo_height() - hauteur) > 2:
-            self.canvas.configure(height=hauteur)
-        self._dessiner()
-
-    def _resize(self, event):
-        self.canvas.coords(self.window, self.pad, self.pad)
-        self.canvas.itemconfigure(self.window, width=max(1, event.width - self.pad * 2))
-        self._dessiner(event.width, event.height)
-
-    def _dessiner(self, largeur=None, hauteur=None):
-        largeur = largeur or self.canvas.winfo_width()
-        hauteur = hauteur or self.canvas.winfo_height()
-        if largeur < 3 or hauteur < 3:
-            return
-        for item in self._background:
-            self.canvas.delete(item)
-        self._background.clear()
-        ombre = self.canvas.create_polygon(
-            *points_arrondi(3, 5, largeur - 3, hauteur - 2, self.radius),
-            smooth=True, splinesteps=20, fill=OMBRE, outline="")
-        self._background.append(ombre)
-        panneau = self.canvas.create_polygon(
-            *points_arrondi(2, 1, largeur - 4, hauteur - 6, self.radius),
-            smooth=True, splinesteps=20, fill=self.fill, outline=LINE, width=1)
-        self._background.append(panneau)
-        self.canvas.tag_lower(ombre)
-        self.canvas.tag_raise(panneau, ombre)
-        self.canvas.tag_raise(self.window, panneau)
 
 
 class Bouton(tk.Canvas):
@@ -321,9 +274,9 @@ class SurveillanceC411:
                         lightcolor=CARTE, darkcolor=CARTE)
         style.map("TCombobox", fieldbackground=[("readonly", CARTE)],
                   foreground=[("readonly", TEXT)])
-        style.configure("Resultats.Treeview", background=PANEL, fieldbackground=PANEL,
+        style.configure("Resultats.Treeview", background=BG, fieldbackground=BG,
                         foreground=TEXT, rowheight=26, font=("Segoe UI", 9), borderwidth=0)
-        style.configure("Resultats.Treeview.Heading", background=PANEL, foreground=MUTED,
+        style.configure("Resultats.Treeview.Heading", background=BG, foreground=MUTED,
                         font=("Consolas", 8, "bold"), borderwidth=0)
         style.map("Resultats.Treeview", background=[("selected", "#2c3a55")],
                   foreground=[("selected", TEXT)])
@@ -335,6 +288,7 @@ class SurveillanceC411:
         else:
             largeur = 820
             hauteur = min(1040, self.hauteur_ecran - 90)
+        self.largeur_fenetre, self.hauteur_fenetre = largeur, hauteur
         x = max(0, (self.largeur_ecran - largeur) // 2)
         y = max(0, (self.hauteur_ecran - hauteur) // 2 - 20)
         self.root.minsize(460, 380)
@@ -351,6 +305,7 @@ class SurveillanceC411:
         for enfant in self.root.winfo_children():
             enfant.destroy()
         self.cartes = {}
+        self._ordre_cartes = []
         self._appliquer_taille()
 
         titre = tk.Frame(self.root, bg=BG)
@@ -362,59 +317,49 @@ class SurveillanceC411:
         Bouton(titre, "Journal", self.ouvrir_journal).pack(side="right", padx=(0, 8))
         Bouton(titre, "Tableau de bord", lambda: webbrowser.open(self.base + "/")).pack(side="right", padx=(0, 8))
 
+        # Une seule colonne, sans cadres : état → affiches (≈70 % de la fenêtre)
+        # → recherche → surveillances. Le tout défile verticalement.
         parent = interface.volet_defilant(self.root, fond=BG)
-        if self.etendu:
-            colonne_g = tk.Frame(parent, bg=BG)
-            colonne_g.pack(side="left", fill="both", expand=True)
-            colonne_d = tk.Frame(parent, bg=BG)
-            colonne_d.pack(side="left", fill="both", expand=True)
-            self._construire_etat(colonne_g)
-            self._construire_surveillances(colonne_g)
-            self._construire_telechargements(colonne_d)
-            self._construire_recherche(colonne_d)
-        else:
-            self._construire_etat(parent)
-            self._construire_telechargements(parent)
-            self._construire_surveillances(parent)
-            self._construire_recherche(parent)
+        self._construire_etat(parent)
+        self._construire_telechargements(parent)
+        self._construire_recherche(parent)
+        self._construire_surveillances(parent)
 
     def _titre_panel(self, contenu, texte: str):
-        tk.Label(contenu, text=texte, bg=PANEL, fg=MUTED,
+        tk.Label(contenu, text=texte, bg=BG, fg=MUTED,
                  font=("Consolas", 8, "bold")).pack(anchor="w")
 
     def _construire_etat(self, parent):
-        carte = Carte(parent)
-        carte.pack(fill="x", padx=24, pady=(0, 14))
-        ligne = carte.content
+        ligne = tk.Frame(parent, bg=BG)
+        ligne.pack(fill="x", padx=24, pady=(0, 4))
         self.etat_var = tk.StringVar(value="Connexion…")
         self.ratio_var = tk.StringVar(value="—")
         self.dernier_var = tk.StringVar(value="—")
         for txt, var, coul in (("ÉTAT DU MOTEUR", self.etat_var, TEAL),
                                ("RATIO C411", self.ratio_var, TEXT),
                                ("DERNIER PASSAGE", self.dernier_var, TEXT)):
-            col = tk.Frame(ligne, bg=PANEL)
+            col = tk.Frame(ligne, bg=BG)
             col.pack(side="left", expand=True, fill="x")
-            tk.Label(col, text=txt, bg=PANEL, fg=MUTED,
+            tk.Label(col, text=txt, bg=BG, fg=MUTED,
                      font=("Consolas", 8, "bold")).pack(anchor="w")
-            tk.Label(col, textvariable=var, bg=PANEL, fg=coul,
+            tk.Label(col, textvariable=var, bg=BG, fg=coul,
                      font=("Segoe UI Semibold", 14)).pack(anchor="w", pady=(2, 0))
         self.statut_var = tk.StringVar(value="")
         tk.Label(parent, textvariable=self.statut_var, bg=BG, fg=MUTED,
-                 font=("Segoe UI", 9), wraplength=640, justify="left").pack(fill="x", padx=28, pady=(0, 10))
+                 font=("Segoe UI", 9), wraplength=640, justify="left").pack(fill="x", padx=24, pady=(0, 10))
 
     # -------------------------------------------------------------- surveillances
     def _construire_surveillances(self, parent):
-        carte = Carte(parent)
-        carte.pack(fill="x", padx=24, pady=(0, 14))
-        contenu = carte.content
+        contenu = tk.Frame(parent, bg=BG)
+        contenu.pack(fill="x", padx=24, pady=(0, 18))
         self._titre_panel(contenu, "SURVEILLANCES")
         tk.Label(contenu, text="Les titres que tu attends : à chaque passage, le moteur les cherche sur C411, "
                                "télécharge la meilleure release et la range dans la catégorie qBittorrent de ton choix. "
                                "Rien d'autre n'est téléchargé.",
-                 bg=PANEL, fg=MUTED, font=("Segoe UI", 8), wraplength=620,
+                 bg=BG, fg=MUTED, font=("Segoe UI", 8), wraplength=620,
                  justify="left").pack(anchor="w", pady=(2, 8))
 
-        formulaire = tk.Frame(contenu, bg=PANEL)
+        formulaire = tk.Frame(contenu, bg=BG)
         formulaire.pack(fill="x")
         self.champ_nom = tk.Entry(formulaire, font=("Segoe UI", 10), relief="flat", bg=CARTE,
                                   fg=TEXT, insertbackground=TEXT,
@@ -433,7 +378,7 @@ class SurveillanceC411:
         self.combo_qbit.pack(side="left", padx=(6, 0))
         self._afficher_arbre()
 
-        boutons = tk.Frame(contenu, bg=PANEL)
+        boutons = tk.Frame(contenu, bg=BG)
         boutons.pack(anchor="w", pady=8)
         self.bouton_principal = Bouton(boutons, "＋ Ajouter", self.enregistrer, variant="teal")
         self.bouton_principal.pack(side="left")
@@ -442,9 +387,9 @@ class SurveillanceC411:
         Bouton(boutons, "Démarrer / relancer", self._demarrer_service).pack(side="left", padx=(8, 0))
 
         self.compte_var = tk.StringVar(value="0 / 15")
-        tk.Label(contenu, textvariable=self.compte_var, bg=PANEL, fg=MUTED,
+        tk.Label(contenu, textvariable=self.compte_var, bg=BG, fg=MUTED,
                  font=("Segoe UI", 8)).pack(anchor="w")
-        self.zone_liste = tk.Frame(contenu, bg=PANEL)
+        self.zone_liste = tk.Frame(contenu, bg=BG)
         self.zone_liste.pack(fill="both", expand=True, pady=(4, 0))
 
     def _afficher_arbre(self):
@@ -455,50 +400,79 @@ class SurveillanceC411:
             self.combo_sous.configure(values=[""] + list(self.arbre[domaine]))
 
     # -------------------------------------------------------------- téléchargements
+    def _taille_affiche(self) -> tuple[int, int]:
+        """Jaquettes grandes : au moins 10 % de la largeur de la fenêtre."""
+        largeur = max(150, int(self.largeur_fenetre * 0.10))
+        return largeur, int(largeur * 1.45)
+
+    def _hauteur_cartes(self) -> int:
+        """La section affiches recouvre environ 70 % de la hauteur de la fenêtre."""
+        return max(320, int(self.hauteur_fenetre * 0.68))
+
     def _construire_telechargements(self, parent):
-        carte = Carte(parent)
-        carte.pack(fill="both", expand=True, padx=24, pady=(0, 14))
-        contenu = carte.content
-        entete = tk.Frame(contenu, bg=PANEL)
+        bloc = tk.Frame(parent, bg=BG)
+        bloc.pack(fill="both", expand=True, padx=24, pady=(0, 18))
+        entete = tk.Frame(bloc, bg=BG)
         entete.pack(fill="x")
-        self._titre_panel(entete, "DERNIERS TÉLÉCHARGEMENTS")
+        tk.Label(entete, text="DERNIERS TÉLÉCHARGEMENTS", bg=BG, fg=MUTED,
+                 font=("Consolas", 8, "bold")).pack(side="left")
         self.compte_dl_var = tk.StringVar(value="")
-        tk.Label(entete, textvariable=self.compte_dl_var, bg=PANEL, fg=MUTED,
+        tk.Label(entete, textvariable=self.compte_dl_var, bg=BG, fg=MUTED,
                  font=("Segoe UI", 8)).pack(side="right")
 
-        cadre = tk.Frame(contenu, bg=PANEL)
+        cadre = tk.Frame(bloc, bg=BG)
         cadre.pack(fill="both", expand=True, pady=(6, 0))
-        self.canvas_cartes = tk.Canvas(cadre, bg=PANEL, highlightthickness=0, height=252)
-        barre_h = ttk.Scrollbar(cadre, orient="horizontal", command=self.canvas_cartes.xview)
-        self.canvas_cartes.configure(xscrollcommand=barre_h.set)
-        self.canvas_cartes.pack(side="top", fill="both", expand=True)
-        barre_h.pack(side="bottom", fill="x")
-        self.zone_cartes = tk.Frame(self.canvas_cartes, bg=PANEL)
+        self.canvas_cartes = tk.Canvas(cadre, bg=BG, highlightthickness=0,
+                                       height=self._hauteur_cartes())
+        barre_v = ttk.Scrollbar(cadre, orient="vertical", command=self.canvas_cartes.yview)
+        self.canvas_cartes.configure(yscrollcommand=barre_v.set)
+        self.canvas_cartes.pack(side="left", fill="both", expand=True)
+        barre_v.pack(side="right", fill="y")
+        self.zone_cartes = tk.Frame(self.canvas_cartes, bg=BG)
         self.canvas_cartes.create_window((0, 0), anchor="nw", window=self.zone_cartes)
+        self.canvas_cartes.bind("<Configure>", self._reorganiser_cartes)
         self.zone_cartes.bind("<Configure>",
                               lambda _e: self.canvas_cartes.configure(
                                   scrollregion=self.canvas_cartes.bbox("all")))
         self.vide_dl_var = tk.StringVar(value="Chargement…")
-        tk.Label(contenu, textvariable=self.vide_dl_var, bg=PANEL, fg=MUTED,
+        tk.Label(bloc, textvariable=self.vide_dl_var, bg=BG, fg=MUTED,
                  font=("Segoe UI", 9)).pack(anchor="w", pady=(4, 0))
         self.erreur_dl_var = tk.StringVar(value="")
-        tk.Label(contenu, textvariable=self.erreur_dl_var, bg=PANEL, fg=DANGER,
+        tk.Label(bloc, textvariable=self.erreur_dl_var, bg=BG, fg=DANGER,
                  font=("Segoe UI", 8), wraplength=620, justify="left").pack(fill="x", pady=(4, 0))
+
+    def _reorganiser_cartes(self, _e=None):
+        """Range les cartes en grille selon la largeur disponible."""
+        try:
+            largeur = self.canvas_cartes.winfo_width()
+        except tk.TclError:
+            return
+        if largeur < 50:
+            return
+        taille_carte = self._taille_affiche()[0] + 28
+        cols = max(1, (largeur - 12) // taille_carte)
+        for i, cle in enumerate(self._ordre_cartes):
+            carte = self.cartes.get(cle)
+            if carte is not None:
+                carte["cadre"].grid(row=i // cols, column=i % cols, padx=6, pady=6)
 
     def _nouvelle_carte(self, hash_t: str, t: dict) -> dict:
         cadre = tk.Frame(self.zone_cartes, bg=CARTE, highlightthickness=1,
                          highlightbackground=LINE)
-        cadre.pack(side="left", padx=6, pady=8)
-        image = tk.Label(cadre, bg=CARTE, fg=MUTED, text="…", width=14, height=8,
+        taille = self._taille_affiche()
+        zone_img = tk.Frame(cadre, bg=CARTE, width=taille[0], height=taille[1])
+        zone_img.pack(padx=8, pady=(8, 4))
+        zone_img.pack_propagate(False)
+        image = tk.Label(zone_img, bg=CARTE, fg=MUTED, text="affiche…",
                          font=("Segoe UI", 9))
-        image.pack(padx=8, pady=(8, 4))
+        image.place(relx=0.5, rely=0.5, anchor="center")
         titre = tk.Label(cadre, text=t.get("nom", ""), bg=CARTE, fg=TEXT,
-                         font=("Segoe UI Semibold", 9), wraplength=118, justify="left",
-                         anchor="nw", width=16, height=3)
-        titre.pack(padx=8)
+                         font=("Segoe UI Semibold", 9), wraplength=taille[0],
+                         justify="left", anchor="nw")
+        titre.pack(fill="x", padx=8)
         info = tk.Label(cadre, text="", bg=CARTE, fg=MUTED, font=("Segoe UI", 8),
-                        wraplength=118, justify="left", anchor="nw", width=16, height=4)
-        info.pack(padx=8, pady=(2, 8))
+                        wraplength=taille[0], justify="left", anchor="nw")
+        info.pack(fill="x", padx=8, pady=(2, 8))
         return {"cadre": cadre, "image": image, "titre": titre, "info": info, "photo": None}
 
     def _mettre_a_jour_cartes(self, torrents: list):
@@ -509,6 +483,7 @@ class SurveillanceC411:
             vus.add(cle)
             if cle not in self.cartes:
                 self.cartes[cle] = self._nouvelle_carte(hash_t, t)
+                self._ordre_cartes.append(cle)
             carte = self.cartes[cle]
             progression = f"{float(t.get('progression') or 0) * 100:.0f} %"
             etat = format_etat_qbit(str(t.get("etat", "")))
@@ -520,12 +495,14 @@ class SurveillanceC411:
                 photo = self.vignettes.get(hash_t)
                 if photo is not None:
                     carte["photo"] = photo
-                    carte["image"].configure(image=photo, text="", width=0, height=0)
+                    carte["image"].configure(image=photo)
                 self._charger_vignette(hash_t, cle)
         for cle in list(self.cartes):
             if cle not in vus:
                 self.cartes[cle]["cadre"].destroy()
                 del self.cartes[cle]
+                self._ordre_cartes = [c for c in self._ordre_cartes if c != cle]
+        self._reorganiser_cartes()
         self.vide_dl_var.set("" if torrents else "Aucun téléchargement : tout est rangé.")
 
     def _charger_vignette(self, hash_t: str, cle: str):
@@ -556,7 +533,7 @@ class SurveillanceC411:
             import io
             from PIL import Image, ImageTk
             image = Image.open(io.BytesIO(brut))
-            image.thumbnail((110, 158))
+            image.thumbnail(self._taille_affiche())
             photo = ImageTk.PhotoImage(image)
         except Exception:
             self.vignettes_echecs.add(hash_t)
@@ -565,20 +542,19 @@ class SurveillanceC411:
         carte = self.cartes.get(cle)
         if carte is not None:
             carte["photo"] = photo
-            carte["image"].configure(image=photo, text="", width=0, height=0)
+            carte["image"].configure(image=photo)
 
     # ------------------------------------------------------------------ recherche
     def _construire_recherche(self, parent):
-        carte = Carte(parent)
-        carte.pack(fill="x", padx=24, pady=(0, 14))
-        contenu = carte.content
+        contenu = tk.Frame(parent, bg=BG)
+        contenu.pack(fill="x", padx=24, pady=(0, 18))
         self._titre_panel(contenu, "RECHERCHE C411")
         tk.Label(contenu, text="Cherche un titre sur C411, limite-le à une catégorie, puis télécharge-le "
                                "ou transforme-le en surveillance. Clique une ligne pour la fiche.",
-                 bg=PANEL, fg=MUTED, font=("Segoe UI", 8), wraplength=620,
+                 bg=BG, fg=MUTED, font=("Segoe UI", 8), wraplength=620,
                  justify="left").pack(anchor="w", pady=(2, 8))
 
-        ligne = tk.Frame(contenu, bg=PANEL)
+        ligne = tk.Frame(contenu, bg=BG)
         ligne.pack(fill="x")
         self.combo_dom_recherche = ttk.Combobox(ligne, state="readonly", width=15)
         self.combo_dom_recherche.pack(side="left", padx=(0, 4))
@@ -595,7 +571,7 @@ class SurveillanceC411:
         self.bouton_recherche = Bouton(ligne, "Chercher", self.rechercher, variant="accent", width=96)
         self.bouton_recherche.pack(side="left", padx=(8, 0))
 
-        cadre = tk.Frame(contenu, bg=PANEL)
+        cadre = tk.Frame(contenu, bg=BG)
         cadre.pack(fill="both", expand=True, pady=(8, 0))
         colonnes = ("titre", "taille", "seeders", "freeleech", "statut")
         self.resultats = ttk.Treeview(cadre, columns=colonnes, show="headings",
@@ -612,7 +588,7 @@ class SurveillanceC411:
         self.resultats.pack(side="left", fill="both", expand=True)
         barre.pack(side="right", fill="y")
 
-        boutons = tk.Frame(contenu, bg=PANEL)
+        boutons = tk.Frame(contenu, bg=BG)
         boutons.pack(anchor="w", pady=8)
         Bouton(boutons, "⬇ Télécharger la sélection", self.telecharger_selection,
                variant="teal", width=190).pack(side="left")
@@ -620,14 +596,14 @@ class SurveillanceC411:
                width=160).pack(side="left", padx=(8, 0))
 
         self.message_recherche = tk.StringVar(value="")
-        tk.Label(contenu, textvariable=self.message_recherche, bg=PANEL, fg=MUTED,
+        tk.Label(contenu, textvariable=self.message_recherche, bg=BG, fg=MUTED,
                  font=("Segoe UI", 8), wraplength=620, justify="left").pack(fill="x")
 
-        bloc = tk.Frame(contenu, bg=PANEL)
+        bloc = tk.Frame(contenu, bg=BG)
         bloc.pack(fill="x", pady=(8, 0))
-        self.affiche_label = tk.Label(bloc, bg=PANEL, anchor="nw")
+        self.affiche_label = tk.Label(bloc, bg=BG, anchor="nw")
         self.affiche_label.pack(side="left", padx=(0, 12))
-        self.details_text = tk.Label(bloc, bg=PANEL, fg=TEXT, font=("Segoe UI", 8),
+        self.details_text = tk.Label(bloc, bg=BG, fg=TEXT, font=("Segoe UI", 8),
                                      wraplength=460, justify="left", anchor="nw")
         self.details_text.pack(side="left", fill="both", expand=True)
         self._details_photo = None
@@ -934,7 +910,7 @@ class SurveillanceC411:
 
     def _charger(self, data, erreur):
         self.zone_liste.destroy()
-        self.zone_liste = tk.Frame(self.zone_liste.master, bg=PANEL)
+        self.zone_liste = tk.Frame(self.zone_liste.master, bg=BG)
         self.zone_liste.pack(fill="both", expand=True, pady=(4, 0))
         if erreur:
             self.statut_var.set(f"Service injoignable ({erreur}) — clique « Démarrer / relancer ».")
@@ -953,12 +929,12 @@ class SurveillanceC411:
         self.compte_var.set(f"{len(self.surveillances)} / {data.get('max', 15) if data else 15}")
         if not self.surveillances:
             tk.Label(self.zone_liste, text="Aucune surveillance. Ajoute un titre ci-dessus.",
-                     bg=PANEL, fg=MUTED, font=("Segoe UI", 9)).pack(anchor="w", pady=6)
+                     bg=BG, fg=MUTED, font=("Segoe UI", 9)).pack(anchor="w", pady=6)
             return
         for i, s in enumerate(self.surveillances):
-            ligne = tk.Frame(self.zone_liste, bg=PANEL)
+            ligne = tk.Frame(self.zone_liste, bg=BG)
             ligne.pack(fill="x", pady=2)
-            tk.Label(ligne, text=s.get("nom", ""), bg=PANEL, fg=TEXT,
+            tk.Label(ligne, text=s.get("nom", ""), bg=BG, fg=TEXT,
                      font=("Segoe UI Semibold", 10)).pack(side="left")
             if s.get("categorie") or s.get("qbit"):
                 cible = str(s.get("qbit", "")).strip() or self.categories_qbit.get(s.get("categorie", ""))
