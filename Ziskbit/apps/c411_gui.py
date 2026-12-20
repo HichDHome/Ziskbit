@@ -455,11 +455,12 @@ class SurveillanceC411:
         for icône in self._icones_texte:
             if libelles:
                 icône.pack_configure(anchor="w", padx=14)
+                # width=3 d'origine tronquait les libellés : on le libère.
                 icône.configure(text=f"{icône.glyphe}  {icône.infobulle}", anchor="w",
-                                font=("Segoe UI Symbol", 12), fg=TEXT)
+                                width=24, font=("Segoe UI Symbol", 12), fg=TEXT)
             else:
                 icône.pack_configure(anchor="center", padx=0)
-                icône.configure(text=icône.glyphe, anchor="center",
+                icône.configure(text=icône.glyphe, anchor="center", width=3,
                                 font=("Segoe UI Symbol", 16),
                                 fg=ACCENT if icône.actif else MUTED)
 
@@ -645,7 +646,7 @@ class SurveillanceC411:
             # Laisse un court répit : la souris passe peut-être d'un enfant à l'autre.
             self.root.after(40, lambda: self._verifier_sortie(carte))
             return
-        self._animer_carte(carte, 1.05, 0.0)
+        self._animer_carte(carte, 1.006, 0.0)  # mouvement ÷ 8
 
     def _verifier_sortie(self, carte: dict):
         if carte.get("anim") or not carte["cadre"].winfo_exists():
@@ -673,7 +674,7 @@ class SurveillanceC411:
             f = i / etapes
             self._appliquer_carte(carte, zoom_depart + (zoom_cible - zoom_depart) * f,
                                   ov_depart + (ov_cible - ov_depart) * f)
-            self.root.after(20, lambda i=i: pas(i + 1))
+            self.root.after(28, lambda i=i: pas(i + 1))  # ralenti ×0,7
         pas(1)
 
     def _appliquer_carte(self, carte: dict, zoom: float, ov: float):
