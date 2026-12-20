@@ -267,6 +267,7 @@ class SurveillanceC411:
         self._ordre_resultats: list[str] = []
         self._rid_selection = ""
         self._file_vignettes = _queue.Queue()
+        self._images_pil: dict = {}
         self._ui_queue = _queue.Queue()
         self._vignettes_workers_started = False
         self.cartes: dict[str, dict] = {}
@@ -342,7 +343,7 @@ class SurveillanceC411:
         prefs["etendu"] = self.etendu
         ecrire_prefs(prefs)
         self._appliquer_taille()
-        self._reorganiser_cartes()
+        self._positionner_cartes()
 
     def _construire_coque(self):
         self._appliquer_taille()
@@ -426,12 +427,7 @@ class SurveillanceC411:
         self.canvas_cartes.configure(yscrollcommand=barre_v.set)
         self.canvas_cartes.pack(side="left", fill="both", expand=True)
         barre_v.pack(side="right", fill="y")
-        self.zone_cartes = tk.Frame(self.canvas_cartes, bg=BG)
-        self.canvas_cartes.create_window((0, 0), anchor="nw", window=self.zone_cartes)
-        self.canvas_cartes.bind("<Configure>", self._reorganiser_cartes)
-        self.zone_cartes.bind("<Configure>",
-                              lambda _e: self.canvas_cartes.configure(
-                                  scrollregion=self.canvas_cartes.bbox("all")))
+        self.canvas_cartes.bind("<Configure>", self._positionner_cartes)
         self.vide_dl_var = tk.StringVar(value="Chargement des tendances…")
         tk.Label(page, textvariable=self.vide_dl_var, bg=BG, fg=MUTED,
                  font=("Segoe UI", 9)).pack(anchor="w", pady=(4, 0))
@@ -455,39 +451,151 @@ class SurveillanceC411:
         largeur = max(180, int(self.largeur_fenetre * 0.13))
         return largeur, int(largeur * 1.5)
 
-    def _reorganiser_cartes(self, _e=None):
+    def _mélanger(self, de: str, vers: str, alpha: float) -> str:
+        """Interpolation de couleurs hexadécimales pour les fondus."""
+        a = tuple(int(de[i:i + 2], 16) for i in (1, 3, 5))
+        b = tuple(int(vers[i:i + 2], 16) for i in (1, 3, 5))
+        return "#%02x%02x%02x" % tuple(round(x + (y - x) * alpha) for x, y in zip(a, b))
+
+    def _tronquer(self, texte, largeur_px: int) -> str:
+        max_car = max(20, (largeur_px // 6) * 2)
+        texte = str(texte)
+        return texte if len(texte) <= max_car else texte[:max_car - 1] + "…"
+
+    def _attacher_survol(self, carte: dict, nom: str):
+        for w in (carte["cadre"], carte["zone_img"], carte["image"], carte["titre"],
+                  carte["meta"], carte["overlay"], carte["olabel"]):
+            w.bind("<Enter>", lambda _e, c=carte: self._survol(c, nom, True))
+            w.bind("<Leave>", lambda _e, c=carte: self._survol(c, nom, False))
+            w.bind("<ButtonRelease-1>",
+                   lambda _e, c=carte: self._clic_carte(c, nom))
+
+    def _clic_carte(self, carte: dict, nom: str):
+        if nom == "recherche":
+            self._selectionner_carte(carte["hash"])
+
+    def _survol(self, carte: dict, nom: str, entrant: bool):
+        if carte.get("anim"):
+            return
+        if not entrant:
+            # Laisse un court répit : la souris passe peut-être d'un enfant à l'autre.
+            self.root.after(40, lambda: self._verifier_sortie(carte))
+            return
+        self._animer_carte(carte, 1.12, 1.0)
+
+    def _verifier_sortie(self, carte: dict):
+        if carte.get("anim") or not carte["cadre"].winfo_exists():
+            return
+        try:
+            x, y = self.root.winfo_pointerxy()
+            cx, cy = carte["cadre"].winfo_rootx(), carte["cadre"].winfo_rooty()
+            if (cx <= x <= cx + carte["cadre"].winfo_width()
+                    and cy <= y <= cy + carte["cadre"].winfo_height()):
+                return  # la souris est toujours sur la carte
+        except tk.TclError:
+            return
+        self._animer_carte(carte, 1.0, 0.0)
+
+    def _animer_carte(self, carte: dict, zoom_cible: float, ov_cible: float):
+        """Zoom de la carte et apparition/disparition de l'info en douceur."""
+        carte["anim"] = True
+        zoom_depart, ov_depart = carte.get("zoom", 1.0), carte.get("ov", 0.0)
+        etapes = 8
+        if zoom_cible > zoom_depart:
+            carte["canvas"].tag_raise(carte["window"])
+        def pas(i):
+            if i > etapes:
+                carte["anim"] = False
+                carte["zoom"], carte["ov"] = zoom_cible, ov_cible
+                if ov_cible == 0.0:
+                    carte["overlay"].place_forget()
+                    carte["canvas"].tag_lower(carte["window"])
+                return
+            f = i / etapes
+            self._appliquer_carte(carte, zoom_depart + (zoom_cible - zoom_depart) * f,
+                                  ov_depart + (ov_cible - ov_depart) * f)
+            self.root.after(20, lambda i=i: pas(i + 1))
+        pas(1)
+
+    def _appliquer_carte(self, carte: dict, zoom: float, ov: float):
+        base = carte["taille"]
+        w, h = max(1, int(base[0] * zoom)), max(1, int(base[1] * zoom))
+        carte["zone_img"].configure(width=w, height=h)
+        from PIL import ImageTk
+        src = carte.get("photo_source") or self._images_pil.get(carte.get("hash"))
+        if src is not None:
+            im = src.copy()
+            im.thumbnail((w, h))
+            photo = ImageTk.PhotoImage(im)
+            carte["image"].configure(image=photo)
+            carte["photo"] = photo
+        overlay = carte.get("overlay")
+        if overlay is not None:
+            fond = self._mélanger(CARTE, "#0b1118", ov)
+            overlay.configure(bg=fond)
+            carte["olabel"].configure(bg=fond, fg=self._mélanger(CARTE, TEXT, ov))
+            haut = int(base[1] * 0.5 * ov)
+            if haut <= 0:
+                overlay.place_forget()
+            else:
+                overlay.place(relx=0, rely=1, anchor="sw", width=w, height=haut)
+
+    def _positionner_cartes(self, _e=None):
+        """Position absolue des cartes : permet le zoom au survol sans
+        déplacer les voisines (contrairement à une grille)."""
         try:
             largeur = self.canvas_cartes.winfo_width()
         except tk.TclError:
             return
         if largeur < 50:
             return
-        taille_carte = self._taille_affiche()[0] + 28
-        cols = max(1, (largeur - 12) // taille_carte)
+        taille = self._taille_affiche()
+        pas_x = taille[0] + 28
+        cols = max(1, (largeur - 12) // pas_x)
+        haut_carte = taille[1] + 96
         for i, cle in enumerate(self._ordre_cartes):
             carte = self.cartes.get(cle)
             if carte is not None:
-                carte["cadre"].grid(row=i // cols, column=i % cols, padx=6, pady=(6, 14))
+                self.canvas_cartes.coords(carte["window"], (i % cols) * pas_x + 6,
+                                          (i // cols) * haut_carte + 6)
+        lignes = (len(self._ordre_cartes) + cols - 1) // cols
+        self.canvas_cartes.configure(scrollregion=(0, 0, largeur, lignes * haut_carte + 12))
 
     def _nouvelle_carte(self, hash_t: str, t: dict) -> dict:
-        """Carte VOD : jaquette, titre et ancienneté/seeders directement sur le fond."""
-        cadre = tk.Frame(self.zone_cartes, bg=BG)
+        """Carte VOD en position absolue sur le canvas (zoom au survol)."""
         taille = self._taille_affiche()
+        cadre = tk.Frame(self.canvas_cartes, bg=BG, width=taille[0] + 16)
+        window = self.canvas_cartes.create_window((0, 0), anchor="nw", window=cadre)
         zone_img = tk.Frame(cadre, bg=CARTE, width=taille[0], height=taille[1])
         zone_img.pack(padx=8, pady=(8, 6))
         zone_img.pack_propagate(False)
         image = tk.Label(zone_img, bg=CARTE, fg=MUTED, text="affiche…",
                          font=("Segoe UI", 9))
         image.place(relx=0.5, rely=0.5, anchor="center")
-        titre = tk.Label(cadre, text=t.get("titre", ""), bg=BG, fg=TEXT,
+        overlay = tk.Frame(zone_img, bg=CARTE)
+        olabel = tk.Label(overlay, text=self._texte_overlay_tendances(t), bg=CARTE, fg=CARTE,
+                          font=("Segoe UI", 9), justify="left", anchor="nw",
+                          wraplength=taille[0] - 16)
+        olabel.pack(fill="both", expand=True, padx=8, pady=6)
+        titre = tk.Label(cadre, text=self._tronquer(t.get("titre", ""), taille[0]), bg=BG, fg=TEXT,
                          font=("Segoe UI Semibold", 10), wraplength=taille[0],
-                         justify="left", anchor="nw")
+                         justify="left", anchor="nw", height=2)
         titre.pack(fill="x", padx=8)
         meta = tk.Label(cadre, text="", bg=BG, fg=MUTED, font=("Segoe UI", 9),
-                        wraplength=taille[0], justify="left", anchor="nw")
+                        wraplength=taille[0], justify="left", anchor="nw", height=2)
         meta.pack(fill="x", padx=8, pady=(2, 0))
-        return {"cadre": cadre, "image": image, "titre": titre, "meta": meta,
-                "photo": None, "taille": taille}
+        carte = {"cadre": cadre, "window": window, "canvas": self.canvas_cartes,
+                 "zone_img": zone_img, "image": image, "titre": titre, "meta": meta,
+                 "overlay": overlay, "olabel": olabel, "photo": None, "taille": taille,
+                 "hash": hash_t, "zoom": 1.0, "ov": 0.0, "anim": False,
+                 "photo_source": self._images_pil.get(hash_t)}
+        self._attacher_survol(carte, "tendances")
+        return carte
+
+    def _texte_overlay_tendances(self, t: dict) -> str:
+        return (f"{t.get('groupe', '')} · {age_texte(t.get('ajoute'))}\n"
+                f"{format_taille(t.get('taille'))} · ▲ {t.get('seeders', 0)} seeders"
+                f" · ▼ {t.get('leechers', 0)} leechers")
 
     def _labels_categories(self) -> dict:
         return {str(n): f"{d} · {s}" for d in self.arbre for s, nums in self.arbre[d].items()
@@ -543,12 +651,13 @@ class SurveillanceC411:
                 self._charger_vignette(hash_t, cle)
         for cle in list(self.cartes):
             if cle not in vus:
+                self.canvas_cartes.delete(self.cartes[cle]["window"])
                 self.cartes[cle]["cadre"].destroy()
                 del self.cartes[cle]
                 self._ordre_cartes = [c for c in self._ordre_cartes if c != cle]
         # L'ordre d'affichage suit le filtre/tri : on réordonne la liste
         self._ordre_cartes = [str(t.get("id") or f"local-{i}") for i, t in enumerate(donnees)]
-        self._reorganiser_cartes()
+        self._positionner_cartes()
 
     def _charger_vignette(self, hash_t: str, cle: str, cartes: dict | None = None, r: dict | None = None):
         """Met la jaquette en file d'attente : des workers bornés (4) la
@@ -608,6 +717,7 @@ class SurveillanceC411:
             import io
             from PIL import Image, ImageTk
             image = Image.open(io.BytesIO(brut))
+            self._images_pil[hash_t] = image.copy()
             taille = carte.get("taille") if carte is not None else None
             image.thumbnail(taille or self._taille_affiche())
             photo = ImageTk.PhotoImage(image)
@@ -665,12 +775,7 @@ class SurveillanceC411:
         self.canvas_resultats.configure(yscrollcommand=barre.set)
         self.canvas_resultats.pack(side="left", fill="both", expand=True)
         barre.pack(side="right", fill="y")
-        self.zone_resultats = tk.Frame(self.canvas_resultats, bg=BG)
-        self.canvas_resultats.create_window((0, 0), anchor="nw", window=self.zone_resultats)
-        self.canvas_resultats.bind("<Configure>", self._reorganiser_resultats)
-        self.zone_resultats.bind("<Configure>",
-                                 lambda _e: self.canvas_resultats.configure(
-                                     scrollregion=self.canvas_resultats.bbox("all")))
+        self.canvas_resultats.bind("<Configure>", self._positionner_resultats)
 
         # Fiche (affiche + synopsis) : affichée à la sélection d'une jaquette
         self.bloc_fiche = tk.Frame(contenu, bg=BG)
@@ -738,23 +843,29 @@ class SurveillanceC411:
         largeur = max(150, int(self.largeur_fenetre * 0.11))
         return largeur, int(largeur * 1.5)
 
-    def _reorganiser_resultats(self, _e=None):
+    def _positionner_resultats(self, _e=None):
         try:
             largeur = self.canvas_resultats.winfo_width()
         except tk.TclError:
             return
         if largeur < 50:
             return
-        taille_carte = self._taille_affiche_recherche()[0] + 28
-        cols = max(1, (largeur - 12) // taille_carte)
+        taille = self._taille_affiche_recherche()
+        pas_x = taille[0] + 28
+        cols = max(1, (largeur - 12) // pas_x)
+        haut_carte = taille[1] + 96
         for i, rid in enumerate(self._ordre_resultats):
             carte = self.cartes_recherche.get(rid)
             if carte is not None:
-                carte["cadre"].grid(row=i // cols, column=i % cols, padx=6, pady=(6, 14))
+                self.canvas_resultats.coords(carte["window"], (i % cols) * pas_x + 6,
+                                             (i // cols) * haut_carte + 6)
+        lignes = (len(self._ordre_resultats) + cols - 1) // cols
+        self.canvas_resultats.configure(scrollregion=(0, 0, largeur, lignes * haut_carte + 12))
 
     def _nouvelle_carte_recherche(self, rid: str, r: dict) -> dict:
-        cadre = tk.Frame(self.zone_resultats, bg=BG)
+        cadre = tk.Frame(self.canvas_resultats, bg=BG, width=self._taille_affiche_recherche()[0] + 16)
         taille = self._taille_affiche_recherche()
+        window = self.canvas_resultats.create_window((0, 0), anchor="nw", window=cadre)
         zone_img = tk.Frame(cadre, bg=CARTE, width=taille[0], height=taille[1],
                             highlightthickness=2, highlightbackground=LINE)
         zone_img.pack(padx=8, pady=(8, 6))
@@ -762,18 +873,26 @@ class SurveillanceC411:
         image = tk.Label(zone_img, bg=CARTE, fg=MUTED, text="affiche…",
                          font=("Segoe UI", 9))
         image.place(relx=0.5, rely=0.5, anchor="center")
-        titre = tk.Label(cadre, text=r.get("titre", ""), bg=BG, fg=TEXT,
+        overlay = tk.Frame(zone_img, bg=CARTE)
+        olabel = tk.Label(overlay, text=self._meta_release(r), bg=CARTE, fg=CARTE,
+                          font=("Segoe UI", 9), justify="left", anchor="nw",
+                          wraplength=taille[0] - 16)
+        olabel.pack(fill="both", expand=True, padx=8, pady=6)
+        titre = tk.Label(cadre, text=self._tronquer(r.get("titre", ""), taille[0]), bg=BG, fg=TEXT,
                          font=("Segoe UI Semibold", 10), wraplength=taille[0],
-                         justify="left", anchor="nw")
+                         justify="left", anchor="nw", height=2)
         titre.pack(fill="x", padx=8)
         meta = tk.Label(cadre, text=self._meta_release(r), bg=BG, fg=MUTED,
                         font=("Segoe UI", 9), wraplength=taille[0],
-                        justify="left", anchor="nw")
+                        justify="left", anchor="nw", height=2)
         meta.pack(fill="x", padx=8, pady=(2, 0))
-        for w in (cadre, zone_img, image, titre, meta):
-            w.bind("<ButtonRelease-1>", lambda _e, r=rid: self._selectionner_carte(r))
-        return {"cadre": cadre, "zone_img": zone_img, "image": image, "titre": titre,
-                "meta": meta, "photo": None, "taille": taille}
+        carte = {"cadre": cadre, "window": window, "canvas": self.canvas_resultats,
+                 "zone_img": zone_img, "image": image, "titre": titre, "meta": meta,
+                 "overlay": overlay, "olabel": olabel, "photo": None, "taille": taille,
+                 "hash": rid, "zoom": 1.0, "ov": 0.0, "anim": False,
+                 "photo_source": self._images_pil.get(rid)}
+        self._attacher_survol(carte, "recherche")
+        return carte
 
     def _selectionner_carte(self, rid: str):
         self._rid_selection = rid
@@ -784,6 +903,7 @@ class SurveillanceC411:
     def _afficher_resultats(self, data):
         self.bouton_recherche.set_text("Chercher")
         for cle in list(self.cartes_recherche):
+            self.canvas_resultats.delete(self.cartes_recherche[cle]["window"])
             self.cartes_recherche[cle]["cadre"].destroy()
         self.cartes_recherche = {}
         self._ordre_resultats = []
@@ -805,7 +925,7 @@ class SurveillanceC411:
             self.cartes_recherche[rid] = self._nouvelle_carte_recherche(rid, r)
             self._ordre_resultats.append(rid)
             self._charger_vignette(rid, rid, self.cartes_recherche, r)
-        self._reorganiser_resultats()
+        self._positionner_resultats()
 
     def telecharger_selection(self):
         rid = self._rid_selection
