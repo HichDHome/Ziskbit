@@ -693,6 +693,38 @@ CATEGORIES_NUMEROS = {str(n) for sous in ARBRE_C411.values()
                       for numeros in sous.values() for n in numeros}
 
 
+def infos_release(nom: str) -> dict:
+    """Résolution et format/source lus dans un nom de release."""
+    t = str(nom or "")
+    resol = ""
+    m = re.search(r"(?i)\b(2160p|1080p|720p|480p|4k|8k|uhd)\b", t)
+    if m:
+        resol = m.group(1)
+    fmt = ""
+    m = re.search(r"(?i)\b(blu ?ray|remux|web-?dl|webrip|bdrip|dvdrip|hdlight|hdrip|pdtv|web)\b", t)
+    if m:
+        fmt = m.group(1).replace(" ", "")
+    return {"resolution": resol, "format": fmt}
+
+
+def extension_principale(fichiers) -> str:
+    """Extension du fichier le plus lourd (la vidéo principale d'un torrent)."""
+    plus_lourd = None
+    for f in fichiers or []:
+        if not isinstance(f, dict):
+            continue
+        chemin = f.get("path") or []
+        nom = chemin[-1] if isinstance(chemin, list) and chemin else str(chemin)
+        if "." not in nom:
+            continue
+        if plus_lourd is None or int(f.get("length") or 0) > int(plus_lourd.get("length") or 0):
+            plus_lourd = f
+    if plus_lourd is None:
+        return ""
+    nom = plus_lourd["path"][-1] if isinstance(plus_lourd.get("path"), list) else str(plus_lourd.get("path"))
+    return nom.rsplit(".", 1)[1].lower()
+
+
 def recherche_payload(query: str, toutes_categories: bool = False, cats: str = "") -> dict:
     """Recherche directe sur C411 via le moteur c411-autodl : catégories
     surveillées par défaut, toutes si toutes_categories, ou la catégorie
@@ -710,17 +742,20 @@ def recherche_payload(query: str, toutes_categories: bool = False, cats: str = "
         if cats:
             cfg["cats"] = cats  # copie de la config : la config du moteur n'est pas touchée
         resultats = ENGINE.exclusive(search, cfg, ENGINE.ctx, str(query)[:100], toutes)
+        for r in resultats:
+            r.update(infos_release(r.get("titre", "")))  # résolution / format pour l'affichage
         return {"ok": True, "resultats": resultats}
     except Exception as exc:
         return {"ok": False, "message": f"Recherche impossible : {exc}", "resultats": []}
 
 
-# (groupe, catégorie Torznab, fenêtre en heures, quota) : les jeux PC ont des
-# critères assouplis (30 jours, 25 titres) car l'offre y est plus rare sur 48 h.
+# (groupe, catégories Torznab, fenêtre en heures, quota) : identifiants réels
+# du tracker (films 2030, animation 2060 + séries animées 5070, séries 5000,
+# jeux PC 4050). Les jeux PC ont des critères assouplis (30 jours, 25 titres).
 GROUPES_TENDANCES = (
-    ("Films", "2000", 48, 16),
+    ("Films", "2030", 48, 16),
     ("Série TV", "5000", 48, 16),
-    ("Animation", "5060", 48, 16),
+    ("Animation", "2060,5070", 48, 16),
     ("Jeux PC", "4050", 24 * 30, 25),
 )
 FENETRE_TENDANCES_H = 48
@@ -1051,7 +1086,9 @@ def details_recherche(result_id: str) -> dict:
         texte = texte[:coupe].strip()
     if len(texte) > 900:
         texte = texte[:900].rsplit(" ", 1)[0] + "…"
-    infos = {"affiche": affiche, "synopsis": texte}
+    infos = {"affiche": affiche, "synopsis": texte,
+             "extension": extension_principale(data.get("files"))}
+    infos.update(infos_release(data.get("name") or ""))
     with _LOCK_DETAILS:
         CACHE_DETAILS[rid] = (now, infos)
     return {"ok": True, **infos}
