@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """Ziskbit Panel — widget d'en-tête posé au fond du bureau (jalon 2).
 
-Panneau tkinter autonome (760 px de large), même palette que les volets
+Panneau tkinter autonome (largeur logique de 760 px, échelle adaptative), même palette que les volets
 tkinter, posé au fond du bureau (HWND_BOTTOM, sous toutes les fenêtres),
 cliquable, sans barre des tâches ni alt-tab.
 
@@ -42,6 +42,166 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 import c411_control
 import erreurs
+
+
+# Le panneau est dessiné dans un repère logique de 760 px de large. Cette
+# couche le convertit en pixels affichés sans casser les coordonnées utilisées
+# par les animations et les interactions MIDI.
+ECHELLE_DEFAUT = 1.08
+
+
+def _photo_image(img):
+    """Crée une PhotoImage en conservant son image PIL d'origine."""
+    photo = ImageTk.PhotoImage(img)
+    photo._ziskbit_pil = img
+    return photo
+
+
+def _source_pil(image):
+    """Retrouve la source PIL, y compris pour une PhotoImage Tk de repli."""
+    img = getattr(image, "_ziskbit_pil", None)
+    if img is not None or not isinstance(image, tk.PhotoImage):
+        return img
+    try:
+        largeur, hauteur = image.width(), image.height()
+        pixels = []
+        for y in range(hauteur):
+            for x in range(largeur):
+                couleur = image.get(x, y)[:3]
+                alpha = 0 if image.transparency_get(x, y) else 255
+                pixels.append(couleur + (alpha,))
+        img = Image.new("RGBA", (largeur, hauteur))
+        img.putdata(pixels)
+        image._ziskbit_pil = img
+    except (tk.TclError, TypeError, ValueError):
+        return None
+    return img
+
+
+def _police_a_echelle(police, echelle):
+    """Agrandit la taille d'une police Tk sans changer sa famille."""
+    if not isinstance(police, (tuple, list)) or len(police) < 2:
+        return police
+    try:
+        taille = float(police[1])
+    except (TypeError, ValueError):
+        return police
+    resultat = list(police)
+    resultat[1] = max(1, int(round(taille * echelle)))
+    return tuple(resultat)
+
+
+class _CanvasEchelle:
+    """Canvas Tk qui conserve un repère logique et applique une échelle unique.
+
+    Tk ne redimensionne ni les images ni les polices avec ``Canvas.scale``.
+    Cette couche les convertit donc explicitement, tout en déléguant les tags,
+    les événements et les mises à jour normales du canvas.
+    """
+
+    def __init__(self, canvas, echelle):
+        self._canvas = canvas
+        self.echelle = float(echelle)
+        self._images = {}       # item -> PhotoImage agrandie (anti-GC)
+
+    def __getattr__(self, nom):
+        attribut = getattr(self._canvas, nom)
+        if nom.startswith("create_"):
+            return lambda *args, **kw: self._creer(
+                attribut, nom, args, kw)
+        return attribut
+
+    def _coordonnees(self, args):
+        return tuple(
+            valeur * self.echelle
+            if isinstance(valeur, (int, float)) and not isinstance(valeur, bool)
+            else valeur
+            for valeur in args
+        )
+
+    def _options(self, options):
+        options = dict(options)
+        if "font" in options:
+            options["font"] = _police_a_echelle(
+                options["font"], self.echelle)
+        if "width" in options and isinstance(
+                options["width"], (int, float)):
+            options["width"] = max(
+                0.1, options["width"] * self.echelle)
+        return options
+
+    def _image_a_echelle(self, image):
+        if not image or abs(self.echelle - 1.0) < 0.001:
+            return image
+        img = _source_pil(image)
+        if img is None:
+            return image
+        taille = (max(1, int(round(img.width * self.echelle))),
+                  max(1, int(round(img.height * self.echelle))))
+        return _photo_image(img.resize(taille, Image.LANCZOS))
+
+    def _creer(self, methode, nom, args, kw):
+        args = self._coordonnees(args)
+        kw = self._options(kw)
+        if nom == "create_image" and "image" in kw:
+            kw["image"] = self._image_a_echelle(kw["image"])
+        identifiant = methode(*args, **kw)
+        if nom == "create_image" and isinstance(identifiant, int):
+            self._images[identifiant] = kw.get("image", "")
+        return identifiant
+
+    def itemconfigure(self, tagOrId, cnf=None, **kw):
+        if cnf is not None and not isinstance(cnf, dict):
+            return self._canvas.itemconfigure(tagOrId, cnf, **kw)
+        options = dict(cnf or {})
+        options.update(kw)
+        options = self._options(options)
+        if "image" in options:
+            options["image"] = self._image_a_echelle(options["image"])
+            if isinstance(tagOrId, int):
+                self._images[tagOrId] = options["image"]
+        return self._canvas.itemconfigure(tagOrId, options)
+
+    itemconfig = itemconfigure
+
+    def configure(self, cnf=None, **kw):
+        if cnf is not None and not isinstance(cnf, dict):
+            return self._canvas.configure(cnf, **kw)
+        options = dict(cnf or {})
+        options.update(kw)
+        for cle in ("width", "height"):
+            if cle in options and isinstance(options[cle], (int, float)):
+                options[cle] = max(1, int(round(
+                    options[cle] * self.echelle)))
+        return self._canvas.configure(options)
+
+    config = configure
+
+    def coords(self, tagOrId, *args):
+        if not args:
+            return self._canvas.coords(tagOrId)
+        if len(args) == 1 and isinstance(args[0], (tuple, list)):
+            args = tuple(args[0])
+        return self._canvas.coords(
+            tagOrId, *self._coordonnees(args))
+
+    def move(self, tagOrId, dx, dy):
+        return self._canvas.move(
+            tagOrId, dx * self.echelle, dy * self.echelle)
+
+    def delete(self, tagOrId):
+        if isinstance(tagOrId, int):
+            identifiants = [tagOrId]
+        else:
+            try:
+                identifiants = self._canvas.find_withtag(tagOrId)
+            except tk.TclError:
+                identifiants = []
+        resultat = self._canvas.delete(tagOrId)
+        for identifiant in identifiants:
+            self._images.pop(identifiant, None)
+        return resultat
+
 
 # --- Palette : identique aux volets (configuration_gui.py) --------------
 BG = "#eff1f7"
@@ -94,7 +254,7 @@ def _appliquer_theme(nom):
 
 
 LARGEUR = 760
-HAUTEUR = 1306
+HAUTEUR = 1278
 
 DOSSIER_CONFIG = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "Ziskbit"
 FICHIER_CONFIG = DOSSIER_CONFIG / "ziskbit-panel.json"
@@ -253,6 +413,49 @@ def _get_texte(url, timeout=2):
     except UnicodeDecodeError:
         # Certains services (C411) renvoient du cp1252 : « — », « é »...
         return donnees.decode("cp1252", errors="replace")
+
+
+class _PointWindows(ctypes.Structure):
+    _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]
+
+
+class _RectWindows(ctypes.Structure):
+    _fields_ = [(nom, ctypes.c_long) for nom in
+                ("left", "top", "right", "bottom")]
+
+
+class _MonitorInfoWindows(ctypes.Structure):
+    _fields_ = [("cbSize", ctypes.c_ulong),
+                ("rcMonitor", _RectWindows),
+                ("rcWork", _RectWindows),
+                ("dwFlags", ctypes.c_ulong)]
+
+
+def _zone_ecran(x, y, racine=None):
+    """Zone utile du moniteur courant, barre des tâches exclue."""
+    try:
+        user32 = ctypes.windll.user32
+        user32.MonitorFromPoint.argtypes = [_PointWindows, ctypes.c_ulong]
+        user32.MonitorFromPoint.restype = ctypes.c_void_p
+        user32.GetMonitorInfoW.argtypes = [
+            ctypes.c_void_p, ctypes.POINTER(_MonitorInfoWindows)]
+        user32.GetMonitorInfoW.restype = ctypes.c_int
+        moniteur = user32.MonitorFromPoint(_PointWindows(x, y), 2)
+        info = _MonitorInfoWindows()
+        info.cbSize = ctypes.sizeof(info)
+        if not moniteur or not user32.GetMonitorInfoW(
+                moniteur, ctypes.byref(info)):
+            raise OSError("moniteur introuvable")
+        zone = info.rcWork
+        return zone.left, zone.top, zone.right, zone.bottom
+    except Exception:
+        if racine is not None:
+            try:
+                return (0, 0, racine.winfo_screenwidth(),
+                        racine.winfo_screenheight())
+            except tk.TclError:
+                pass
+        return None
 
 
 # --- État partagé (thread de mesures -> interface) ----------------------
@@ -530,7 +733,7 @@ class Jauge:
                 dessin.arc(boite, a0, a1, fill=c + (255,),
                            width=self.LARGEUR_TRAIT * ech)
         img = img.resize((self.cote, self.cote), Image.LANCZOS)
-        self.derniere_image = ImageTk.PhotoImage(img)
+        self.derniere_image = _photo_image(img)
         self.canvas.itemconfigure(self.id_anneau, image=self.derniere_image)
 
     def mettre(self, valeur, sous_texte=None):
@@ -1952,6 +2155,8 @@ class Panneau:
             cfg = {}
         self.theme = cfg.get("theme", "nuit")   # mode nuit par défaut
         self.cartes_visibles = self._normaliser_cartes(cfg.get("cartes"))
+        self.echelle = self._calculer_echelle(racine, cfg)
+        self.largeur = max(1, int(round(LARGEUR * self.echelle)))
         _appliquer_theme(self.theme)
         racine.overrideredirect(True)
         racine.configure(bg=TRANSPARENCE)
@@ -1962,8 +2167,11 @@ class Panneau:
         racine.attributes("-topmost", False)
 
         self._hauteur_courante = HAUTEUR
-        self.canvas = tk.Canvas(racine, width=LARGEUR, height=self._hauteur_courante,
-                                bg=TRANSPARENCE, highlightthickness=0)
+        canvas = tk.Canvas(
+            racine, width=LARGEUR, height=self._hauteur_courante,
+            bg=TRANSPARENCE, highlightthickness=0)
+        self.canvas = _CanvasEchelle(canvas, self.echelle)
+        self.canvas.configure(width=LARGEUR, height=self._hauteur_courante)
         self.canvas.pack()
 
         self._fond_degrade()
@@ -2209,7 +2417,7 @@ class Panneau:
         grand = img.resize((w, h), Image.BICUBIC)
         fond = Image.new("RGBA", (w, h), (1, 2, 3, 255))  # couleur-clé opaque
         fond.paste(grand, (0, 0), self._masque_arrondi)
-        self._image_fond = ImageTk.PhotoImage(fond)   # référence anti-GC
+        self._image_fond = _photo_image(fond)   # référence anti-GC
         self.canvas.itemconfigure(self.id_image_fond, image=self._image_fond)
 
     def _animer_halos(self):
@@ -2289,7 +2497,12 @@ class Panneau:
         "camera": 20, "c411": 20, "midi": 20,
         "lanceur": 20, "stockage": 20, "fiches": 20, "minuteur": 20,
     }
-    MARGE_BAS = 76             # place pour la note de version
+    MARGE_BAS = 48             # place pour la note de version
+
+    def _hauteur_carte(self, nom):
+        """Hauteur logique courante, y compris l'alignement des colonnes."""
+        hauteurs = getattr(self, "_hauteurs_cartes", self.CARTE_HAUTEUR)
+        return hauteurs.get(nom, self.CARTE_HAUTEUR[nom])
 
     def _cible(self, ids, commande):
         """Rend des éléments canvas cliquables (curseur main, clic)."""
@@ -2307,7 +2520,7 @@ class Panneau:
         place du glyphe texte."""
         if picto:
             img = self.pictos_animee.statique(picto, coul_glyph, fond)
-            photo = ImageTk.PhotoImage(img)
+            photo = _photo_image(img)
             if not hasattr(self, "_icones_pil"):
                 self._icones_pil = []
             self._icones_pil.append(photo)
@@ -2405,7 +2618,7 @@ class Panneau:
 
             def appliquer():
                 self.pictos_frames[nom] = tuple(
-                    ImageTk.PhotoImage(img) for img in images)
+                    _photo_image(img) for img in images)
 
             self.racine.after(0, appliquer)
 
@@ -2511,19 +2724,48 @@ class Panneau:
             journaliser("Reconstruction des cartes impossible : %s" % exc)
             journaliser(traceback.format_exc())
 
+    def _calculer_echelle(self, racine, cfg):
+        """Choisit un agrandissement lisible sans déborder du moniteur."""
+        try:
+            demande = float(cfg.get("echelle", ECHELLE_DEFAUT))
+        except (TypeError, ValueError):
+            demande = ECHELLE_DEFAUT
+        demande = max(0.65, min(1.25, demande))
+        try:
+            x = int(cfg.get("x", 3519))
+            y = int(cfg.get("y", 60))
+        except (TypeError, ValueError):
+            x, y = 3519, 60
+        zone = _zone_ecran(x, y, racine)
+        if zone:
+            gauche, haut, droite, bas = zone
+            disponible_largeur = max(320, droite - gauche - 24)
+            disponible_hauteur = max(380, bas - haut - 16)
+            demande = min(
+                demande, disponible_largeur / LARGEUR,
+                disponible_hauteur / HAUTEUR)
+        return max(0.65, demande)
+
     def _appliquer_hauteur(self, hauteur):
         """Adapte le canvas, le fond et la fenêtre à la hauteur des cartes."""
         hauteur = max(380, int(hauteur))
+        hauteur_ecran = max(1, int(round(hauteur * self.echelle)))
         changee = hauteur != self._hauteur_courante
         self._hauteur_courante = hauteur
         if changee:
             self.canvas.configure(height=hauteur)
             self._fond_degrade()
         if hasattr(self, "x"):
-            self.y = max(0, min(
-                self.y, self.racine.winfo_screenheight() - hauteur - 48))
+            zone = _zone_ecran(self.x, self.y, self.racine)
+            if zone:
+                gauche, haut, droite, bas = zone
+                self.x = max(gauche, min(self.x, droite - self.largeur))
+                self.y = max(haut, min(self.y, bas - hauteur_ecran))
+            else:
+                self.y = max(0, min(
+                    self.y, self.racine.winfo_screenheight() - hauteur_ecran))
             self.racine.geometry("%dx%d+%d+%d" % (
-                LARGEUR, hauteur, self.x, self.y))
+                self.largeur, hauteur_ecran, self.x, self.y))
 
     def _construire_grille(self):
         # Les éléments des disques sont recréés par _maj_disques et ne
@@ -2553,6 +2795,8 @@ class Panneau:
         services, services_valides, c411_state = self._lire_etat_grille()
         positions = {}
         bas_colonnes = {}
+        dernieres_cartes = {}
+        hauteurs = dict(self.CARTE_HAUTEUR)
         for colonne, noms in (("gauche", self.COLONNE_GAUCHE),
                               ("droite", self.COLONNE_DROITE)):
             y = self.Y1
@@ -2565,10 +2809,24 @@ class Panneau:
                     y += self.CARTE_ECART.get(nom, 20)
                 x = self.XL if colonne == "gauche" else self.XR
                 positions[nom] = (x, y)
-                y += self.CARTE_HAUTEUR[nom]
+                y += hauteurs[nom]
                 precedent = True
+                dernieres_cartes[colonne] = nom
             bas_colonnes[colonne] = y
 
+        # Les deux colonnes ont des cartes de hauteurs différentes. On étire
+        # la dernière carte de la colonne la plus courte plutôt que d'augmenter
+        # les écarts : les intervalles restent donc uniformes à 20 px. Dans la
+        # configuration courante, c'est la carte MIDI qui absorbe l'écart.
+        bas_cible = max(bas_colonnes.values())
+        for colonne in ("gauche", "droite"):
+            if bas_colonnes[colonne] < bas_cible:
+                nom = dernieres_cartes.get(colonne)
+                if nom:
+                    hauteurs[nom] += bas_cible - bas_colonnes[colonne]
+                    bas_colonnes[colonne] = bas_cible
+
+        self._hauteurs_cartes = hauteurs
         self._positions_cartes = positions
         self._hauteur_grille = max(bas_colonnes.values())
         self._appliquer_hauteur(self._hauteur_grille + self.MARGE_BAS)
@@ -2612,7 +2870,8 @@ class Panneau:
 
     def _carte_eclairage(self):
         y = self.Y1
-        self._carte(self.XL, y, self.XL + 340, y + 132)
+        self._carte(self.XL, y, self.XL + 340,
+                    y + self._hauteur_carte("eclairage"))
         self._icone_animee(self.XL + 17, y + 18, "eclairage")
         self._titre_carte(self.XL, y, "Éclairage",
                           "Lampes, pièces, couleurs et scènes")
@@ -2621,7 +2880,8 @@ class Panneau:
 
     def _carte_climat(self):
         y = self.Y1
-        self._carte(self.XR, y, self.XR + 340, y + 132)
+        self._carte(self.XR, y, self.XR + 340,
+                    y + self._hauteur_carte("climat"))
         self._icone_animee(self.XR + 17, y + 18, "climat")
         self._titre_carte(self.XR, y, "Climatisation",
                           "Splits Daikin et programmes ONECTA")
@@ -2630,7 +2890,8 @@ class Panneau:
 
     def _carte_camera(self):
         y = self.Y1 + 152
-        self._carte(self.XL, y, self.XL + 340, y + 132)
+        self._carte(self.XL, y, self.XL + 340,
+                    y + self._hauteur_carte("camera"))
         self._icone_animee(self.XL + 17, y + 18, "camera")
         self._titre_carte(self.XL, y, "Caméra IP",
                           "Flux local sécurisé, lecture VLC")
@@ -2639,7 +2900,8 @@ class Panneau:
 
     def _carte_lanceur(self):
         y = self.Y1 + 152
-        self._carte(self.XR, y, self.XR + 340, y + 132)
+        self._carte(self.XR, y, self.XR + 340,
+                    y + self._hauteur_carte("lanceur"))
         self._icone_animee(self.XR + 17, y + 18, "lanceur")
         self._titre_carte(self.XR, y, "Lanceur",
                           "Disquettes, NFC, QR code et générateur")
@@ -2652,7 +2914,8 @@ class Panneau:
 
     def _carte_c411(self):
         y = self.Y1 + 304
-        self._carte(self.XL, y, self.XL + 340, y + 148)
+        self._carte(self.XL, y, self.XL + 340,
+                    y + self._hauteur_carte("c411"))
         self._icone_animee(self.XL + 17, y + 18, "c411")
         self._titre_carte(self.XL, y, "Surveillance C411",
                           "qBittorrent, ratio, filtres et favoris")
@@ -2675,7 +2938,12 @@ class Panneau:
     def _carte_midi(self):
         y = self.Y1 + 468
         x = self.XL
-        self._carte(x, y, x + 340, y + 320)
+        hauteur = self._hauteur_carte("midi")
+        # Si la carte est étirée pour aligner les colonnes, on centre le
+        # panneau photo et tous ses contrôles dans l'espace vertical gagné.
+        decalage = max(
+            0.0, (hauteur - self.CARTE_HAUTEUR["midi"]) / 2.0)
+        self._carte(x, y, x + 340, y + hauteur)
         # Interface photoréaliste plein cadre : le panneau M-Audio occupe
         # la carte de haut en bas — knobs, faders, boutons.
         self.id_fond_midi = None
@@ -2685,7 +2953,7 @@ class Panneau:
             _fond = None
         if _fond is not None:
             self.id_fond_midi = self.canvas.create_image(
-                x + 170, y + 183,
+                x + 170, y + 183 + decalage,
                 image=self._image_fond_midi(False))
         self._icone_animee(x + 17, y + 18, "midi")
         self._titre_carte(x, y, "MIDI")
@@ -2694,7 +2962,7 @@ class Panneau:
         # Faders 1 à 4, verticaux, calés sur les fentes du panneau photo
         for i in range(4):
             tx = x + (86, 142, 199, 256)[i]
-            top = y + 140
+            top = y + 140 + decalage
             id_fond = arrondi(self.canvas, tx - 4, top, tx + 4, top + 113,
                               4, fill=BARRE_FOND, outline="")
             self.canvas.itemconfigure(id_fond, state="hidden")
@@ -2702,10 +2970,10 @@ class Panneau:
                               top + 113, 3, fill=VIOLET, outline="")
             self.canvas.itemconfigure(id_fill, state="hidden")
             id_nom = self.canvas.create_text(
-                tx, y + 265, text="",
+                tx, y + 265 + decalage, text="",
                 font=("Segoe UI", 7, "bold"), fill="#33363e")
             id_pct = self.canvas.create_text(
-                tx, y + 130, text="",
+                tx, y + 130 + decalage, text="",
                 font=("Segoe UI", 7, "bold"), fill="#33363e")
             self.faders.append({"fond": id_fond, "fill": id_fill,
                                 "nom": id_nom, "pct": id_pct,
@@ -2714,9 +2982,11 @@ class Panneau:
         # Knobs 1 à 4 : anneaux violets centrés sur les knobs du panneau photo
         for i in range(4):
             kx = x + (86, 143, 200, 258)[i]
-            id_img = self.canvas.create_image(kx, y + 93, image="")
+            id_img = self.canvas.create_image(
+                kx, y + 93 + decalage, image="")
             id_nom = self.canvas.create_text(
-                kx, y + 120, text="", font=("Segoe UI", 7, "bold"), fill="#33363e")
+                kx, y + 120 + decalage, text="",
+                font=("Segoe UI", 7, "bold"), fill="#33363e")
             self.knobs.append({"img": id_img, "nom": id_nom,
                                "val": None, "image": None})
         # Boutons 1 à 4 de la photo : voile violet si le bouton mappé
@@ -2725,16 +2995,17 @@ class Panneau:
         self.boutons_midi_map = []
         for i in range(4):
             bx = x + (86, 142, 199, 256)[i]
-            id_btn = arrondi(self.canvas, bx - 12, y + 278, bx + 12, y + 297,
+            id_btn = arrondi(self.canvas, bx - 12, y + 278 + decalage,
+                             bx + 12, y + 297 + decalage,
                              4, fill=VIOLET, outline="")
             self.canvas.itemconfigure(id_btn, state="hidden")
             self.boutons_midi.append(id_btn)
             id_map = self.canvas.create_text(
-                bx, y + 308, text="",
+                bx, y + 308 + decalage, text="",
                 font=("Segoe UI", 7, "bold"), fill="#33363e")
             self.boutons_midi_map.append(id_map)
         self.id_midi_vide = self.canvas.create_text(
-            x + 170, y + 200, anchor="center",
+            x + 170, y + 200 + decalage, anchor="center",
             text="Aucun fader ni knob assigné — MIDI Learn dans le volet MIDI",
             font=("Segoe UI", 9), fill=MUTED, state="hidden",
             width=300, justify="center")
@@ -2748,7 +3019,7 @@ class Panneau:
             img = self.pictos_animee.fond_appareil(actif)
             if img is None:
                 return None
-            self._tk_fonds_midi[actif] = ImageTk.PhotoImage(img)
+            self._tk_fonds_midi[actif] = _photo_image(img)
         return self._tk_fonds_midi[actif]
 
     def _badge_appareil(self, x, y, appareil, picto="tfp"):
@@ -2781,13 +3052,14 @@ class Panneau:
                 encre = "#9b59b6" if actif else "#6a7080"
                 fond = "#f0eefa" if actif else "#edeff4"
                 img = self.pictos_animee.statique(picto, encre, fond)
-            self._imgs_badges[cle] = ImageTk.PhotoImage(img)
+            self._imgs_badges[cle] = _photo_image(img)
         return self._imgs_badges[cle]
 
     def _carte_stockage(self):
         y = self.Y1 + 304
         x = self.XR
-        ids_carte = [self._carte(x, y, x + 340, y + 258)]
+        ids_carte = [self._carte(
+            x, y, x + 340, y + self._hauteur_carte("stockage"))]
         self._icone_animee(x + 17, y + 18, "reseau")
         self._titre_carte(x, y, "Gestion réseau", "Disques réseau et locaux")
         self._icone_telephone(x + 235, y + 18,
@@ -2803,7 +3075,8 @@ class Panneau:
 
     def _carte_fiches(self):
         y = self.Y1 + 582
-        self._carte(self.XR, y, self.XR + 340, y + 132)
+        self._carte(self.XR, y, self.XR + 340,
+                    y + self._hauteur_carte("fiches"))
         self._icone_animee(self.XR + 17, y + 18, "fiches")
         self._titre_carte(self.XR, y, "Fiches-révision",
                           "Wikipédia — fiches de révision")
@@ -2825,20 +3098,23 @@ class Panneau:
         %LOCALAPPDATA%\\Ziskbit\\lcd-soeyi.json (clés minuteur_duree en
         secondes, minuteur_debut timestamp) et expose 8417/lcd."""
         x, y = self.XR, self.Y1 + self.CARTE_OFFSET["minuteur"]
-        self._carte(x, y, x + 340, y + 132)
+        self._carte(x, y, x + 340,
+                    y + self._hauteur_carte("minuteur"))
         self._icone_animee(x + 17, y + 18, "minuteur")
         self._titre_carte(x, y, "Minuteur", "Heures · minutes · secondes")
         # Trois champs Heures / Minutes / Secondes (00 / 05 / 00 par défaut).
         # La fenêtre du panneau étant NOACTIVATE, un clic dans un champ
         # lui rend temporairement le focus clavier (voir _minuteur_edition_debut).
         self.entrees_minuteur = []
+        taille_entree = max(1, int(round(10 * self.echelle)))
+        bord_entree = max(1, int(round(self.echelle)))
         for defaut, cx in (("00", x + 89), ("05", x + 139), ("00", x + 189)):
             entree = tk.Entry(
-                self.canvas, width=3, justify="center",
-                font=("Segoe UI", 10), relief="flat",
+                self.canvas._canvas, width=3, justify="center",
+                font=("Segoe UI", taille_entree), relief="flat",
                 bg=PANEL, fg=TEXT, insertbackground=TEXT,
                 selectbackground=ACCENT, selectforeground="#ffffff",
-                highlightthickness=1, highlightbackground=LINE,
+                highlightthickness=bord_entree, highlightbackground=LINE,
                 highlightcolor=ACCENT)
             entree.insert(0, defaut)
             entree.bind("<Button-1>",
@@ -2965,7 +3241,7 @@ class Panneau:
         d.rounded_rectangle((0, 0, cote - 1, cote - 1), int(cote * .32),
                             fill=fond_t)
         dessinateur(img, d, cote, self.ENCRE, fond_t)
-        photo = ImageTk.PhotoImage(img.resize((taille, taille), Image.LANCZOS))
+        photo = _photo_image(img.resize((taille, taille), Image.LANCZOS))
         if not hasattr(self, "_icones_pil"):
             self._icones_pil = []
         self._icones_pil.append(photo)   # anti-GC
@@ -3391,7 +3667,7 @@ class Panneau:
         if frac > 0:
             dessin.arc(boite, 130, 130 + max(1.0, 280 * frac),
                        fill=couleur, width=trait * ech)
-        return ImageTk.PhotoImage(img.resize((taille, taille), Image.LANCZOS))
+        return _photo_image(img.resize((taille, taille), Image.LANCZOS))
 
     def _tick_midi_rapide(self):
         """Boucle UI du MIDI à 10 Hz : les faders et knobs suivent le
@@ -3523,13 +3799,21 @@ class Panneau:
             pass
         self.x = int(position.get("x", 3519))
         self.y = int(position.get("y", 60))
-        # Garde le panneau à l'écran, barre des tâches comprise. La hauteur
-        # peut avoir été réduite par la grille dynamique des cartes.
-        hauteur = self._hauteur_courante
-        self.y = max(0, min(self.y,
-                            self.racine.winfo_screenheight() - hauteur - 48))
+        # Garde le panneau dans la zone utile du moniteur courant, barre des
+        # tâches comprise. Les dimensions sont converties depuis le repère
+        # logique vers les pixels affichés.
+        hauteur = max(1, int(round(
+            self._hauteur_courante * self.echelle)))
+        zone = _zone_ecran(self.x, self.y, self.racine)
+        if zone:
+            gauche, haut, droite, bas = zone
+            self.x = max(gauche, min(self.x, droite - self.largeur))
+            self.y = max(haut, min(self.y, bas - hauteur))
+        else:
+            self.y = max(0, min(
+                self.y, self.racine.winfo_screenheight() - hauteur))
         self.racine.geometry("%dx%d+%d+%d" % (
-            LARGEUR, hauteur, self.x, self.y))
+            self.largeur, hauteur, self.x, self.y))
 
     def _sauver_position(self):
         try:
@@ -3784,7 +4068,7 @@ class Panneau:
                     return
                 if images:
                     self.frames_meteo = tuple(
-                        ImageTk.PhotoImage(img) for img in images)
+                        _photo_image(img) for img in images)
                     self._tick_meteo(generation)
                 else:
                     for i in range(8):
