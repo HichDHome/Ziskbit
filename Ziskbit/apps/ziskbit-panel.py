@@ -1899,9 +1899,8 @@ class Panneau:
         self.jauge_ram = Jauge(self.canvas, 380, 166, "RAM")
         self.jauge_gpu = Jauge(self.canvas, 570, 166, "GPU")
 
-        # Bandeau : tuiles services. Les services supervisés ont leur
-        # interrupteur individuel ; C411 utilise son contrôle On/Off local,
-        # et le Lanceur reste une simple pastille d'état.
+        # Bandeau : tuiles services. Les services supervisés et C411 ont
+        # leur interrupteur ; le Lanceur reste une simple pastille d'état.
         self.bandeau_ids = {}
         self._bascule_en_cours = False
         for i, (cle, nom, service) in enumerate(ITEMS_BANDEAU):
@@ -1913,7 +1912,7 @@ class Panneau:
                 x + 48, 242, text=nom,
                 font=("Segoe UI Semibold", 9), fill=TEXT)
             cibles = [ids["fond"], ids["nom"]]
-            if service:
+            if service or cle == "c411":
                 # Bouton play/stop à la place de l'interrupteur :
                 # ▶ démarrer, ■ arrêter (toute la pastille est cliquable).
                 ids["action"] = self.canvas.create_text(
@@ -2299,8 +2298,6 @@ class Panneau:
                           "qBittorrent, ratio, filtres et favoris")
         self._pilule(self.XL + 71, y + 75, 132, "Tableau de bord  ›",
                      ACCENT, lambda: self._lancer_module("c411-gui"))
-        self._pilule(self.XL + 211, y + 75, 106, "On / Off",
-                     VIOLET, self._basculer_c411)
         self.id_c411 = self.canvas.create_text(
             self.XL + 71, y + 116, anchor="w", text="—",
             font=("Segoe UI", 9), fill=MUTED)
@@ -3244,18 +3241,17 @@ class Panneau:
             service = ids["service"]
             if service:
                 on = services.get(service)
+            elif cle == "c411":
+                on = (c411_state in c411_control.ETATS_ACTIFS
+                      if c411_state is not None else None)
+            else:
+                on = sante.get(cle)
+            if service or cle == "c411":
                 self.canvas.itemconfigure(
                     ids["action"], text="■" if on else "▶",
                     fill=VERT if on else MUTED)
                 self.canvas.itemconfigure(
                     ids["fond"], outline=VERT if on else LINE)
-            elif cle == "c411":
-                on = (c411_state in c411_control.ETATS_ACTIFS
-                      if c411_state is not None else None)
-                self.canvas.itemconfigure(
-                    ids["fond"], outline=VERT if on else LINE)
-            else:
-                on = sante.get(cle)
             if on is None:
                 statut, coul = "—", MUTED
             elif on:
@@ -3263,7 +3259,7 @@ class Panneau:
             elif cle == "c411" and c411_state in c411_control.ETATS_PAUSE:
                 statut, coul = "Pause", MUTED
             else:
-                statut, coul = ("Arrêté" if service else "Inactif"), DANGER
+                statut, coul = ("Arrêté" if (service or cle == "c411") else "Inactif"), DANGER
             self.canvas.itemconfigure(ids["statut"], text=statut, fill=coul)
             self.canvas.itemconfigure(ids["point"], fill=coul)
         with ETAT.verrou:
