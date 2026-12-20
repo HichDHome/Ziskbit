@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """Fenêtre locale de surveillance C411 — coque inspirée des services VOD.
 
-Barre latérale d'icônes (Tendances, Recherche, Surveillances, Journal),
+Barre latérale d'icônes (Tendances, Recherche, Surveillance, Journal),
 barre de titre avec l'état du moteur, page Tendances avec ligne de filtres
 (groupes, tri) et grille de grandes jaquettes : titre et ancienneté dessous.
 Le journal s'ouvre dans sa propre fenêtre.
@@ -256,7 +256,7 @@ def ecrire_prefs(prefs: dict) -> None:
 class SurveillanceC411:
     PAGES = (("tendances", "⌂", "Tendances"),
              ("recherche", "⌕", "Recherche"),
-             ("surveillances", "☰", "Surveillances"))
+             ("surveillances", "☰", "Surveillance"))
 
     def __init__(self, root: tk.Tk):
         self.root = root

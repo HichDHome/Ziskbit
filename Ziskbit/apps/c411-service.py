@@ -449,8 +449,8 @@ def valider_enregistrer_surveillances(liste) -> list:
         valeurs["C411_CATEGORIES"] = cats
     store.save({**{k: v for k, v in valeurs.items() if k in BY_ENV},
                 CLE_SURVEILLANCES: valeurs[CLE_SURVEILLANCES]},
-               origine="Surveillances Ziskbit")
-    write_service_log(f"Surveillances enregistrées ({len(nettoiees)}) : catégories c411 = {cats or 'inchangées'} ; rien d'autre ne sera téléchargé.")
+               origine="Surveillance Ziskbit")
+    write_service_log(f"Surveillance enregistrées ({len(nettoiees)}) : catégories c411 = {cats or 'inchangées'} ; rien d'autre ne sera téléchargé.")
     return []
 
 
@@ -1365,7 +1365,7 @@ nav{display:flex;gap:8px;margin-bottom:18px}
 .case{display:flex;align-items:center;gap:8px;font-weight:400}
 </style></head><body><main><h1>Ziskbit / C411</h1>
 <nav><button class="onglet actif" id="ong-etat" type="button">État</button>
-<button class="onglet" id="ong-surv" type="button">Surveillances</button>
+<button class="onglet" id="ong-surv" type="button">Surveillance</button>
 <button class="onglet" id="ong-rech" type="button">Recherche</button>
 <button class="onglet" id="ong-avance" type="button">Réglages avancés</button></nav>
 <section id="vue-etat">
@@ -1410,7 +1410,7 @@ nav{display:flex;gap:8px;margin-bottom:18px}
 </div>
 </section>
 <section id="vue-avance" hidden>
-<p>S'appliquent à toutes les surveillances. L'exclusion globale est gérée automatiquement par tes Surveillances.</p>
+<p>S'appliquent à toutes les surveillances. L'exclusion globale est gérée automatiquement par tes Surveillance.</p>
 <div class="msg" id="reg-msg"></div>
 <div id="reg-form" class="chargement">Chargement…</div>
 <button class="bouton" id="reg-save" type="button" hidden>Enregistrer et redémarrer</button>
@@ -1446,7 +1446,7 @@ el("ong-avance").onclick=()=>{activerOnglet("avance");if(!REG.length)chargerRegl
 function smsg(t,ko){const m=el("surv-msg");m.textContent=t;m.className="msg"+(ko?" ko":"")}
 async function chargerSurv(){try{const r=await fetch("/surveillances",{cache:"no-store"});if(!r.ok)throw Error("Service indisponible");const d=await r.json();SURV=d.surveillances||[];CATQBIT=d.categories_qbit||{};
 const dq=d.qbit_disponibles||[],sq=el("surv-qbit");sq.innerHTML='<option value="">(automatique)</option>'+dq.map(c=>'<option>'+esc(c)+'</option>').join("");
-el("surv-map").textContent=Object.entries(CATQBIT).map(([k,v])=>k.split(" · ")[1]+" → "+v).join(" · ");rendreSurv()}catch(e){el("surv-list").textContent="Surveillances indisponibles : "+e.message}}
+el("surv-map").textContent=Object.entries(CATQBIT).map(([k,v])=>k.split(" · ")[1]+" → "+v).join(" · ");rendreSurv()}catch(e){el("surv-list").textContent="Surveillance indisponibles : "+e.message}}
 function rendreSurv(){
 el("surv-compte").textContent=SURV.length+" / 15";
 const l=el("surv-list");l.className="";
@@ -1598,7 +1598,7 @@ class Handler(BaseHTTPRequestHandler):
                 erreurs.append(f"Réglage inconnu ou non modifiable ici : {nom}")
                 continue
             if setting.env in REGLAGES_AUTO:
-                erreurs.append(f"Réglage géré automatiquement par les Surveillances : {nom}")
+                erreurs.append(f"Réglage géré automatiquement par les Surveillance : {nom}")
                 continue
             try:
                 parse_value(setting, str(brut))
