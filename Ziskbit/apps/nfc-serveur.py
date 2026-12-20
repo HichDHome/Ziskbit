@@ -713,6 +713,31 @@ class RequeteHandler(BaseHTTPRequestHandler):
         pass
 
 
+# --- Mécanisme d'arrêt gracieux ---------------------------------------
+# Le superviseur ziskbit-services.py ne peut pas tuer le processus NFC
+# proprement avec serve_forever(). On utilise un fichier d'arrêt :
+# demander_arret() l'écrit, arret_demande() le teste dans la boucle.
+
+FICHIER_STOP = os.path.join(
+    os.environ.get("LOCALAPPDATA", os.path.expanduser("~")),
+    "Ziskbit", "nfc-serveur.stop")
+
+
+def demander_arret() -> None:
+    """Écrit le fichier d'arrêt pour demander l'arrêt gracieux du serveur."""
+    try:
+        os.makedirs(os.path.dirname(FICHIER_STOP), exist_ok=True)
+        with open(FICHIER_STOP, "w", encoding="utf-8") as f:
+            f.write("stop")
+    except OSError:
+        pass
+
+
+def arret_demande() -> bool:
+    """Renvoie True si un arrêt a été demandé (fichier présent)."""
+    return os.path.exists(FICHIER_STOP)
+
+
 def main() -> int:
     log("=== Serveur NFC Ziskbit ===")
     try:
@@ -744,7 +769,13 @@ def main() -> int:
                 except Exception:
                     pass
 
-        serveur.serve_forever()
+        # Boucle avec timeout pour tester le fichier d'arrêt à chaque tour.
+        # serve_forever() ne permet pas d'arrêt gracieux depuis l'extérieur.
+        serveur.timeout = 1.0
+        while not arret_demande():
+            serveur.handle_request()
+        serveur.server_close()
+        log("Serveur NFC arrete (fichier d'arret detecte)")
         return 0
     except KeyboardInterrupt:
         log("Serveur NFC arrete")

@@ -174,14 +174,16 @@ def demarrer_service(nom):
         fil = _threads.get(nom)
         if fil is not None and fil.is_alive():
             return "deja-actif", None
-        if nom == "camera":
+        if nom in ("camera", "nfc"):
             # Un arrêt précédent a pu laisser le fichier d'arrêt derrière
             # lui (écrit après la dernière lecture de l'ancien processus) :
             # le service sortirait aussitôt relancé. La GUI fait pareil.
+            nom_stop = ("camera-surveillance.stop" if nom == "camera"
+                        else "nfc-serveur.stop")
             stop = os.path.join(
                 os.environ.get("LOCALAPPDATA",
                                os.path.expanduser("~")), "Ziskbit",
-                "camera-surveillance.stop")
+                nom_stop)
             try:
                 if os.path.exists(stop):
                     os.remove(stop)
@@ -210,7 +212,7 @@ def arreter_service(nom):
             return "arret-demande"
         except OSError:
             pass
-    elif nom in ("camera", "telephone"):
+    elif nom in ("camera", "telephone", "nfc"):
         try:
             module = sys.modules.get("ziskbit_service_" + nom)
             if module is not None and hasattr(module, "demander_arret"):

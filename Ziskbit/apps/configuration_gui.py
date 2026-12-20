@@ -2267,9 +2267,125 @@ class Parametres:
         PillButton(rangee_boutons, "Appliquer", appliquer, "accent").pack(side="left")
         resultat.pack(side="left", padx=(12, 0))
 
+    def _carte_services(self, parent):
+        """Carte « SERVICES » : pilotage de tous les services du superviseur.
+
+        Liste chaque service avec son état en direct (Actif/Arrêté/inconnu,
+        supervisé ou non) et des boutons Démarrer/Arrêter qui appellent
+        l'API de contrôle du superviseur (port 8420). Les états sont
+        rafraîchis toutes les 2 s quand la page est affichée.
+        """
+        import urllib.request
+        import json as _json
+
+        SERVICES = [
+            ("stockage", "Gestion réseau (disques)"),
+            ("nfc", "NFC & QR codes"),
+            ("midi", "MIDI (contrôleurs)"),
+            ("camera", "Caméra & vidéosurveillance"),
+            ("telephone", "Téléphone"),
+            ("temperature", "Événements système (température)"),
+        ]
+        PORT_CONTROLE = 8420
+
+        carte = _carte(parent, "SERVICES")
+        tk.Label(carte.content, text="Pilote tous les services du superviseur "
+                                     "Ziskbit : démarre, arrête, voit l’état en direct.",
+                 bg=PANEL, fg=MUTED, font=("Segoe UI", 9), wraplength=620,
+                 justify="left").pack(anchor="w", pady=(4, 8))
+
+        # Conteneur pour les lignes de services
+        conteneur = tk.Frame(carte.content, bg=PANEL)
+        conteneur.pack(fill="x", pady=(4, 0))
+
+        self._lignes_services = {}
+        self._service_actif = True  # pour arrêter le rafraîchissement
+
+        def _api_etat():
+            """Récupère l'état de tous les services via l'API."""
+            try:
+                with urllib.request.urlopen(
+                        "http://127.0.0.1:%d/etat" % PORT_CONTROLE,
+                        timeout=2) as r:
+                    return _json.loads(r.read().decode("utf-8"))
+            except Exception:
+                return None
+
+        def _api_action(nom, action):
+            """Envoie une commande démarrer/arrêter à un service."""
+            try:
+                with urllib.request.urlopen(
+                        "http://127.0.0.1:%d/%s/%s" % (PORT_CONTROLE, action, nom),
+                        timeout=3) as r:
+                    return _json.loads(r.read().decode("utf-8"))
+            except Exception as exc:
+                return {"erreur": str(exc)}
+
+        def _construire_lignes():
+            for enfant in conteneur.winfo_children():
+                enfant.destroy()
+            self._lignes_services.clear()
+            etat = _api_etat()
+            for nom, libelle in SERVICES:
+                ligne = tk.Frame(conteneur, bg=PANEL)
+                ligne.pack(fill="x", pady=2)
+                tk.Label(ligne, text=libelle, bg=PANEL, fg=TEXT,
+                         font=("Segoe UI", 9), width=28, anchor="w").pack(side="left")
+                lbl_etat = tk.Label(ligne, text="…", bg=PANEL, fg=MUTED,
+                                    font=("Segoe UI", 9, "bold"), width=14)
+                lbl_etat.pack(side="left", padx=(8, 0))
+                btn_dem = PillButton(ligne, "Démarrer",
+                                     lambda n=nom: _action(n, "demarrer"), "quiet")
+                btn_dem.pack(side="left", padx=(4, 0))
+                btn_arr = PillButton(ligne, "Arrêter",
+                                     lambda n=nom: _action(n, "arreter"), "quiet")
+                btn_arr.pack(side="left", padx=(4, 0))
+                self._lignes_services[nom] = lbl_etat
+
+        def _action(nom, action):
+            resultat = _api_action(nom, action)
+            if "erreur" in resultat:
+                messagebox.showerror("Services",
+                                     "Erreur : %s" % resultat["erreur"])
+            else:
+                _rafraichir_etats()
+
+        def _rafraichir_etats():
+            if not self._service_actif:
+                return
+            etat = _api_etat()
+            if etat is None:
+                for lbl in self._lignes_services.values():
+                    lbl.config(text="Superviseur injoignable", fg=DANGER)
+            else:
+                for nom, infos in etat.items():
+                    lbl = self._lignes_services.get(nom)
+                    if lbl is None:
+                        continue
+                    supervise = infos.get("supervise", False)
+                    etat_svc = infos.get("etat", "inconnu")
+                    if supervise and etat_svc == "actif":
+                        lbl.config(text="● Actif", fg=ui_commun.VERT)
+                    elif etat_svc == "arrete":
+                        lbl.config(text="○ Arrêté", fg=MUTED)
+                    else:
+                        lbl.config(text="? %s" % etat_svc, fg=DANGER)
+            # Replanifie le rafraîchissement
+            self.root.after(2000, _rafraichir_etats)
+
+        _construire_lignes()
+        _rafraichir_etats()
+
+        # Arrête le rafraîchissement quand la page n'est plus visible
+        def _sur_detruire(_e):
+            self._service_actif = False
+        carte.content.bind("<Destroy>", _sur_detruire)
+
     def _page_systeme(self):
         hote, page = self._nouvelle_page()
         self._entete_categorie(page)
+
+        self._carte_services(page)
 
         carte = _carte(page, "JOURNAL DU LANCEUR")
         tk.Label(carte.content, text="Tout ce que le lanceur fait est consigné "
