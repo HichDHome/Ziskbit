@@ -715,17 +715,22 @@ def recherche_payload(query: str, toutes_categories: bool = False, cats: str = "
         return {"ok": False, "message": f"Recherche impossible : {exc}", "resultats": []}
 
 
-CATS_TENDANCES = (("Films", "2000"), ("Série TV", "5000"),
-                  ("Animation", "5060"), ("Jeux PC", "4050"))
+# (groupe, catégorie Torznab, fenêtre en heures, quota) : les jeux PC ont des
+# critères assouplis (30 jours, 25 titres) car l'offre y est plus rare sur 48 h.
+GROUPES_TENDANCES = (
+    ("Films", "2000", 48, 16),
+    ("Série TV", "5000", 48, 16),
+    ("Animation", "5060", 48, 16),
+    ("Jeux PC", "4050", 24 * 30, 25),
+)
 FENETRE_TENDANCES_H = 48
-PAR_GROUPE = 6  # titres maximum par catégorie pour garantir la variété
 
 
-def tendances_payload(limite: int = 24) -> dict:
-    """Tendances C411 : films, série TV, animation et jeux PC ajoutés depuis
-    48 h, les plus seedés. Un quota par groupe garantit que les quatre
-    catégories sont représentées ; le résultat global reste trié par seeders.
-    Le flux Torznab fournit la pubDate (absente du client moteur)."""
+def tendances_payload(limite: int = 48) -> dict:
+    """Tendances C411 : films, série TV, animation et jeux PC, les plus seedés.
+    Films/séries/animation : 48 h ; jeux PC : 30 jours (offre plus rare).
+    Un quota par groupe garantit la variété ; le résultat global reste trié
+    par seeders décroissants. La pubDate est lue dans le flux Torznab."""
     if ENGINE is None:
         return {"ok": False, "message": "Le moteur n'est pas démarré : vérifie la configuration C411.",
                 "tendances": []}
@@ -733,20 +738,21 @@ def tendances_payload(limite: int = 24) -> dict:
         import email.utils
         import xml.etree.ElementTree as ET
         c411 = ENGINE.ctx["c411"]
-        depuis = time.time() - FENETRE_TENDANCES_H * 3600
+        maintenant = time.time()
 
-        def flux(cat: str, groupe: str) -> list:
-            params = {"t": "search", "cat": cat, "offset": 0, "limit": 100,
+        def flux(cat: str, groupe: str, heures: int, quota: int) -> list:
+            params = {"t": "search", "cat": cat, "offset": 0, "limit": 200,
                       "apikey": c411.key}
             url = f"{c411.base}/api?{urllib.parse.urlencode(params)}"
             racine = ET.fromstring(c411._get(url))
+            depuis = maintenant - heures * 3600
             out = []
             for it in racine.iter("item"):
                 attrs = {a.get("name"): a.get("value") for a in it.findall("{*}attr")}
                 try:
                     ajoute = email.utils.parsedate_to_datetime(it.findtext("pubDate") or "").timestamp()
                 except (TypeError, ValueError):
-                    continue  # sans date, on ne peut pas garantir la fenêtre de 48 h
+                    continue  # sans date, on ne peut pas garantir la fenêtre
                 if ajoute < depuis:
                     continue
                 taille = attrs.get("size")
@@ -764,13 +770,13 @@ def tendances_payload(limite: int = 24) -> dict:
                     "ajoute": ajoute,
                 })
             out.sort(key=lambda t: t["seeders"], reverse=True)
-            return out[:PAR_GROUPE]
+            return out[:quota]
 
         tendance = []
-        for groupe, cat in CATS_TENDANCES:
-            tendance.extend(flux(cat, groupe))
+        for groupe, cat, heures, quota in GROUPES_TENDANCES:
+            tendance.extend(flux(cat, groupe, heures, quota))
         tendance.sort(key=lambda t: t["seeders"], reverse=True)
-        return {"ok": True, "tendances": tendance[:max(1, min(int(limite), 48))]}
+        return {"ok": True, "tendances": tendance[:max(1, min(int(limite), 96))]}
     except Exception as exc:
         return {"ok": False, "message": f"Tendances indisponibles : {exc}", "tendances": []}
 
@@ -963,6 +969,37 @@ def _affiche_externe(data: dict, nom: str, slug_categorie: str, c411) -> str:
     return ""
 
 
+def _affiche_steam(desc: str, nom: str) -> str:
+    """Jaquette officielle HD Steam (portrait 600x900) pour un jeu PC : l'appid
+    est lu dans la description (header.jpg), sinon recherche Steam par titre.
+    L'URL n'est rendue que si la jaquette existe vraiment."""
+    appid = ""
+    m = re.search(r"steam/apps/(\d+)/", desc)
+    if m:
+        appid = m.group(1)
+    if not appid:
+        try:
+            requete = _titre_pour_affiche(nom) or str(nom)[:80]
+            data = _json_http("https://store.steampowered.com/api/storesearch/?"
+                              + urllib.parse.urlencode({"term": requete, "l": "fr", "cc": "fr"}))
+            items = data.get("items") or []
+            if items:
+                appid = str(items[0].get("id") or "")
+        except Exception:
+            return ""
+    if not appid:
+        return ""
+    url = (f"https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/"
+           f"{appid}/library_600x900_2x.jpg")
+    try:
+        with _OPENER_AFFICHE.open(Request(url, headers=_UA_AFFICHE), timeout=10) as r:
+            if r.status == 200 and r.headers.get("Content-Type", "").startswith("image"):
+                return url
+    except Exception:
+        pass
+    return ""
+
+
 def details_recherche(result_id: str) -> dict:
     """Fiche d'un résultat de recherche : affiche (TMDB) et synopsis, lus dans
     la page de détail C411 (cache 30 min — la page est lourde)."""
@@ -982,12 +1019,19 @@ def details_recherche(result_id: str) -> dict:
     except Exception as exc:
         return {"ok": False, "message": f"Détails indisponibles : {exc}"}
     desc = str(data.get("description") or "")
+    # Jeu PC : la description ne montre que des bannières Steam (header.jpg) ;
+    # on préfère la vraie jaquette officielle HD en portrait.
+    sous = (data.get("metadata") or {}).get("subcategory") or {}
+    affiche = ""
+    if str(sous.get("slug") or "") == "jv-windows":
+        affiche = _affiche_steam(desc, str(data.get("name") or ""))
     # Affiche : 1re image absolue de la description, hors portraits d'acteurs
     # (/face/) et drapeaux (flagcdn). Ça couvre l'affiche TMDB des films/séries
     # et les pochettes des albums (Qobuz, Discogs…).
     images = re.findall(r'<img[^>]+src="([^"]+)"', desc)
-    affiche = ""
     for source in images:
+        if affiche:
+            break
         if not source.startswith("http"):
             continue  # /uploads/… : captures du téléverseur (tracklist…)
         if "/face/" in source or "flagcdn" in source:

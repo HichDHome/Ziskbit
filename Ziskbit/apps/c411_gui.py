@@ -426,7 +426,8 @@ class SurveillanceC411:
         self._afficher_cartes()
 
     def _taille_affiche(self) -> tuple[int, int]:
-        largeur = max(150, int(self.largeur_fenetre * 0.10))
+        """Jaquettes agrandies : 13 % de la largeur de fenêtre minimum (180 px)."""
+        largeur = max(180, int(self.largeur_fenetre * 0.13))
         return largeur, int(largeur * 1.5)
 
     def _reorganiser_cartes(self, _e=None):
@@ -469,7 +470,7 @@ class SurveillanceC411:
     def poll_tendances(self):
         def travail():
             try:
-                data = api_get(self.base, "/tendances", timeout=90)
+                data = api_get(self.base, "/tendances?limite=96", timeout=90)
             except Exception as exc:
                 data = {"ok": False, "error": erreurs.court(exc)}
             self.root.after(0, lambda: self._afficher_tendances(data))
@@ -493,8 +494,8 @@ class SurveillanceC411:
             donnees.sort(key=lambda t: float(t.get("ajoute") or 0), reverse=True)
         else:
             donnees.sort(key=lambda t: int(t.get("seeders") or 0), reverse=True)
-        self.compte_tend_var.set(f"{len(donnees)} titres des 48 dernières heures")
-        self.vide_dl_var.set("" if donnees else "Aucun titre dans ce groupe sur les 48 dernières heures.")
+        self.compte_tend_var.set(f"{len(donnees)} titres · 48 h (jeux PC : 30 jours)")
+        self.vide_dl_var.set("" if donnees else "Aucun titre dans ce groupe.")
 
         vus = set()
         for i, t in enumerate(donnees):
