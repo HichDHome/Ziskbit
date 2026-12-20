@@ -715,6 +715,66 @@ def recherche_payload(query: str, toutes_categories: bool = False, cats: str = "
         return {"ok": False, "message": f"Recherche impossible : {exc}", "resultats": []}
 
 
+CATS_TENDANCES = (("Films", "2000"), ("Série TV", "5000"),
+                  ("Animation", "5060"), ("Jeux PC", "4050"))
+FENETRE_TENDANCES_H = 48
+PAR_GROUPE = 6  # titres maximum par catégorie pour garantir la variété
+
+
+def tendances_payload(limite: int = 24) -> dict:
+    """Tendances C411 : films, série TV, animation et jeux PC ajoutés depuis
+    48 h, les plus seedés. Un quota par groupe garantit que les quatre
+    catégories sont représentées ; le résultat global reste trié par seeders.
+    Le flux Torznab fournit la pubDate (absente du client moteur)."""
+    if ENGINE is None:
+        return {"ok": False, "message": "Le moteur n'est pas démarré : vérifie la configuration C411.",
+                "tendances": []}
+    try:
+        import email.utils
+        import xml.etree.ElementTree as ET
+        c411 = ENGINE.ctx["c411"]
+        depuis = time.time() - FENETRE_TENDANCES_H * 3600
+
+        def flux(cat: str, groupe: str) -> list:
+            params = {"t": "search", "cat": cat, "offset": 0, "limit": 100,
+                      "apikey": c411.key}
+            url = f"{c411.base}/api?{urllib.parse.urlencode(params)}"
+            racine = ET.fromstring(c411._get(url))
+            out = []
+            for it in racine.iter("item"):
+                attrs = {a.get("name"): a.get("value") for a in it.findall("{*}attr")}
+                try:
+                    ajoute = email.utils.parsedate_to_datetime(it.findtext("pubDate") or "").timestamp()
+                except (TypeError, ValueError):
+                    continue  # sans date, on ne peut pas garantir la fenêtre de 48 h
+                if ajoute < depuis:
+                    continue
+                taille = attrs.get("size")
+                if not taille:
+                    enclosure = it.find("enclosure")
+                    taille = enclosure.get("length") if enclosure is not None else "0"
+                out.append({
+                    "id": str(attrs.get("infohash") or "").lower(),
+                    "titre": it.findtext("title") or "?",
+                    "taille": int(taille) if str(taille).isdigit() else 0,
+                    "seeders": int(attrs.get("seeders") or 0),
+                    "leechers": int(attrs.get("leechers") or 0),
+                    "categorie": attrs.get("category") or "",
+                    "groupe": groupe,
+                    "ajoute": ajoute,
+                })
+            out.sort(key=lambda t: t["seeders"], reverse=True)
+            return out[:PAR_GROUPE]
+
+        tendance = []
+        for groupe, cat in CATS_TENDANCES:
+            tendance.extend(flux(cat, groupe))
+        tendance.sort(key=lambda t: t["seeders"], reverse=True)
+        return {"ok": True, "tendances": tendance[:max(1, min(int(limite), 48))]}
+    except Exception as exc:
+        return {"ok": False, "message": f"Tendances indisponibles : {exc}", "tendances": []}
+
+
 def ajouter_recherche(result_id: str) -> dict:
     """Télécharge un résultat de recherche (protections du moteur incluses :
     doublon, espace disque, ratio, budget du jour)."""
@@ -1296,6 +1356,9 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/journal":
             params = urllib.parse.parse_qs(urlparse(self.path).query)
             self._json(200, journal_payload(int(params.get("lignes", ["40"])[0] or 40)))
+        elif path == "/tendances":
+            params = urllib.parse.parse_qs(urlparse(self.path).query)
+            self._json(200, tendances_payload(int(params.get("limite", ["24"])[0] or 24)))
         elif path == "/panneau":
             s = snapshot()
             state = str(s.get("state", "hors_ligne")).replace(";", " ")
