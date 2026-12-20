@@ -744,14 +744,25 @@ class SurveillanceC411:
     def _worker_vignettes(self):
         while True:
             hash_t, cle, cartes, r = self._file_vignettes.get()
-            # 1) L'image d'abord : endpoint à cache disque, le plus rapide.
+            # 1) L'image d'abord : lecture directe du cache disque local si elle
+            # existe (zéro requête HTTP), sinon endpoint du service.
             brut = None
+            cache_local = os.path.join(os.environ.get("LOCALAPPDATA", ""),
+                                       "Ziskbit", "c411-cache", "affiches",
+                                       hash_t.lower() + ".bin")
             try:
-                with urllib.request.urlopen(self.base + "/affiche?id=" + urllib.parse.quote(hash_t),
-                                            timeout=45) as reponse:
-                    brut = reponse.read()
-            except Exception:
+                if os.path.isfile(cache_local):
+                    with open(cache_local, "rb") as f:
+                        brut = f.read()
+            except OSError:
                 brut = None
+            if not brut:
+                try:
+                    with urllib.request.urlopen(self.base + "/affiche?id=" + urllib.parse.quote(hash_t),
+                                                timeout=45) as reponse:
+                        brut = reponse.read()
+                except Exception:
+                    brut = None
             self._poser_ui(lambda h=hash_t, c=cle, b=brut, cs=cartes:
                            self._poser_image(h, c, b, cs))
             # 2) Les métadonnées ensuite (fiche, extension) — préchargées côté service.

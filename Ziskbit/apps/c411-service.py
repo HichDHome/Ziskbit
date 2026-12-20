@@ -747,7 +747,7 @@ def recherche_payload(query: str, toutes_categories: bool = False, cats: str = "
         resultats = ENGINE.exclusive(search, cfg, ENGINE.ctx, str(query)[:100], toutes)
         for r in resultats:
             r.update(infos_release(r.get("titre", "")))  # résolution / format pour l'affichage
-        _prechauffer_affiches([str(r.get("id") or "") for r in resultats[:16]])
+        _prechauffer_affiches([str(r.get("id") or "") for r in resultats])
         return {"ok": True, "resultats": resultats}
     except Exception as exc:
         return {"ok": False, "message": f"Recherche impossible : {exc}", "resultats": []}
@@ -845,6 +845,8 @@ def ajouter_recherche(result_id: str) -> dict:
 
 CACHE_DETAILS: dict[str, tuple[float, dict]] = {}
 CACHE_AFFICHES = APPDATA / "Ziskbit" / "c411-cache" / "affiches"
+CACHE_DETAILS_DISQUE = APPDATA / "Ziskbit" / "c411-cache" / "details"
+DETAILS_TTL_DISQUE = 24 * 3600  # les fiches sont réutilisées 24 h, même après redémarrage
 _PREFETCH_EN_COURS: set[str] = set()
 _LOCK_PREFETCH = threading.Lock()
 _LOCK_DETAILS = threading.Lock()
@@ -1123,6 +1125,19 @@ def details_recherche(result_id: str) -> dict:
         entree = CACHE_DETAILS.get(rid)
         if entree and now - entree[0] < DETAILS_TTL:
             return {"ok": True, **entree[1]}
+    # Cache disque : une fiche déjà lue est réutilisée 24 h, y compris après
+    # redémarrage du service (la page C411 est lourde à re-télécharger).
+    fichier = CACHE_DETAILS_DISQUE / f"{rid}.json"
+    try:
+        if fichier.is_file():
+            entree = json.loads(fichier.read_text(encoding="utf-8"))
+            date = float(entree.get("date") or 0)
+            if date and now - date < DETAILS_TTL_DISQUE:
+                with _LOCK_DETAILS:
+                    CACHE_DETAILS[rid] = (date, entree["data"])
+                return {"ok": True, **entree["data"]}
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
     if ENGINE is None:
         return {"ok": False, "message": "Le moteur n'est pas démarré : vérifie la configuration C411."}
     try:
@@ -1168,6 +1183,12 @@ def details_recherche(result_id: str) -> dict:
     infos.update(infos_release(data.get("name") or ""))
     with _LOCK_DETAILS:
         CACHE_DETAILS[rid] = (now, infos)
+    try:
+        CACHE_DETAILS_DISQUE.mkdir(parents=True, exist_ok=True)
+        (CACHE_DETAILS_DISQUE / f"{rid}.json").write_text(
+            json.dumps({"date": now, "data": infos}, ensure_ascii=False), encoding="utf-8")
+    except OSError:
+        pass
     return {"ok": True, **infos}
 
 
