@@ -849,13 +849,14 @@ def _fetch_tendances() -> list:
                     continue  # sans date, on ne peut pas garantir la fenêtre
                 if ajoute < depuis:
                     continue
+                enclosure = it.find("enclosure")
                 taille = attrs.get("size")
                 if not taille:
-                    enclosure = it.find("enclosure")
                     taille = enclosure.get("length") if enclosure is not None else "0"
                 titre = it.findtext("title") or "?"
                 if not _release_vf(titre):
                     continue  # uniquement les versions françaises
+                lien = (enclosure.get("url") if enclosure is not None else None) or it.findtext("link") or ""
                 out.append({
                     "id": str(attrs.get("infohash") or "").lower(),
                     "titre": titre,
@@ -865,6 +866,8 @@ def _fetch_tendances() -> list:
                     "categorie": attrs.get("category") or "",
                     "groupe": groupe,
                     "ajoute": ajoute,
+                    "lien": lien,
+                    "page": it.findtext("comments") or it.findtext("link") or "",
                 })
             out.sort(key=lambda t: t["seeders"], reverse=True)
             return out[:quota]
@@ -964,18 +967,50 @@ def tendances_payload(limite: int = 48) -> dict:
     return _tendances_reponse(tendance, limite)
 
 
+def _tendance_par_id(result_id: str):
+    """Retrouve une tendance par infohash (mémoire ou cache disque) pour
+    permettre l'ajout direct depuis la grille des tendances."""
+    rid = str(result_id).strip().lower()
+    sources = []
+    with _LOCK_TENDANCES:
+        if _TENDANCES_MEM:
+            sources.append(_TENDANCES_MEM[1])
+    try:
+        if TENDANCES_FICHIER.is_file():
+            entree = json.loads(TENDANCES_FICHIER.read_text(encoding="utf-8"))
+            sources.append(entree.get("tendances") or [])
+    except (OSError, ValueError, TypeError):
+        pass
+    for tendance in sources:
+        for t in tendance:
+            if str(t.get("id") or "").lower() == rid:
+                if not t.get("lien"):
+                    return None
+                return {
+                    "infohash": rid,
+                    "title": t.get("titre") or rid,
+                    "link": t.get("lien") or "",
+                    "size": int(t.get("taille") or 0),
+                    "category": t.get("categorie") or "",
+                    "page": t.get("page") or "",
+                    "seeders": int(t.get("seeders") or 0),
+                    "leechers": int(t.get("leechers") or 0),
+                }
+    return None
+
+
 def ajouter_recherche(result_id: str) -> dict:
-    """Télécharge un résultat de recherche (protections du moteur incluses :
-    doublon, espace disque, ratio, budget du jour)."""
+    """Télécharge un résultat de recherche ou de tendance (protections du
+    moteur incluses : doublon, espace disque, ratio, budget du jour)."""
     if ENGINE is None:
         return {"ok": False, "message": "Le moteur n'est pas démarré : vérifie la configuration C411."}
     try:
         from autodl.ajout import cached, manual_add
     except ImportError as exc:
         return {"ok": False, "message": f"Moteur c411-autodl indisponible : {exc}"}
-    item = cached(str(result_id))
+    item = cached(str(result_id)) or _tendance_par_id(str(result_id))
     if item is None:
-        return {"ok": False, "message": "Résultat expiré : relance la recherche."}
+        return {"ok": False, "message": "Résultat introuvable ou expiré : relance la recherche ou les tendances."}
     try:
         resultat = ENGINE.exclusive(manual_add, ENGINE.cfg, ENGINE.ctx, item, "le volet Ziskbit")
         if resultat.get("ok"):

@@ -546,6 +546,9 @@ class SurveillanceC411:
         self.erreur_dl_var = tk.StringVar(value="")
         tk.Label(page, textvariable=self.erreur_dl_var, bg=BG, fg=DANGER,
                  font=(POLICE, 8), wraplength=620, justify="left").pack(fill="x", pady=(4, 0))
+        self.action_dl_var = tk.StringVar(value="")
+        tk.Label(page, textvariable=self.action_dl_var, bg=BG, fg=TEXT,
+                 font=(POLICE, 9)).pack(anchor="w", pady=(2, 0))
 
     def _filtrer_groupe(self, groupe: str):
         self._filtre_groupe = groupe
@@ -641,6 +644,8 @@ class SurveillanceC411:
                   carte["meta"], carte["overlay"], carte["olabel"]):
             w.bind("<ButtonRelease-1>",
                    lambda _e, c=carte: self._clic_carte(c, nom))
+            w.bind("<Double-Button-1>",
+                   lambda _e, c=carte, n=nom: self._double_clic_carte(c, n))
             if nom == "tendances":
                 w.bind("<Button-3>",
                        lambda _e, c=carte: self._masquer_tendance(c))
@@ -648,6 +653,36 @@ class SurveillanceC411:
     def _clic_carte(self, carte: dict, nom: str):
         if nom == "recherche":
             self._selectionner_carte(carte["hash"])
+
+    def _double_clic_carte(self, carte: dict, nom: str):
+        """Double-clic : télécharge le titre dans qBittorrent."""
+        hash_t = str(carte.get("hash") or "")
+        if not hash_t:
+            return
+        if nom == "recherche":
+            self._selectionner_carte(hash_t)
+            self.telecharger_selection()
+        else:
+            self._telecharger_tendance(hash_t)
+
+    def _telecharger_tendance(self, hash_t: str):
+        self.action_dl_var.set("Ajout à qBittorrent…")
+        self.erreur_dl_var.set("")
+        def travail():
+            try:
+                data = api_post(self.base, "/action/ajout", self.jeton, {"id": hash_t}, timeout=120)
+            except Exception as exc:
+                data = {"ok": False, "message": erreurs.court(exc)}
+            self._poser_ui(lambda: self._apres_ajout_tendances(data))
+        threading.Thread(target=travail, daemon=True).start()
+
+    def _apres_ajout_tendances(self, data):
+        if data.get("ok"):
+            self.action_dl_var.set("Ajouté à qBittorrent.")
+            self.erreur_dl_var.set("")
+        else:
+            self.action_dl_var.set("")
+            self.erreur_dl_var.set(data.get("message") or "Ajout refusé.")
 
     def _sauvegarder_masques(self):
         prefs = lire_prefs()
