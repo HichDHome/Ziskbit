@@ -139,6 +139,98 @@ def ecrire_json(chemin: Path, data: dict) -> bool:
         return False
 
 
+def _actions_pastilles():
+    """Catalogue des actions qui émettent une pastille.
+
+    Actions mappées MIDI (midi-deck.json) + fin du minuteur + événements
+    système (température, lumières). Chaque action a une clé stable
+    "appareil/control_id" (ou "minuteur/fin", "temperature/*", "lumiere/*")
+    qui sert de clé de personnalisation dans surcouche.json section "actions".
+    """
+    actions = []
+    deck = DOSSIER_CONFIG / "midi-deck.json"
+    try:
+        data = json.loads(deck.read_text(encoding="utf-8"))
+    except Exception:
+        data = {}
+    for app_id, app in (data.get("appareils") or {}).items():
+        for _banque, controls in (app.get("banques") or {}).items():
+            for cid, entry in (controls or {}).items():
+                if not isinstance(entry, dict) or not entry.get("mapped"):
+                    continue
+                actions.append({
+                    "cle": "%s/%s" % (app_id, cid),
+                    "titre": str(entry.get("titre") or cid),
+                    "type": str(entry.get("type") or ""),
+                    "picto": str(entry.get("picto") or ""),
+                })
+    actions.append({
+        "cle": "minuteur/fin",
+        "titre": "Minuteur terminé",
+        "type": "minuteur",
+        "picto": "⏰",
+    })
+    # Événements système — température
+    actions.extend([
+        {
+            "cle": "temperature/avertissement",
+            "titre": "Température élevée (avertissement)",
+            "type": "temperature",
+            "picto": "🌡️",
+        },
+        {
+            "cle": "temperature/critique",
+            "titre": "Température critique",
+            "type": "temperature",
+            "picto": "🌡️",
+        },
+        {
+            "cle": "temperature/normal",
+            "titre": "Température revenue à la normale",
+            "type": "temperature",
+            "picto": "🌡️",
+        },
+    ])
+    # Événements C411 — téléchargements
+    actions.extend([
+        {
+            "cle": "c411/telechargement/debut",
+            "titre": "C411 : téléchargement lancé",
+            "type": "c411",
+            "picto": "⬇️",
+        },
+        {
+            "cle": "c411/telechargement/fin",
+            "titre": "C411 : téléchargement terminé",
+            "type": "c411",
+            "picto": "⬇️",
+        },
+    ])
+    # Événements système — lumières (on/off pour chaque lampe configurée)
+    try:
+        lampes_file = Path.home() / "tuya" / "lampe_lampes.json"
+        lampes = json.loads(lampes_file.read_text(encoding="utf-8"))
+        for lampe in lampes:
+            nom = lampe.get("name", "")
+            if not nom:
+                continue
+            actions.append({
+                "cle": "lumiere/%s/on" % nom,
+                "titre": "Lumière %s allumée" % nom,
+                "type": "lumiere",
+                "picto": "💡",
+            })
+            actions.append({
+                "cle": "lumiere/%s/off" % nom,
+                "titre": "Lumière %s éteinte" % nom,
+                "type": "lumiere",
+                "picto": "💡",
+            })
+    except Exception:
+        pass
+    return actions
+
+
 def _carte(parent, titre):
     """Carte blanche standard avec son petit titre de section."""
     carte = RoundedPanel(parent, pad=16)
@@ -259,6 +351,7 @@ class Parametres:
         self._carte_meteo(page)
         self._carte_notifications(page)
         self._carte_pastilles(page)
+        self._carte_evenements_systeme(page)
         self._carte_demarrage(page)
         return hote
 
@@ -364,8 +457,575 @@ class Parametres:
 
         PillButton(rangee_boutons, "Tester", tester, "quiet").pack(side="left", padx=(0, 8))
         PillButton(rangee_boutons, "Appliquer", appliquer, "accent").pack(side="left")
+        PillButton(rangee_boutons, "Gérer les pastilles…",
+                   self._fenetre_gestion_pastilles, "quiet").pack(side="left", padx=(8, 0))
         resultat.pack(side="left", padx=(12, 0))
         etiquette.pack(anchor="w", pady=(2, 0))
+
+    def _carte_evenements_systeme(self, parent):
+        """Configuration des événements système : seuils de température.
+
+        Permet de définir les seuils d'alerte température (avertissement /
+        critique) qui déclenchent des pastilles. La surveillance tourne
+        via evenements_systeme.py.
+        """
+        carte = _carte(parent, "ÉVÉNEMENTS SYSTÈME")
+        tk.Label(carte.content, text="Surveillance des événements système : température CPU "
+                                     "(via Core Temp), avec seuils d'alerte configurables. "
+                                     "Des pastilles s'affichent quand les seuils sont franchis.",
+                 bg=PANEL, fg=MUTED, font=("Segoe UI", 9), wraplength=620,
+                 justify="left").pack(anchor="w", pady=(4, 8))
+        try:
+            import evenements_systeme
+        except Exception:
+            tk.Label(carte.content, text="Module evenements_systeme indisponible.",
+                     bg=PANEL, fg=DANGER, font=("Segoe UI", 9)).pack(anchor="w")
+            return
+        cfg = evenements_systeme.config_lire()
+        config_temp = cfg.get("temperature", {})
+
+        # Activation de la surveillance température
+        self.case_temp_actif = tk.BooleanVar(
+            value=bool(config_temp.get("actif", True)))
+        ttk.Checkbutton(carte.content, text="Surveiller la température CPU",
+                        variable=self.case_temp_actif).pack(anchor="w", pady=1)
+
+        # Seuils
+        rangee_seuils = tk.Frame(carte.content, bg=PANEL)
+        rangee_seuils.pack(anchor="w", pady=(8, 0))
+
+        tk.Label(rangee_seuils, text="Seuil avertissement (°C)", bg=PANEL,
+                 fg=MUTED, font=("Segoe UI", 9), width=160, anchor="w").pack(side="left")
+        self.var_seuil_avert = tk.IntVar(value=int(config_temp.get("seuil_avertissement", 70)))
+        ttk.Entry(rangee_seuils, textvariable=self.var_seuil_avert, width=8,
+                  style="Champ.TEntry").pack(side="left", padx=(6, 16))
+
+        tk.Label(rangee_seuils, text="Seuil critique (°C)", bg=PANEL,
+                 fg=MUTED, font=("Segoe UI", 9), width=120, anchor="w").pack(side="left")
+        self.var_seuil_crit = tk.IntVar(value=int(config_temp.get("seuil_critique", 85)))
+        ttk.Entry(rangee_seuils, textvariable=self.var_seuil_crit, width=8,
+                  style="Champ.TEntry").pack(side="left", padx=(6, 0))
+
+        # Intervalle de surveillance
+        rangee_intervalle = tk.Frame(carte.content, bg=PANEL)
+        rangee_intervalle.pack(anchor="w", pady=(6, 0))
+        tk.Label(rangee_intervalle, text="Intervalle de mesure (s)", bg=PANEL,
+                 fg=MUTED, font=("Segoe UI", 9), width=160, anchor="w").pack(side="left")
+        self.var_intervalle_temp = tk.IntVar(value=int(config_temp.get("intervalle_s", 5)))
+        ttk.Entry(rangee_intervalle, textvariable=self.var_intervalle_temp, width=8,
+                  style="Champ.TEntry").pack(side="left", padx=(6, 0))
+
+        # Boutons
+        rangee_boutons = tk.Frame(carte.content, bg=PANEL)
+        rangee_boutons.pack(anchor="w", pady=(10, 2))
+        resultat = tk.Label(rangee_boutons, text="", bg=PANEL, fg=ui_commun.VERT,
+                            font=("Segoe UI", 9))
+
+        def appliquer():
+            try:
+                seuil_avert = max(30, min(100, int(self.var_seuil_avert.get())))
+                seuil_crit = max(seuil_avert + 1, min(120, int(self.var_seuil_crit.get())))
+                intervalle = max(1, min(60, int(self.var_intervalle_temp.get())))
+            except (ValueError, tk.TclError):
+                resultat.config(text="Valeurs invalides", fg=DANGER)
+                return
+            ok = evenements_systeme.config_ecrire({
+                "temperature": {
+                    "actif": bool(self.case_temp_actif.get()),
+                    "seuil_avertissement": seuil_avert,
+                    "seuil_critique": seuil_crit,
+                    "intervalle_s": intervalle,
+                }
+            })
+            resultat.config(text="Enregistré — surveillance redémarrée au prochain cycle" if ok
+                            else "Échec de l'enregistrement",
+                            fg=ui_commun.VERT if ok else DANGER)
+
+        def tester():
+            try:
+                import surcouche
+                surcouche.SURCOUCHE.afficher(
+                    "🌡️", None, "Test : Température élevée : 75°C",
+                    cle_action="temperature/avertissement")
+                resultat.config(text="Pastille de test envoyée", fg=ui_commun.VERT)
+            except Exception as exc:
+                resultat.config(text="Erreur : %s" % exc, fg=DANGER)
+
+        PillButton(rangee_boutons, "Tester", tester, "quiet").pack(side="left", padx=(0, 8))
+        PillButton(rangee_boutons, "Appliquer", appliquer, "accent").pack(side="left")
+        resultat.pack(side="left", padx=(12, 0))
+
+    def _fenetre_gestion_pastilles(self):
+        """Catalogue des actions qui émettent une pastille (mappings MIDI
+        + fin du minuteur + événements système) et édition PAR ACTION :
+        pastille on/off, nom, icône, couleur, taille, GIF animé, logo de
+        programme et position à l’écran. Écrit la section « actions » de
+        surcouche.json, relue à chaud par le service."""
+        try:
+            import surcouche
+        except Exception:
+            messagebox.showerror("Pastilles", "Module surcouche indisponible.")
+            return
+        try:
+            import pictos_animes
+        except Exception:
+            pictos_animes = None
+        from tkinter import colorchooser
+
+        cfg = surcouche.config_lire()
+        actions = _actions_pastilles()
+        # Config existante par action (copie de travail).
+        configs = {k: dict(v) for k, v in (cfg.get("actions") or {}).items()}
+
+        fenetre = tk.Toplevel(self.root)
+        fenetre.title("Gérer les pastilles")
+        fenetre.configure(bg=BG)
+        fenetre.transient(self.root)
+        fenetre.geometry("820x560")
+
+        tk.Label(fenetre, text="Pastilles par action",
+                 bg=BG, fg=TEXT, font=("Segoe UI Semibold", 12)
+                 ).pack(anchor="w", padx=14, pady=(12, 2))
+        tk.Label(fenetre, text="Chaque action mappée (MIDI) ou événement a sa "
+                 "propre pastille : active/désactive, nom, icône, couleur, "
+                 "taille, GIF animé, logo et position à l’écran.",
+                 bg=BG, fg=MUTED, font=("Segoe UI", 9), wraplength=780,
+                 justify="left").pack(anchor="w", padx=14)
+
+        corps = tk.Frame(fenetre, bg=BG)
+        corps.pack(fill="both", expand=True, padx=14, pady=10)
+
+        liste_cadre = tk.Frame(corps, bg=PANEL, highlightthickness=1,
+                               highlightbackground=LINE)
+        liste_cadre.pack(side="left", fill="y", padx=(0, 10))
+        arbre = ttk.Treeview(liste_cadre, show="tree", selectmode="browse")
+        scroll = ttk.Scrollbar(liste_cadre, orient="vertical",
+                               command=arbre.yview)
+        arbre.config(yscrollcommand=scroll.set)
+        arbre.pack(side="left", fill="both", expand=True)
+        scroll.pack(side="right", fill="y")
+
+        CATEGORIES = {
+            "voicemeeter": "Volume / Audio", "lampe": "Lumières",
+            "launch_exe": "Programmes", "url": "Sites web",
+            "disquette": "Disquettes / jeux", "obs": "OBS / caméra",
+            "hotkey": "Raccourcis clavier", "commande": "Commandes",
+            "minuteur": "Minuteur", "temperature": "Température",
+            "lumiere": "Lumières", "c411": "C411 / Téléchargements",
+        }
+
+        def remplir_arbre():
+            arbre.delete(*arbre.get_children())
+            groupes = {}
+            for a in actions:
+                cat = CATEGORIES.get(a["type"], "Autres")
+                groupes.setdefault(cat, []).append(a)
+            for cat in sorted(groupes):
+                noeud_cat = arbre.insert("", "end", text=cat, open=True)
+                for a in groupes[cat]:
+                    reg = configs.get(a["cle"], {})
+                    suffixe = "" if reg.get("pastille", True) else "  (off)"
+                    arbre.insert(noeud_cat, "end",
+                                 text="%s  [%s]%s" % (
+                                     a["titre"], a["type"] or "?", suffixe),
+                                 value=a["cle"])
+
+        def selectionner_action(index):
+            if index is None:
+                return
+            cle = actions[index]["cle"]
+            for noeud in arbre.get_children():
+                for enfant in arbre.get_children(noeud):
+                    if arbre.item(enfant, "value") == cle:
+                        arbre.selection_set(enfant)
+                        arbre.focus(enfant)
+                        return
+
+        remplir_arbre()
+
+        form = tk.Frame(corps, bg=PANEL, highlightthickness=1,
+                        highlightbackground=LINE)
+        form.pack(side="left", fill="both", expand=True)
+
+        etat = {"index": None}
+        var_active = tk.BooleanVar(value=True)
+        var_nom = tk.StringVar()
+        var_icone = tk.StringVar()
+        var_couleur = tk.StringVar(value="#8b93a7")
+        var_taille = tk.DoubleVar(value=1.0)
+        var_gif = tk.BooleanVar(value=True)
+        var_logo = tk.StringVar()
+        var_position = tk.StringVar(value="bas")
+
+        def maj_apercu_couleur(*_a):
+            try:
+                coul = var_couleur.get()
+                int(coul[1:3], 16); int(coul[3:5], 16); int(coul[5:7], 16)
+            except Exception:
+                coul = "#8b93a7"
+            apercu_couleur.config(bg=coul)
+
+        def action_courante():
+            if etat["index"] is None:
+                return None
+            return actions[etat["index"]]
+
+        def charger(_e=None):
+            selection = arbre.selection()
+            if not selection:
+                return
+            noeud = selection[0]
+            if not arbre.parent(noeud):
+                return   # catégorie parente : pas une action
+            cle = arbre.item(noeud, "value")
+            index = next((i for i, a in enumerate(actions)
+                          if a["cle"] == cle), None)
+            if index is None:
+                return
+            etat["index"] = index
+            a = actions[etat["index"]]
+            reg = configs.get(a["cle"], {})
+            var_active.set(bool(reg.get("pastille", True)))
+            var_nom.set(str(reg.get("nom") or ""))
+            defaut_icone = a["picto"] or surcouche.PICTOS.get(a["type"], "")
+            var_icone.set(str(reg.get("icone") or defaut_icone or ""))
+            defaut_couleur = surcouche.COULEURS_PICTOS.get(defaut_icone, "#8b93a7")
+            var_couleur.set(str(reg.get("couleur") or defaut_couleur))
+            try:
+                var_taille.set(float(reg.get("taille", 1.0)))
+            except (TypeError, ValueError):
+                var_taille.set(1.0)
+            try:
+                import pictos_animes as _pa
+                a_une_anim = defaut_icone in _pa.PICTOS_ANIMES
+            except Exception:
+                a_une_anim = False
+            var_gif.set(bool(reg.get("gif", True)) and a_une_anim)
+            case_gif.config(state="normal" if a_une_anim else "disabled")
+            var_logo.set(str(reg.get("logo") or ""))
+            maj_apercu_logo()
+            var_position.set(str(reg.get("position") or "bas"))
+            lab_type.config(text="%s  [%s]" % (a["titre"], a["type"] or "?"))
+            maj_apercu_couleur()
+            dessiner_icones()
+
+        def choisir_couleur():
+            _rgb, hexa = colorchooser.askcolor(color=var_couleur.get(),
+                                               parent=fenetre,
+                                               title="Couleur de la pastille")
+            if hexa:
+                var_couleur.set(hexa)
+                maj_apercu_couleur()
+
+        def maj_apercu_logo():
+            """Aperçu du logo de programme choisi pour le GIF animé."""
+            from PIL import Image
+            chemin = var_logo.get().strip()
+            apercu_logo.delete("all")
+            if not chemin:
+                apercu_logo.create_text(24, 24, text="—",
+                                        font=("Segoe UI", 10), fill=MUTED)
+                return
+            try:
+                import pictos_animes
+                img = pictos_animes.extraire_icône(chemin)
+                if img is None:
+                    raise ValueError("icône illisible")
+                img = img.convert("RGBA").resize((40, 40), Image.LANCZOS)
+                from PIL import ImageTk
+                photo = ImageTk.PhotoImage(img, master=fenetre)
+                apercu_logo.image = photo   # référence anti-GC
+                apercu_logo.create_image(24, 24, image=photo)
+            except Exception:
+                apercu_logo.create_text(24, 24, text="!",
+                                        font=("Segoe UI", 10), fill=DANGER)
+
+        def choisir_logo():
+            from tkinter import filedialog
+            chemin = filedialog.askopenfilename(
+                parent=fenetre,
+                title="Choisir le programme ou son icône (logo du GIF)",
+                filetypes=[("Programmes et icônes", "*.exe *.dll *.ico"),
+                           ("Tous les fichiers", "*.*")])
+            if chemin:
+                var_logo.set(chemin)
+                maj_apercu_logo()
+
+        def retirer_logo():
+            var_logo.set("")
+            maj_apercu_logo()
+
+        def enregistrer():
+            a = action_courante()
+            if a is None:
+                return
+            reg = {}
+            if not var_active.get():
+                reg["pastille"] = False
+            nom = var_nom.get().strip()
+            if nom:
+                reg["nom"] = nom
+            defaut_icone = a["picto"] or surcouche.PICTOS.get(a["type"], "")
+            icone = var_icone.get().strip()
+            if icone and icone != defaut_icone:
+                reg["icone"] = icone
+            defaut_couleur = surcouche.COULEURS_PICTOS.get(defaut_icone, "#8b93a7")
+            if var_couleur.get().lower() != defaut_couleur.lower():
+                reg["couleur"] = var_couleur.get()
+            if abs(var_taille.get() - 1.0) > 0.001:
+                reg["taille"] = round(var_taille.get(), 2)
+            if not var_gif.get():
+                reg["gif"] = False
+            logo = var_logo.get().strip()
+            if logo:
+                reg["logo"] = logo
+            position = var_position.get()
+            if position and position != "bas":
+                reg["position"] = position
+            if reg:
+                configs[a["cle"]] = reg
+            else:
+                configs.pop(a["cle"], None)
+            surcouche.config_ecrire({"actions": configs})
+            remplir_arbre()
+            selectionner_action(etat["index"])
+            charger()
+
+        def reinitialiser():
+            a = action_courante()
+            if a is None:
+                return
+            configs.pop(a["cle"], None)
+            surcouche.config_ecrire({"actions": configs})
+            remplir_arbre()
+            selectionner_action(etat["index"])
+            charger()
+
+        lab_type = tk.Label(form, text="Action : —", bg=PANEL, fg=TEXT,
+                            font=("Segoe UI Semibold", 10))
+        lab_type.pack(anchor="w", padx=12, pady=(12, 6))
+
+        case_active = tk.Checkbutton(form, text="Pastille activée pour cette action",
+                                     variable=var_active, bg=PANEL, fg=TEXT,
+                                     font=("Segoe UI", 9),
+                                     activebackground=PANEL, selectcolor=PANEL)
+        case_active.pack(anchor="w", padx=12, pady=(0, 6))
+
+        tk.Label(form, text="Nom (vide = titre de l'action)",
+                 bg=PANEL, fg=MUTED, font=("Segoe UI", 9)).pack(anchor="w", padx=12)
+        tk.Entry(form, textvariable=var_nom, font=("Segoe UI", 10)
+                 ).pack(fill="x", padx=12, pady=(2, 6))
+
+        tk.Label(form, text="Icône (clique sur un pictogramme)",
+                 bg=PANEL, fg=MUTED, font=("Segoe UI", 9)).pack(anchor="w", padx=12)
+
+        # Palette classée par catégories
+        ICONES_CATEGORIEES = [
+            ("Audio / Volume", ["🎚️", "🎛️", "🔊", "🔉", "🔇", "🔈", "🔔", "📢"]),
+            ("Lumières", ["💡", "🔦", "🕯️", "🏮", "🔆", "🔅"]),
+            ("Micro / Enregistrement", ["🎤", "🎙️", "⏺", "⏯", "⏮", "⏭", "⏸", "▶", "⏹"]),
+            ("Caméra / Vidéo", ["🎥", "📹", "🎬", "🎞", "📼", "📷", "📸"]),
+            ("Programmes", ["🚀", "💻", "🖥️", "⌨️", "🖱️", "📟", "💾", "📀"]),
+            ("Jeux / Disquettes", ["🎮", "🕹️", "🎲", "🃏", "♠️", "♥️", "♣️", "♦️"]),
+            ("Web / Sites", ["🌐", "🔗", "📎", "🔍", "📡", "📶"]),
+            ("Système / Commandes", ["⚙️", "🔧", "🔨", "🛠️", "⚡", "🔌", "🔋", "🔒", "🔓"]),
+            ("Température / Météo", ["🌡️", "❄️", "☀️", "🌧️", "⛈️"]),
+            ("Temps / Minuteur", ["⏰", "⏱️", "⌛", "⏳", "📅", "📆"]),
+            ("Notifications", ["🔔", "🔕", "📣", "📯", "🚨", "🚓"]),
+            ("Musique", ["🎵", "🎶", "🎼", "🎹", "🥁", "🎸", "🎺", "🎷"]),
+            ("Couleurs / Design", ["🎨", "🖌️", "🖍️", "✏️", "📝", "📋"]),
+            ("Divers", ["⭐", "🌟", "💎", "🔥", "💯", "✅", "❌", "⚠️",
+                         "❓", "❗", "💤", "😴", "🎯", "🏆", "👑"]),
+        ]
+        # Fusion avec les icônes existantes (sans doublons, en conservant l'ordre)
+        _vues = set()
+        ICONES_CATEGORIEES = [
+            (nom, [e for e in icones if not (e in _vues or _vues.add(e))])
+            for nom, icones in ICONES_CATEGORIEES
+        ]
+        _existantes = set(surcouche.COULEURS_PICTOS.keys()) | set(surcouche.PICTOS.values())
+        _toutes_vues = {e for _n, lst in ICONES_CATEGORIEES for e in lst}
+        restantes = [e for e in _existantes if e not in _toutes_vues]
+        if restantes:
+            ICONES_CATEGORIEES.append(("Autres", restantes))
+
+        CELL = 44
+        TARIE_CAT = 24   # hauteur d'un en-tête de catégorie
+        ICONE_PX = 32    # taille carrée fixe de chaque icône rendu
+
+        # Cache des images PhotoImage par emoji (rendu à taille fixe pour
+        # un alignement parfait quelle que soit la taille native de l'emoji).
+        _cache_icones = {}
+
+        def _image_emoji(e):
+            if e in _cache_icones:
+                return _cache_icones[e]
+            from PIL import Image, ImageDraw, ImageFont
+            import tkinter as _tk
+            # Rend l'emoji sur une image carrée avec Pillow
+            size = ICONE_PX * 4  # sur-échantillonnage
+            img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+            d = ImageDraw.Draw(img)
+            try:
+                font = ImageFont.truetype("seguiemod.ttf", int(size * 0.72))
+            except Exception:
+                try:
+                    font = ImageFont.truetype("segoeuiemodji.ttf", int(size * 0.72))
+                except Exception:
+                    font = ImageFont.load_default()
+            bbox = d.textbbox((0, 0), e, font=font)
+            tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
+            # Centre l'emoji dans l'image carrée
+            tx = (size - tw) // 2 - bbox[0]
+            ty = (size - th) // 2 - bbox[1]
+            d.text((tx, ty), e, font=font, fill=(30, 30, 30, 255))
+            img = img.resize((ICONE_PX, ICONE_PX), Image.LANCZOS)
+            from PIL import ImageTk
+            photo = ImageTk.PhotoImage(img, master=icone_canvas)
+            _cache_icones[e] = photo
+            return photo
+
+        # Canvas scrollable pour la grille d'icônes (hauteur fixe avec scroll)
+        icone_cadre = tk.Frame(form, bg=PANEL)
+        icone_cadre.pack(fill="x", padx=12, pady=(2, 4))
+        icone_canvas = tk.Canvas(icone_cadre, bg=PANEL, highlightthickness=0,
+                                 height=280)
+        icone_scroll = ttk.Scrollbar(icone_cadre, orient="vertical",
+                                     command=icone_canvas.yview)
+        icone_canvas.config(yscrollcommand=icone_scroll.set)
+        icone_scroll.pack(side="right", fill="y")
+        icone_canvas.pack(side="left", fill="both", expand=True)
+
+        # Liste plate pour le clic : (emoji, x, y, w, h)
+        _zones_clic = []
+        _derniere_largeur = [0]
+
+        def dessiner_icones():
+            largeur = icone_canvas.winfo_width()
+            if largeur <= 1:
+                return
+            _derniere_largeur[0] = largeur
+            icone_canvas.delete("all")
+            _zones_clic.clear()
+            selection = var_icone.get()
+            cols = max(4, largeur // CELL)
+            y = 4
+            for cat_nom, icones in ICONES_CATEGORIEES:
+                if not icones:
+                    continue
+                # En-tête de catégorie
+                icone_canvas.create_text(4, y, text=cat_nom, anchor="nw",
+                                         font=("Segoe UI Semibold", 9), fill=MUTED)
+                y += TARIE_CAT
+                for i, e in enumerate(icones):
+                    col = i % cols
+                    lig = i // cols
+                    cx = col * CELL + CELL // 2
+                    cy = y + lig * CELL + CELL // 2
+                    if e == selection:
+                        icone_canvas.create_rectangle(
+                            cx - CELL // 2 + 2, cy - CELL // 2 + 2,
+                            cx + CELL // 2 - 2, cy + CELL // 2 - 2,
+                            outline=ACCENT, width=2)
+                    try:
+                        photo = _image_emoji(e)
+                        icone_canvas.create_image(cx, cy, image=photo)
+                    except Exception:
+                        icone_canvas.create_text(cx, cy, text=e,
+                                                 font=("Segoe UI Emoji", 18))
+                    _zones_clic.append((e, col * CELL, y + lig * CELL, CELL, CELL))
+                nb_lig = (len(icones) + cols - 1) // cols
+                y += nb_lig * CELL + 8   # espace après la catégorie
+            icone_canvas.config(scrollregion=(0, 0, largeur, y + 4))
+
+        def clic_icone(evenement):
+            x, y = evenement.x, evenement.y + icone_canvas.canvasy(0)
+            for e, zx, zy, zw, zh in _zones_clic:
+                if zx <= x < zx + zw and zy <= y < zy + zh:
+                    var_icone.set(e)
+                    return
+
+        def _sur_configure(e):
+            # Redessine seulement si la largeur a vraiment changé
+            if abs(e.width - _derniere_largeur[0]) > 4:
+                dessiner_icones()
+
+        icone_canvas.bind("<Button-1>", clic_icone)
+        icone_canvas.bind("<MouseWheel>", lambda e: icone_canvas.yview_scroll(
+            int(-1 * (e.delta / 120)), "units"))
+        icone_canvas.bind("<Configure>", _sur_configure)
+        var_icone.trace_add("write", lambda *_a: dessiner_icones())
+        # Dessin initial après que le widget ait une largeur
+        icone_canvas.after(80, dessiner_icones)
+
+        case_gif = tk.Checkbutton(form, text="Animation GIF animée (si disponible)",
+                                  variable=var_gif, bg=PANEL, fg=TEXT,
+                                  font=("Segoe UI", 9),
+                                  activebackground=PANEL, selectcolor=PANEL)
+        case_gif.pack(anchor="w", padx=12, pady=(0, 6))
+
+        rangee_logo = tk.Frame(form, bg=PANEL)
+        rangee_logo.pack(anchor="w", padx=12, pady=(0, 6))
+        tk.Label(rangee_logo, text="Logo du programme (GIF animé)",
+                 bg=PANEL, fg=MUTED, font=("Segoe UI", 9)).pack(side="left")
+        apercu_logo = tk.Canvas(rangee_logo, width=48, height=48, bg=PANEL,
+                                highlightthickness=0)
+        apercu_logo.pack(side="left", padx=(8, 6))
+        PillButton(rangee_logo, "Choisir…", choisir_logo, "quiet"
+                   ).pack(side="left", padx=(0, 4))
+        PillButton(rangee_logo, "Retirer", retirer_logo, "quiet"
+                   ).pack(side="left")
+        maj_apercu_logo()
+
+        rangee_couleur = tk.Frame(form, bg=PANEL)
+        rangee_couleur.pack(anchor="w", padx=12, pady=(0, 6))
+        tk.Label(rangee_couleur, text="Couleur", bg=PANEL, fg=MUTED,
+                 font=("Segoe UI", 9)).pack(side="left")
+        apercu_couleur = tk.Label(rangee_couleur, text="  ", bg="#8b93a7",
+                                  width=4, relief="groove", bd=1)
+        apercu_couleur.pack(side="left", padx=(10, 6))
+        PillButton(rangee_couleur, "Choisir…", choisir_couleur, "quiet"
+                   ).pack(side="left")
+        var_couleur.trace_add("write", maj_apercu_couleur)
+
+        tk.Label(form, text="Taille de la pastille", bg=PANEL, fg=MUTED,
+                 font=("Segoe UI", 9)).pack(anchor="w", padx=12)
+        rangee_taille = tk.Frame(form, bg=PANEL)
+        rangee_taille.pack(fill="x", padx=12, pady=(2, 6))
+        lab_taille = tk.Label(rangee_taille, text="100 %", bg=PANEL, fg=TEXT,
+                              font=("Segoe UI", 9), width=7)
+        ttk.Scale(rangee_taille, from_=0.5, to=2.0, variable=var_taille,
+                  length=200,
+                  command=lambda _v: lab_taille.config(
+                      text="%d %%" % round(var_taille.get() * 100))
+                  ).pack(side="left")
+        lab_taille.pack(side="left", padx=(10, 0))
+        var_taille.trace_add("write", lambda *_a: lab_taille.config(
+            text="%d %%" % round(var_taille.get() * 100)))
+
+        tk.Label(form, text="Position de la pastille à l’écran",
+                 bg=PANEL, fg=MUTED, font=("Segoe UI", 9)).pack(anchor="w", padx=12)
+        rangee_position = tk.Frame(form, bg=PANEL)
+        rangee_position.pack(anchor="w", padx=12, pady=(2, 6))
+        ttk.Combobox(rangee_position, textvariable=var_position, state="readonly",
+                     values=["bas", "haut", "bas_gauche", "bas_droite"],
+                     width=16).pack(side="left")
+        tk.Label(rangee_position, text="(bas = bas-centre par défaut)",
+                 bg=PANEL, fg=MUTED, font=("Segoe UI", 8)).pack(side="left", padx=(8, 0))
+
+        rangee_actions = tk.Frame(form, bg=PANEL)
+        rangee_actions.pack(anchor="w", padx=12, pady=(6, 12))
+        PillButton(rangee_actions, "Enregistrer", enregistrer, "accent"
+                   ).pack(side="left", padx=(0, 8))
+        PillButton(rangee_actions, "Réinitialiser cette action", reinitialiser,
+                   "quiet").pack(side="left", padx=(0, 8))
+        PillButton(rangee_actions, "Fermer", fenetre.destroy, "quiet"
+                   ).pack(side="left")
+
+        arbre.bind("<<TreeviewSelect>>", charger)
+        if actions:
+            selectionner_action(0)
+            fenetre.after(120, charger)   # laisse l'arbre maj sa sélection
 
     def _carte_demarrage(self, parent):
         carte = _carte(parent, "DÉMARRAGE AVEC WINDOWS")
@@ -1530,12 +2190,13 @@ class Parametres:
                    self.ouvrir_tutoriels, variant="accent").pack(anchor="w")
 
         carte_lanceur = _carte(page, "LANCEUR")
-        tk.Label(carte_lanceur.content, text="Relance le lanceur (zone de notification, "
-                                             "disquettes, volets) sans redémarrer la session.",
+        tk.Label(carte_lanceur.content, text="Redémarre tous les services, le panneau du bureau "
+                                             "et le lanceur (zone de notification). Nettoie aussi "
+                                             "les processus zombies (doublons) avant de relancer.",
                  bg=PANEL, fg=MUTED, font=("Segoe UI", 9), wraplength=620,
                  justify="left").pack(anchor="w", pady=(4, 8))
-        PillButton(carte_lanceur.content, "Redémarrer le lanceur",
-                   self.redemarrer_lanceur, variant="quiet").pack(anchor="w")
+        PillButton(carte_lanceur.content, "Redémarrer tous les services et l’application",
+                   self.redemarrer_application, variant="accent").pack(anchor="w")
         self._carte_a_propos(page)
         return hote
 
@@ -1608,6 +2269,24 @@ class Parametres:
                                                "dans cette installation.")
         except OSError as exc:
             messagebox.showerror("Ziskbit", "Redémarrage impossible : " + erreurs.court(exc))
+
+    def redemarrer_application(self):
+        """Redémarre toute l'application : scan des zombies, arrêt des services,
+        puis relance services + panneau + lanceur via redemarrer_complet.py."""
+        script = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                              "redemarrer_complet.py")
+        if not os.path.exists(script):
+            messagebox.showerror("Ziskbit",
+                                 "Script de redémarrage introuvable : " + script)
+            return
+        try:
+            subprocess.Popen(
+                [sys.executable, script],
+                creationflags=subprocess.CREATE_NO_WINDOW
+                if hasattr(subprocess, "CREATE_NO_WINDOW") else 0)
+        except OSError as exc:
+            messagebox.showerror("Ziskbit",
+                                 "Redémarrage impossible : " + erreurs.court(exc))
 
     # ------------------------------------------------------------------
     #  Actions météo (inchangées)
