@@ -521,6 +521,8 @@ class SurveillanceC411:
         base = carte["taille"]
         w, h = max(1, int(base[0] * zoom)), max(1, int(base[1] * zoom))
         carte["zone_img"].configure(width=w, height=h)
+        # La fenêtre canvas doit suivre : sans cela le zoom est rogné à l'affichage.
+        carte["canvas"].itemconfigure(carte["window"], width=w + 16, height=h + 96)
         from PIL import ImageTk
         src = carte.get("photo_source") or self._images_pil.get(carte.get("hash"))
         if src is not None:
@@ -566,6 +568,7 @@ class SurveillanceC411:
         taille = self._taille_affiche()
         cadre = tk.Frame(self.canvas_cartes, bg=BG, width=taille[0] + 16)
         window = self.canvas_cartes.create_window((0, 0), anchor="nw", window=cadre)
+        self.canvas_cartes.itemconfigure(window, width=taille[0] + 16, height=taille[1] + 96)
         zone_img = tk.Frame(cadre, bg=CARTE, width=taille[0], height=taille[1])
         zone_img.pack(padx=8, pady=(8, 6))
         zone_img.pack_propagate(False)
@@ -866,6 +869,7 @@ class SurveillanceC411:
         cadre = tk.Frame(self.canvas_resultats, bg=BG, width=self._taille_affiche_recherche()[0] + 16)
         taille = self._taille_affiche_recherche()
         window = self.canvas_resultats.create_window((0, 0), anchor="nw", window=cadre)
+        self.canvas_resultats.itemconfigure(window, width=taille[0] + 16, height=taille[1] + 96)
         zone_img = tk.Frame(cadre, bg=CARTE, width=taille[0], height=taille[1],
                             highlightthickness=2, highlightbackground=LINE)
         zone_img.pack(padx=8, pady=(8, 6))
