@@ -553,25 +553,90 @@ def valider_enregistrer_surveillances(liste) -> list:
     return []
 
 
+class _SessionQBitPartagee:
+    """Session WebUI unique, réutilisée par tous les threads du service.
+
+    qBittorrent limite le nombre de sessions simultanées. Créer un opener et
+    refaire un login à chaque lecture du panneau finissait par invalider les
+    sessions des autres appels (et provoquer des 403). Le verrou évite aussi
+    les reconnects simultanés.
+    """
+
+    def __init__(self, base: str, cfg: dict):
+        self.base = base.rstrip("/")
+        self.cfg = dict(cfg or {})
+        self.opener = build_opener(HTTPCookieProcessor(CookieJar()))
+        self.verrou = threading.RLock()
+        self.connectee = False
+        with self.verrou:
+            self._connecter()
+
+    def _connecter(self) -> None:
+        """Ouvre une session, avec repli pour les anciennes versions WebUI."""
+        racine = self.base[:-7] if self.base.endswith("/api/v2") else self.base
+        identifiants = urllib.parse.urlencode({
+            "username": self.cfg.get("qbit_user") or "",
+            "password": self.cfg.get("qbit_pass") or "",
+        }).encode()
+        headers = {
+            "Content-Type": "application/x-www-form-urlencoded",
+            "Referer": racine,
+            "Origin": racine,
+        }
+        try:
+            with self.opener.open(
+                    Request(self.base + "/auth/login", data=identifiants, headers=headers),
+                    timeout=8) as reponse:
+                corps = reponse.read()
+                if reponse.status in (200, 204) and corps.strip() != b"Fails.":
+                    self.connectee = True
+                    return
+        except urllib.error.HTTPError as exc:
+            if exc.code not in (401, 404):
+                raise RuntimeError(
+                    "Connexion qBittorrent refusée (identifiants ou droits WebUI).") from exc
+        with self.opener.open(
+                Request(self.base + "/login", data=identifiants, headers=headers),
+                timeout=8) as reponse:
+            if reponse.read().strip() != b"Ok.":
+                raise RuntimeError("Connexion qBittorrent refusée.")
+        self.connectee = True
+
+    def open(self, requete, timeout=8):
+        """Ouvre une requête en réutilisant la session, avec un seul reconnect."""
+        with self.verrou:
+            if not self.connectee:
+                self._connecter()
+            try:
+                return self.opener.open(requete, timeout=timeout)
+            except urllib.error.HTTPError as exc:
+                if exc.code not in (401, 403):
+                    raise
+                exc.close()
+                self.connectee = False
+                self._connecter()
+                return self.opener.open(requete, timeout=timeout)
+
+
+_SESSION_QBIT = None
+_SESSION_QBIT_CLE = None
+_SESSION_QBIT_VERROU = threading.Lock()
+
+
 def _session_qbittorrent(base: str, cfg: dict):
-    """Connexion WebUI, compatible toutes versions : qBittorrent ≥ 5.3 utilise
-    /auth/login (réponse vide), les versions antérieures /login (réponse « Ok. »)."""
-    ouvrir = build_opener(HTTPCookieProcessor(CookieJar()))
-    identifiants = urllib.parse.urlencode({
-        "username": cfg.get("qbit_user") or "",
-        "password": cfg.get("qbit_pass") or "",
-    }).encode()
-    try:
-        reponse = ouvrir.open(Request(base + "/auth/login", data=identifiants), timeout=8)
-        if reponse.status in (200, 204):
-            return ouvrir
-    except urllib.error.HTTPError as exc:
-        if exc.code not in (401, 404):
-            raise RuntimeError("Connexion qBittorrent refusée (identifiants ou droits WebUI).")
-    reponse = ouvrir.open(Request(base + "/login", data=identifiants), timeout=8)
-    if reponse.read().strip() != b"Ok.":
-        raise RuntimeError("Connexion qBittorrent refusée.")
-    return ouvrir
+    """Retourne la session WebUI partagée, sans secret dans la clé de cache."""
+    global _SESSION_QBIT, _SESSION_QBIT_CLE
+    cle = (base, str(cfg.get("qbit_user") or ""))
+    with _SESSION_QBIT_VERROU:
+        if _SESSION_QBIT is None or cle != _SESSION_QBIT_CLE:
+            _SESSION_QBIT = _SessionQBitPartagee(base, cfg)
+            _SESSION_QBIT_CLE = cle
+        else:
+            # Prend en compte un mot de passe modifié sans recréer de session
+            # à chaque lecture ; le secret reste uniquement en mémoire.
+            with _SESSION_QBIT.verrou:
+                _SESSION_QBIT.cfg = dict(cfg or {})
+        return _SESSION_QBIT
 
 
 def sync_categories_qbittorrent() -> None:
