@@ -125,7 +125,8 @@ ITEMS_BANDEAU = (
     ("eclairage", "Éclairage", None, "eclairage"),
     ("climat", "Climat", None, "climat"),
     ("fiches", "Fiches", None, "fiches"),
-    ("minuteur", "Monitoring LCD", "monitoring_lcd", "minuteur"),
+    ("minuteur", "Minuteur", None, "minuteur"),
+    ("monitoring_lcd", "Monitoring LCD", "monitoring_lcd", None),
 )
 URL_METEO = "http://127.0.0.1:8415/meteo"
 URL_STOCKAGE = "http://127.0.0.1:8415/stockage"
@@ -2004,7 +2005,7 @@ class Panneau:
                                   fill=BG, outline=LINE)
             ids["nom"] = self.canvas.create_text(
                 x + 48, y + 16, text=nom,
-                font=("Segoe UI Semibold", 8 if cle == "minuteur" else 9), fill=TEXT)
+                font=("Segoe UI Semibold", 8 if cle == "monitoring_lcd" else 9), fill=TEXT)
             cibles = [ids["fond"], ids["nom"]]
             if service or carte:
                 # Bouton play/stop à la place de l'interrupteur :
@@ -2072,6 +2073,9 @@ class Panneau:
         self.ancrage = None
 
         self._place()
+        # Si la carte Minuteur est visible, Monitoring LCD est lancé avec
+        # elle au démarrage, sans coupler leurs arrêts manuels.
+        self.racine.after(1500, self._demarrer_monitoring_lcd_pour_minuteur)
         self.racine.after(400, self._animer_halos)
         self._tick_midi_rapide()          # MIDI temps réel (10 Hz)
         self.racine.after(200, self._tick_pictos)
@@ -2264,7 +2268,6 @@ class Panneau:
         "c411": "c411",
         "midi": "midi",
         "stockage": "stockage",
-        "minuteur": "monitoring_lcd",
     }
     COLONNE_GAUCHE = ("eclairage", "camera", "c411", "midi")
     COLONNE_DROITE = ("climat", "lanceur", "stockage", "fiches", "minuteur")
@@ -3169,11 +3172,25 @@ class Panneau:
         except OSError as exc:
             journaliser("Échec ouverture Paramètres : %s" % exc)
 
+    def _demarrer_monitoring_lcd_pour_minuteur(self):
+        """Minuteur a besoin du service LCD pour ses valeurs en direct."""
+        if not self.cartes_visibles.get("minuteur", True):
+            return
+        with ETAT.verrou:
+            actif = ETAT.services.get("monitoring_lcd")
+        if actif is True:
+            return
+        # _basculer_item utilise aussi le repli direct si le superviseur est
+        # absent ; l'appel de démarrage est idempotent si le service est actif.
+        self._basculer_item("monitoring_lcd")
+
     def _basculer_carte(self, nom):
         """Masque/affiche une carte sans modifier son service."""
         self.cartes_visibles[nom] = not self.cartes_visibles.get(nom, True)
         self._ecrire_cartes_config()
         self._reconstruire_grille_dynamique()
+        if nom == "minuteur" and self.cartes_visibles[nom]:
+            self._demarrer_monitoring_lcd_pour_minuteur()
 
     def _basculer_carte_lanceur(self):
         """Compatibilité : bascule de la carte Lanceur."""
@@ -3611,9 +3628,13 @@ class Panneau:
         # Reconstruction uniquement si la visibilité d'une carte change.
         # Le calcul est trivial et reste dans le thread Tk. La petite
         # configuration est relue pour prendre en compte les Paramètres.
+        minuteur_avant = self.cartes_visibles.get("minuteur", True)
         cartes_lues = self._lire_cartes_config()
         if cartes_lues is not None:
             self.cartes_visibles = self._normaliser_cartes(cartes_lues)
+        minuteur_apres = self.cartes_visibles.get("minuteur", True)
+        if minuteur_apres and not minuteur_avant:
+            self._demarrer_monitoring_lcd_pour_minuteur()
         services_grille, valides_grille, c411_grille = self._lire_etat_grille()
         signature = self._signature_etat_grille(
             services_grille, valides_grille, c411_grille)

@@ -2511,7 +2511,8 @@ class Parametres:
         tk.Label(carte.content,
                  text="Ces cases masquent ou affichent les cartes sans arrêter de service. "
                       "Pour une carte liée à un service, l'arrêt du service la masque aussi. "
-                      "La pastille Lanceur du bandeau fait de même pour sa carte.",
+                      "Minuteur est une carte ; Monitoring LCD est un service distinct. "
+                      "Afficher Minuteur lance automatiquement Monitoring LCD si nécessaire.",
                  bg=PANEL, fg=MUTED, font=("Segoe UI", 8), wraplength=620,
                  justify="left").pack(anchor="w", pady=(4, 0))
 
