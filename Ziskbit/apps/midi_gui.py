@@ -3,7 +3,7 @@
 
 Deux volets dessinés d'après les layouts (Trigger Finger Pro, KeyLab
 Essential 49 MK4), éditeur d'actions complet (programme, disquette .cfg,
-fichier audio WAV/MP3, site web, raccourci clavier), banques A/B/C/D, profils automatiques par
+fichier audio WAV/MP3, site web, raccourci clavier), mappings du contrôleur, profils automatiques par
 fenêtre active, MIDI Learn en un clic et journal en direct. Démarre tout
 seul le service d'écoute (midi-nexus.py) s'il ne tourne pas encore.
 """
@@ -163,6 +163,7 @@ LIBELLES_COURTS = {
     "launch_exe": "EXE", "disquette": "CFG", "audio": "Son", "url": "Web",
     "hotkey": "Touches", "commande": "Cmd", "voicemeeter": "VM", "obs": "OBS",
 }
+VUE_CONTROLEUR = "Mappings du contrôleur"
 
 
 class EtatPartage:
@@ -306,6 +307,10 @@ class VoletMidi:
         self.panels_appareils = []
         self.panneau_editeur = None
         self._cache_photos = {}
+        # Noms techniques des lampes choisies pour l'action MIDI. Liste vide =
+        # toutes les lampes (comportement des anciens mappings).
+        self.lampes_selectionnees = []
+        self._lampes_labels = {}
 
         nom = self.layout.get("name") or identifiant_appareil
         root.title(f"Ziskbit · MIDI — {nom}")
@@ -342,7 +347,7 @@ class VoletMidi:
         self.fenetre = root          # Toplevel/racine de CE volet
         self._construire(parent)
 
-        # Fenêtre Paramètres séparée : banques, sortie, port, éditeur de
+        # Fenêtre Paramètres séparée : sortie, port, éditeur de
         # mapping, journal. Construite MASQUÉE : les panneaux arrondis y
         # mesurent leur contenu seulement une fois affichés — on les
         # rafraîchit donc au premier affichage (voir _raffraichir_panneaux).
@@ -471,7 +476,7 @@ class VoletMidi:
         self.root.bind("<Configure>", self._ajuster_hauteur_fenetre)
 
     def _construire_parametres(self, parent):
-        """Fenêtre Paramètres : statut, boutons, banques, sortie, port,
+        """Fenêtre Paramètres : statut, boutons, sortie, port,
         éditeur d'action et journal en direct."""
         self._entete(parent)
         self._bande_controles(parent)
@@ -515,15 +520,6 @@ class VoletMidi:
         bande = RoundedPanel(parent)
         bande.pack(fill="x", padx=18, pady=8)
         c = bande.content
-        ligne = tk.Frame(c, bg=PANEL)
-        ligne.pack(anchor="w")
-        tk.Label(ligne, text="Banque :", bg=PANEL, fg=TEXT,
-                 font=("Segoe UI Semibold", 10)).pack(side="left", padx=(0, 8))
-        self.boutons_banques = {}
-        for b in midi_nexus.BANQUES:
-            bouton = PillButton(ligne, f"Banque {b}", lambda bb=b: self._choisir_banque(bb), "quiet", width=92)
-            bouton.pack(side="left", padx=3)
-            self.boutons_banques[b] = bouton
         note_profils = tk.Label(c, text="Les profils OBS/DAW s'activent tout seuls quand l'application est au premier plan.",
                                 bg=PANEL, fg=MUTED, font=("Segoe UI", 8))
         note_profils.pack(anchor="w", pady=(6, 0))
@@ -1349,7 +1345,7 @@ class VoletMidi:
         self.combo_vue = ttk.Combobox(ligne_vue, textvariable=self.vue_var, state="readonly", width=32)
         self.combo_vue.pack(side="left")
         self.combo_vue.bind("<<ComboboxSelected>>", lambda _e: self._maj_tout())
-        note_vues = tk.Label(c, text="Un profil ne joue que si l'application est au premier plan ; la banque reste active.",
+        note_vues = tk.Label(c, text="Les mappings du contrôleur restent actifs ; un profil ne joue que lorsque l'application correspondante est au premier plan.",
                              bg=PANEL, fg=MUTED, font=("Segoe UI", 8))
         note_vues.pack(anchor="w")
         interface.texte_fluide(note_vues)
@@ -1389,11 +1385,29 @@ class VoletMidi:
         self.bouton_choisir_cible = PillButton(ligne_cible, "Choisir…", self._choisir_cible, "quiet", height=30)
         self.bouton_choisir_cible.grid(row=0, column=2, padx=(6, 0))
 
+        # Lampes — visible uniquement pour les actions « Lumière ». Le champ
+        # est en lecture seule : le choix multiple se fait dans une petite
+        # fenêtre, comme pour les faders Voicemeter.
+        self.label_lampes = tk.Label(grille, text="Lampes", bg=PANEL, fg=MUTED, font=("Segoe UI", 9))
+        self.label_lampes.grid(row=2, column=0, sticky="w", pady=2)
+        ligne_lampes = tk.Frame(grille, bg=PANEL)
+        ligne_lampes.grid(row=2, column=1, sticky="we", padx=8, pady=2)
+        ligne_lampes.columnconfigure(0, weight=1)
+        self.lampes_var = tk.StringVar(value="Toutes les lampes")
+        self.champ_lampes = ttk.Entry(ligne_lampes, textvariable=self.lampes_var, state="readonly")
+        self.champ_lampes.grid(row=0, column=0, sticky="we")
+        self.bouton_choisir_lampes = PillButton(ligne_lampes, "Choisir…", self._choisir_lampes,
+                                                "quiet", height=30)
+        self.bouton_choisir_lampes.grid(row=0, column=1, padx=(6, 0))
+        self.bouton_toutes_lampes = PillButton(ligne_lampes, "Toutes", self._toutes_lampes,
+                                               "quiet", height=30)
+        self.bouton_toutes_lampes.grid(row=0, column=2, padx=(6, 0))
+
         # Détail — options/comportement, libellé adapté au type.
         self.label_detail = tk.Label(grille, text="Détail", bg=PANEL, fg=MUTED, font=("Segoe UI", 9))
-        self.label_detail.grid(row=2, column=0, sticky="w", pady=2)
+        self.label_detail.grid(row=3, column=0, sticky="w", pady=2)
         ligne_detail = tk.Frame(grille, bg=PANEL)
-        ligne_detail.grid(row=2, column=1, sticky="we", padx=8, pady=2)
+        ligne_detail.grid(row=3, column=1, sticky="we", padx=8, pady=2)
         ligne_detail.columnconfigure(0, weight=1)
         self.champ_args = ttk.Entry(ligne_detail)
         self.champ_args.grid(row=0, column=0, sticky="we")
@@ -1507,7 +1521,9 @@ class VoletMidi:
     # ------------------------------------------------------------------
 
     def _vues_disponibles(self) -> list:
-        vues = [f"Banque {b}" for b in midi_nexus.BANQUES]
+        # Les banques restent dans le deck, mais ne sont plus exposées dans
+        # Paramètres : l'entrée par défaut édite les mappings du contrôleur.
+        vues = [VUE_CONTROLEUR]
         for identifiant in self.layouts:
             for profil in sorted(self.deck["appareils"].get(identifiant, {}).get("profils", {})):
                 if f"Profil · {profil}" not in vues:
@@ -1518,8 +1534,9 @@ class VoletMidi:
         vue = self.vue_var.get() if getattr(self, "vue_var", None) else ""
         if vue.startswith("Profil · "):
             return ("profil", vue[9:])
-        banque = vue[7:] if vue.startswith("Banque ") else self.deck.get("banque", "A")
-        return ("banque", banque)
+        # Toute valeur non-profil, y compris une ancienne valeur « Banque X »,
+        # revient aux mappings du contrôleur sans exposer les banques.
+        return ("banque", self.deck.get("banque", "A"))
 
     def _entry_vue(self, control_id, appareil_id=None):
         genre, valeur = self._vue_courante()
@@ -1545,12 +1562,6 @@ class VoletMidi:
         self.deck["banque"] = banque
         midi_nexus.enregistrer_deck(self.deck)
         self._maj_tout()
-
-    def _maj_boutons_banque(self):
-        for b, bouton in self.boutons_banques.items():
-            actif = self.deck.get("banque", "A") == b and not self._vue_courante()[0] == "profil"
-            bouton.variant = "accent" if actif else "quiet"
-            bouton._paint(False)
 
     def _choisir_sortie(self, _event=None):
         choix = self.combo_sortie.get()
@@ -2007,6 +2018,8 @@ class VoletMidi:
         self._remplit(self.champ_titre, entry.get("titre") or "")
         self._fixer_action(str(entry.get("type") or "none"), str(entry.get("cible") or ""))
         type_action = self._type_courant()
+        self.lampes_selectionnees = (midi_nexus.lampes_selection(entry)
+                                     if type_action == "lampe" else [])
         # La précision vit soit dans champ_cible (types à cible libre),
         # soit dans champ_cible_liste (OBS : c'est le nom de scène/source,
         # stocké en Arguments), soit nulle part (lampe : cible = réglage).
@@ -2034,7 +2047,7 @@ class VoletMidi:
         valeurs = self._vues_disponibles()
         self.combo_vue["values"] = valeurs
         genre, valeur = self._vue_courante()
-        cible = (f"Profil · {valeur}" if genre == "profil" else f"Banque {valeur}")
+        cible = f"Profil · {valeur}" if genre == "profil" else VUE_CONTROLEUR
         if cible not in valeurs:
             cible = valeurs[0]
         self.combo_vue.set(cible)
@@ -2145,6 +2158,13 @@ class VoletMidi:
                     "OBS ne répond pas : tape le nom exact (OBS lancé ? serveur activé ?) ou "
                     "relance « Tester OBS » dans Plus d'options, puis ↻.")
 
+        # --- rangée « Lampes » : choix un ou plusieurs appareils -----------
+        est_lampe = type_action == "lampe"
+        montrer(self.label_lampes, est_lampe)
+        montrer(self.champ_lampes.master, est_lampe)
+        if est_lampe:
+            self._maj_resume_lampes()
+
         # --- rangée « Détail » (options / comportement) --------------------
         detail = {
             "launch_exe": "Options",
@@ -2201,8 +2221,9 @@ class VoletMidi:
             "commande": "Commande Windows complète, ex : notepad.exe C:\\notes.txt — ou un script .bat / .ps1 suivi de ses arguments.",
             "voicemeeter": "« Choisir des faders… » : coche un ou PLUSIEURS réglages (ils bougent ensemble). "
                            "Comportement : VIDE = volume au fader/knob (0-127 → -60/0 dB) · « toggle » = on/off à chaque appui · ou une valeur fixe (ex : 1). Nécessite Voicemeter lancé.",
-            "lampe": "Comportement : VIDE = réglage au knob/fader · « toggle » = on/off à chaque appui · ou une valeur fixe (ex : 40 = scène tamisée). "
-                     "Appliqué à toutes les lampes du volet Éclairage (Tuya + PC RVB).",
+            "lampe": "Lampes : « Choisir… » permet de cibler une ou plusieurs lampes ; « Toutes » rétablit le comportement global. "
+                     "Sans choix, tous les appareils du volet Éclairage sont commandés (compatibilité avec les anciens mappings). "
+                     "Comportement : VIDE = réglage au knob/fader · « toggle » = on/off à chaque appui · ou une valeur fixe (ex : 40 = scène tamisée).",
             "none": "Contrôle libre : il ne déclenche rien mais reste visible et assignable plus tard.",
         }
         cle_aide = (f"obs_{cible_fixe}" if type_action == "obs" else type_action)
@@ -2301,22 +2322,31 @@ class VoletMidi:
             self._pose_placeholder(self.champ_args, self._ph_args)
 
     def _fenetre_liste(self, titre, items, extraits, appliquer,
-                       multiple=False, selection_init=None):
+                       multiple=False, selection_init=None, retour_liste=False):
         """Petite fenêtre de choix : liste d'éléments fournis.
 
         multiple=True : sélection multiple (clic = coche/décoche), Valider
         renvoie les éléments choisis joints par « | » (cibles multi-cibles).
+        retour_liste=True renvoie plutôt une liste Python, utile lorsque les
+        noms peuvent eux-mêmes contenir le séparateur « | ».
         """
         fenetre = tk.Toplevel(self.root)
-        fenetre.title(titre)
+        fenetre.title(f"Ziskbit · {titre}")
+        _iconer(fenetre, "ziskbit-midi.ico", "Ziskbit.MIDI")
         fenetre.transient(self.root)
         fenetre.grab_set()
-        consigne = ("Coche tous les éléments à assigner (clic = coche), puis Valider :"
+        # La liste occupe toute la fenêtre : pas de largeur fixe qui déborde
+        # sur un petit écran ou lorsque deux volets MIDI sont côte à côte.
+        largeur = max(240, min(760, self.root.winfo_screenwidth() - 48))
+        hauteur = max(200, min(600, self.root.winfo_screenheight() - 120))
+        fenetre.geometry(f"{largeur}x{hauteur}")
+        fenetre.minsize(240, 200)
+        consigne = ("Sélectionne un ou plusieurs éléments (clic = coche/décoche), puis Valider :"
                     if multiple else
                     "Double-clic sur l'élément à assigner :")
         tk.Label(fenetre, text=consigne,
                  bg=PANEL, fg=TEXT, font=("Segoe UI", 9)).pack(anchor="w", padx=12, pady=(10, 4))
-        liste = tk.Listbox(fenetre, width=76, height=min(20, max(6, len(items))),
+        liste = tk.Listbox(fenetre, width=40, height=min(20, max(6, len(items))),
                            activestyle="dotbox", font=("Segoe UI", 9),
                            selectmode="multiple" if multiple else "browse",
                            exportselection=False)
@@ -2334,7 +2364,9 @@ class VoletMidi:
         def valider(_e=None):
             if multiple:
                 choisis = [items[i] for i in liste.curselection()]
-                if choisis:
+                if retour_liste:
+                    appliquer(choisis)
+                elif choisis:
                     appliquer("|".join(choisis))
             else:
                 selection = liste.curselection()
@@ -2350,6 +2382,62 @@ class VoletMidi:
                        fenetre.destroy, "quiet").pack(side="left", padx=(8, 0))
         liste.bind("<Double-Button-1>", valider)
         liste.bind("<Return>", valider)
+
+    def _charger_lampes_disponibles(self, avec_erreur=False):
+        """Lit les lampes configurées et mémorise leurs noms affichables."""
+        try:
+            disponibles = midi_nexus.lampes_disponibles()
+        except Exception as exc:
+            if avec_erreur:
+                erreurs.afficher(self.root, "MIDI", exc, "la lecture des lampes configurées")
+            return []
+        self._lampes_labels = {row["id"]: row["label"] for row in disponibles}
+        return disponibles
+
+    def _maj_resume_lampes(self):
+        if not hasattr(self, "lampes_var"):
+            return
+        selection = getattr(self, "lampes_selectionnees", [])
+        if not selection:
+            self.lampes_var.set("Toutes les lampes")
+            return
+        if not self._lampes_labels:
+            self._charger_lampes_disponibles()
+        labels = [self._lampes_labels.get(nom, nom) for nom in selection]
+        if len(labels) == 1:
+            texte = labels[0]
+        else:
+            texte = "{} lampes : {}".format(len(labels), ", ".join(labels))
+        self.lampes_var.set(texte)
+
+    def _fixer_lampes(self, valeurs):
+        if isinstance(valeurs, str):
+            valeurs = valeurs.split("|") if valeurs.strip() else []
+        self.lampes_selectionnees = list(dict.fromkeys(
+            str(nom).strip() for nom in (valeurs or []) if str(nom).strip()))
+        self._maj_resume_lampes()
+
+    def _toutes_lampes(self):
+        self.lampes_selectionnees = []
+        self._maj_resume_lampes()
+        if hasattr(self, "statut"):
+            self.statut.config(text="Action appliquée à toutes les lampes du volet Éclairage.", fg=TEAL)
+
+    def _choisir_lampes(self):
+        disponibles = self._charger_lampes_disponibles(avec_erreur=True)
+        if not disponibles:
+            if hasattr(self, "statut"):
+                self.statut.config(text="Aucune lampe configurée dans le volet Éclairage.", fg=DANGER)
+            return
+        self._fenetre_liste(
+            "Lampes MIDI (choix multiple possible)",
+            [row["id"] for row in disponibles],
+            [row["label"] for row in disponibles],
+            self._fixer_lampes,
+            multiple=True,
+            selection_init=self.lampes_selectionnees,
+            retour_liste=True,
+        )
 
     def _choisir_vm(self):
         try:
@@ -2427,7 +2515,7 @@ class VoletMidi:
         # Pastille : emoji choisi, ou rien (= pictogramme automatique).
         picto = next((e for lib, e in CHOIX_PASTILLE
                       if lib == self.picto_var.get() and e), "")
-        return {
+        entry = {
             "mapped": bool(self.var_mappe.get()) and type_action != "none",
             "titre": titre,
             "badge": badge,
@@ -2436,6 +2524,9 @@ class VoletMidi:
             "args": args,
             "picto": picto,
         }
+        if type_action == "lampe":
+            entry["lampes"] = list(self.lampes_selectionnees)
+        return entry
 
     def _obs_cfg_formulaire(self) -> dict:
         serveur = self.champ_obs_serveur.get().strip() or "127.0.0.1:4455"
@@ -2597,7 +2688,7 @@ class VoletMidi:
             ports = ", ".join(etat.get("ports") or []) or "aucun contrôleur branché"
         couleur = TEAL if ports and ports != "aucun contrôleur branché" else MUTED
         profil = etat.get("profil") or "global"
-        texte = f"Service actif · Banque {etat.get('banque', 'A')} · Profil : {profil} · {ports}"
+        texte = f"Service actif · Profil : {profil} · {ports}"
         # Diagnostic : dernier message MIDI reçu (utile quand un contrôleur
         # arrive par un port inattendu).
         dm = etat.get("dernier_message") or {}
@@ -2654,8 +2745,7 @@ class VoletMidi:
                 pass
 
     def _rafraichir_apres_poll(self):
-        """Rafraîchit les widgets de CETTE fenêtre (statut, banques, journal, dessin)."""
-        self._maj_boutons_banque()
+        """Rafraîchit les widgets de CETTE fenêtre (statut, journal, dessin)."""
         self._maj_statut()
         self._maj_sortie()
         self._maj_combo_port()
@@ -2710,7 +2800,6 @@ class VoletMidi:
     def _maj_tout(self):
         self.partage.redessiner()
         self._charger_editeur()
-        self._maj_boutons_banque()
 
 def prioriser_processus():
     """Sous Windows, une GUI passée en arrière-plan peut être écrasée par

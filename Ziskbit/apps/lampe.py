@@ -712,12 +712,14 @@ ETAT_LUMIERE = {"luminosite": _valeur_demarrage("luminosite", 70),
                 "hue": 0, "sat": 100}
 
 
-def appliquer_lumiere(parametre, valeur, connections=None):
-    """Règle UN paramètre d'éclairage sur TOUTES les lampes.
+def appliquer_lumiere(parametre, valeur, connections=None, selection=None):
+    """Règle UN paramètre d'éclairage sur les lampes demandées.
 
     parametre : « luminosite » ou « temperature » ou « saturation » (0-100)
                 ou « couleur » (teinte 0-360).
     connections (facultatif) : dict {ip ou nom : appareil déjà connecté}.
+    selection (facultatif) : noms des lampes à commander. Une liste vide ou
+    absente conserve le comportement historique : toutes les lampes.
     Le volet MIDI le réutilise d'un mouvement de knob au suivant pour ne pas
     retaper la détection de protocole et la reconnexion à chaque message."""
     if connections is None:
@@ -726,6 +728,15 @@ def appliquer_lumiere(parametre, valeur, connections=None):
     if parametre not in ("luminosite", "temperature", "couleur", "saturation", "onoff"):
         raise RuntimeError("paramètre lampe inconnu : {} (luminosite/temperature/couleur/saturation/onoff)".format(parametre))
     lamps = load_lamps()
+    if isinstance(selection, str):
+        selection = [selection]
+    if selection:
+        choisies = {str(nom).strip().casefold() for nom in selection
+                    if nom is not None and str(nom).strip()}
+        lamps = [lamp for lamp in lamps
+                 if str(lamp.get("name", "")).strip().casefold() in choisies]
+        if not lamps:
+            raise RuntimeError("aucune lampe sélectionnée n'est disponible dans le volet Éclairage")
     protocols = load_protocols()
     tasks = []
     for lamp in lamps:

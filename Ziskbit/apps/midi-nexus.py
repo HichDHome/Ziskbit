@@ -56,11 +56,15 @@ SEUIL_GIGUE_CC = 10
 # des encodeurs fatigués ne déclenchent plus rien, un vrai geste si.
 SEJOUR_EVEIL_CC = 4.0
 SEUIL_REVEIL_CC = 24
-# Les faders (vraies languettes physiques, ex Trigger Finger Pro) ne giguent
-# pas : seuils quasi nuls pour ne jamais gêner leur course. Les extrêmes
-# (0 et 127) passent en plus toujours, quel que soit le contrôle.
-SEUIL_GIGUE_FADER = 1
-SEUIL_REVEIL_FADER = 2
+# Les faders et les boutons ne sont pas filtrés : seuils nuls pour préserver
+# leur course complète. Les knobs ont leurs propres protections ci-dessous.
+SEUIL_GIGUE_FADER = 0
+SEUIL_REVEIL_FADER = 0
+# Filtre confirmé des knobs qui ont une action mappée. Les knobs non mappés
+# conservent les protections advanced et les réglages « Fiabilité knobs ».
+SEUIL_GESTE_KNOB = 4
+NB_MESSAGES_GESTE_KNOB = 3
+FENETRE_GESTE_KNOB = 0.35
 
 # Fiabilité des knobs usés : seuils réglables et protections supplémentaires.
 # Réglages dans %LOCALAPPDATA%\Ziskbit\midi-gigue.json (écrits par le volet) :
@@ -722,6 +726,63 @@ _LAMPE_THREAD = None
 PARAMETRES_LAMPE = ("luminosite", "temperature", "couleur", "saturation", "onoff")
 
 
+def lampes_selection(entry) -> list:
+    """Noms des lampes choisies dans un mapping MIDI.
+
+    La liste vide signifie « toutes les lampes » : c'est aussi le format des
+    anciens mappings, qui n'avaient pas encore de sélecteur de lampes.
+    """
+    brut = entry.get("lampes") if isinstance(entry, dict) else None
+    if isinstance(brut, str):
+        brut = brut.split("|") if brut.strip() else []
+    if not isinstance(brut, (list, tuple)):
+        return []
+    resultat = []
+    for nom in brut:
+        if nom is None:
+            continue
+        texte = str(nom).strip()
+        if texte and texte not in resultat:
+            resultat.append(texte)
+    return resultat
+
+
+def lampes_disponibles() -> list:
+    """Lampes configurées pour le sélecteur MIDI, sans jamais lire de clés.
+
+    Le volet Éclairage peut donner un nom affichable différent du nom technique
+    dans lampe_lampes.json. On conserve le nom technique comme identifiant du
+    mapping et on utilise le nom affiché uniquement dans la liste.
+    """
+    import lampe
+    configs = lampe.charger_lampes_utilisateur()
+    try:
+        config = json.loads((Path(lampe.TUYA_DIR) / "lampe_gui_config.json").read_text(
+            encoding="utf-8-sig"))
+        if not isinstance(config, dict):
+            config = {}
+    except (OSError, ValueError):
+        config = {}
+    noms_affiches = config.get("lamp_names") or {}
+    disponibles = []
+    for lamp in configs:
+        if not isinstance(lamp, dict):
+            continue
+        nom = str(lamp.get("name") or "").strip()
+        if not nom:
+            continue
+        lamp_type = lamp.get("type")
+        if lamp_type == "cloud":
+            cle = "cloud|{}".format(str(lamp.get("device_id", "")).strip())
+        elif lamp_type == "openrgb":
+            cle = "openrgb|{}".format(nom)
+        else:
+            cle = "{}|{}".format(nom, str(lamp.get("ip", "")).strip())
+        label = noms_affiches.get(cle, noms_affiches.get(nom, nom))
+        disponibles.append({"id": nom, "label": str(label)})
+    return disponibles
+
+
 def parametre_lampe(entry) -> str:
     cible = str(entry.get("cible") or "").strip().lower()
     for p in PARAMETRES_LAMPE:
@@ -741,9 +802,10 @@ def _fil_lampe():
                 demande = _LAMPE_CIBLE
             if demande is None or demande == _LAMPE_APPLIQUEE:
                 break
-            parametre, valeur = demande
+            parametre, valeur, selection = demande
             try:
-                lampe.appliquer_lumiere(parametre, valeur, connections=_LAMPE_CONNEXIONS)
+                lampe.appliquer_lumiere(parametre, valeur, connections=_LAMPE_CONNEXIONS,
+                                        selection=selection)
             except Exception as exc:
                 journaliser(f"lampes : {parametre} {valeur} en échec : {erreurs_court(exc)}", "erreur")
             _LAMPE_APPLIQUEE = demande
@@ -751,14 +813,18 @@ def _fil_lampe():
 
 
 def piloter_lampe(entry, valeur=None):
-    """Éclairage de la pièce depuis un knob/fader. Cible = luminosite,
-    temperature, couleur (teinte 0-360) ou saturation (vide = luminosite).
-    La valeur MIDI 0-127 est ramenée à la plage du paramètre. Les envois
-    passent par un fil dédié (une lampe Tuya répond en 100-300 ms : hors de
-    question de bloquer la boucle MIDI) avec connexions réutilisées."""
+    """Éclairage depuis un knob/fader, sur les lampes choisies du mapping.
+
+    Cible = luminosite, temperature, couleur (teinte 0-360) ou saturation
+    (vide = luminosite). La valeur MIDI 0-127 est ramenée à la plage du
+    paramètre. Les envois passent par un fil dédié (une lampe Tuya répond en
+    100-300 ms : hors de question de bloquer la boucle MIDI) avec connexions
+    réutilisées. Sans liste « lampes », tous les appareils sont ciblés comme
+    avant pour compatibilité avec les anciens mappings."""
     global _LAMPE_CIBLE, _LAMPE_THREAD
     args = str(entry.get("args") or "").strip().lower().replace(",", ".")
     parametre = parametre_lampe(entry)
+    selection = tuple(lampes_selection(entry))
     if parametre == "onoff" and (est_toggle(args)
                                  or (valeur is None and not args)):
         # Bouton on/off : chaque appui inverse l'etat general des lampes.
@@ -766,7 +832,7 @@ def piloter_lampe(entry, valeur=None):
         # « toggle » veulent dire la même chose — on/off à chaque appui.
         # Un knob/fader, lui, arrive avec une valeur (0-127 → 0-100 %).
         with _LAMPE_VERROU:
-            _LAMPE_CIBLE = (parametre, "toggle")
+            _LAMPE_CIBLE = (parametre, "toggle", selection)
         if _LAMPE_THREAD is None:
             _LAMPE_THREAD = threading.Thread(target=_fil_lampe, daemon=True, name="lampe-knob")
             _LAMPE_THREAD.start()
@@ -785,7 +851,7 @@ def piloter_lampe(entry, valeur=None):
     else:
         niveau = int(round(max(0, min(127, int(valeur))) * plafond / 127.0))
     with _LAMPE_VERROU:
-        _LAMPE_CIBLE = (parametre, niveau)
+        _LAMPE_CIBLE = (parametre, niveau, selection)
     if _LAMPE_THREAD is None:
         _LAMPE_THREAD = threading.Thread(target=_fil_lampe, daemon=True, name="lampe-knob")
         _LAMPE_THREAD.start()
@@ -1322,6 +1388,8 @@ class MoteurMidi:
         #   silence, sans geste autour).
         self.historique_cc = {}
         self.dernier_brut_cc = {}
+        # État du filtre confirmé réservé aux knobs mappés.
+        self.filtres_knobs = {}
         # Étendue réellement émise par le matériel, par contrôle :
         # (identifiant, control_id) -> {"min": v, "max": v}. Sert à vérifier
         # qu'un fader atteint vraiment 0 et 127 en butée.
@@ -1433,6 +1501,60 @@ class MoteurMidi:
             return f"cc:{msg.channel + 1}:{msg.control}"
         return None
 
+    def _filtrer_knob(self, cle, valeur: int, maintenant: float):
+        """Filtre confirmé des knobs mappés : ``(accepter, ancienne_valeur)``.
+
+        Le premier message calibre la position sans commander. Il faut ensuite
+        trois valeurs distinctes dans le même sens dans une courte fenêtre ;
+        les doublons, les pics et la lente dérive sont rejetés. Les butées
+        peuvent être confirmées avec deux crans distincts.
+        """
+        etat = self.filtres_knobs.get(cle)
+        if etat is None:
+            self.filtres_knobs[cle] = {
+                "stable": valeur, "brut": valeur, "candidat": None,
+            }
+            return False, None
+
+        stable = etat["stable"]
+        precedent = etat["brut"]
+        etat["brut"] = valeur
+        if abs(valeur - stable) < SEUIL_GESTE_KNOB:
+            etat["candidat"] = None
+            return False, None
+
+        sens = 1 if valeur > stable else -1
+        candidat = etat["candidat"]
+        if candidat is None:
+            etat["candidat"] = {
+                "sens": sens, "valeur": valeur, "nombre": 1, "debut": maintenant,
+            }
+            return False, None
+
+        delta_brut = valeur - precedent
+        if delta_brut == 0:
+            return False, None
+        sens_brut = 1 if delta_brut > 0 else -1
+        if sens_brut != candidat["sens"] or sens != candidat["sens"]:
+            etat["candidat"] = {
+                "sens": sens, "valeur": valeur, "nombre": 1, "debut": maintenant,
+            }
+            return False, None
+
+        if maintenant - candidat["debut"] > FENETRE_GESTE_KNOB:
+            etat["candidat"] = None
+            return False, None
+
+        candidat["valeur"] = valeur
+        candidat["nombre"] += 1
+        nombre_requis = 2 if valeur in (0, 127) else NB_MESSAGES_GESTE_KNOB
+        if candidat["nombre"] < nombre_requis:
+            return False, None
+
+        etat["stable"] = valeur
+        etat["candidat"] = None
+        return True, stable
+
     def traiter(self, port: str, msg):
         signature = self.signature(msg)
         if not signature:
@@ -1446,24 +1568,25 @@ class MoteurMidi:
             except Exception:
                 type_brut = "inconnu"
             self.dernier_message = {"signature": type_brut, "port": port,
-                                    "quand": time.time()}
+                                    "quand": time.time(), "valeur": getattr(msg, "value", None)}
             self.messages_recents.append({"signature": type_brut, "port": port,
-                                          "quand": time.time()})
+                                          "quand": time.time(), "valeur": getattr(msg, "value", None)})
             return
         self.dernier_message = {"signature": signature, "port": port,
-                                "quand": time.time()}
+                                "quand": time.time(), "valeur": getattr(msg, "value", None)}
         self.messages_recents.append({"signature": signature, "port": port,
-                                      "quand": time.time()})
-        self.retransmettre(msg)
+                                      "quand": time.time(), "valeur": getattr(msg, "value", None)})
 
         if apprendre_actif():
+            self.retransmettre(msg)
             ecrire_apprentissage(signature, port)
             journaliser(f"MIDI Learn : {signature} capté ({port})")
             return
 
         identifiant = appareil_du_port(port, self.deck)
         if identifiant and not self.appareil_actif(identifiant):
-            # Appareil désactivé depuis le panneau/volet : on ignore tout.
+            # Ziskbit n'agit pas, mais le DAW continue de recevoir le flux.
+            self.retransmettre(msg)
             return
         control_id = None
         if identifiant:
@@ -1482,70 +1605,113 @@ class MoteurMidi:
             if len(candidats) == 1:
                 identifiant, control_id = candidats[0]
         if not control_id:
+            self.retransmettre(msg)
             return
+
+        entry = resoudre(self.deck, identifiant, control_id, self.profil)
+        knob = (msg.type == "control_change"
+                and self.kinds.get((identifiant, control_id)) == "knob")
+        # Seuls les knobs avec une action valide sont filtrés avant relais.
+        # Les knobs non mappés, faders et boutons restent transparents pour le DAW.
+        est_knob_mape = knob and entry_valide(entry)
+        if not est_knob_mape:
+            self.retransmettre(msg)
 
         if msg.type == "control_change":
             cle = (port, signature)
             maintenant = time.monotonic()
-            knob = self.kinds.get((identifiant, control_id)) != "fader"
-            if knob:
-                # Seuils réglables à chaud (volet MIDI) + protections renforcées
-                # contre les encodeurs usés (anti-retour, pointes isolées).
-                cfg_gigue = gigue_config()
-                seuil_gigue, seuil_reveil = cfg_gigue["seuil"], cfg_gigue["reveil"]
-                antiretour = cfg_gigue["antiretour"]
+            if est_knob_mape:
+                self.dernier_brut_cc[cle] = (msg.value, maintenant)
+                accepter, avant = self._filtrer_knob(cle, msg.value, maintenant)
+                if not accepter:
+                    return
             else:
-                # Un vrai fader ne gigue pas : zone morte quasi nulle pour
-                # préserver sa course complète (haut et bas atteignables).
-                seuil_gigue, seuil_reveil = SEUIL_GIGUE_FADER, SEUIL_REVEIL_FADER
-                antiretour = False
-                cfg_gigue = None
-            eveille = maintenant - self.derniere_valeur_cc_quand.get(cle, 0.0) < SEJOUR_EVEIL_CC
-            seuil = seuil_gigue if eveille else seuil_reveil
-            avant = self.derniere_valeur_cc.get(cle)
+                if knob:
+                    # Seuils réglables à chaud (volet MIDI) + protections renforcées
+                    # contre les encodeurs usés (anti-retour, pointes isolées).
+                    cfg_gigue = gigue_config()
+                    seuil_gigue, seuil_reveil = cfg_gigue["seuil"], cfg_gigue["reveil"]
+                    antiretour = cfg_gigue["antiretour"]
+                else:
+                    # Un vrai fader ne gigue pas : zone morte quasi nulle pour
+                    # préserver sa course complète (haut et bas atteignables).
+                    seuil_gigue, seuil_reveil = SEUIL_GIGUE_FADER, SEUIL_REVEIL_FADER
+                    antiretour = False
+                    cfg_gigue = None
+                brut_precedent = self.dernier_brut_cc.get(cle)
+                self.dernier_brut_cc[cle] = (msg.value, maintenant)
+                # Les messages rejetés doivent aussi compter comme activité brute :
+                # une rafale ne fait pas passer le knob en mode « réveil ».
+                eveille = (brut_precedent is not None
+                           and maintenant - brut_precedent[1] < SEJOUR_EVEIL_CC)
+                seuil = seuil_gigue if eveille else seuil_reveil
+                avant = self.derniere_valeur_cc.get(cle)
 
-            brut_precedent = self.dernier_brut_cc.get(cle)
-            self.dernier_brut_cc[cle] = (msg.value, maintenant)
-
-            if avant is None and knob:
-                # Première valeur d'un knob : on l'enregistre comme référence
-                # SANS rien exécuter. Sans elle, le premier parasite (ou la
-                # position physique du knob au démarrage du service) déclenche
-                # l'action assignée toute seule.
-                self.derniere_valeur_cc[cle] = msg.value
-                self.derniere_valeur_cc_quand[cle] = maintenant
-                return
-            if antiretour and avant is not None:
-                hist = self.historique_cc.get(cle)
-                if (hist and len(hist) >= 2 and msg.value == hist[0][0]
-                        and maintenant - hist[0][1] < 1.2):
-                    # Aller-retour parasite (A -> B -> A en moins de 1,2 s) :
-                    # un vrai geste ne revient pas exactement sur place aussi
-                    # vite ; un encodeur usé si. Rien n'est exécuté.
+                if avant is None and knob:
+                    # Première valeur d'un knob : on l'enregistre comme référence
+                    # SANS rien exécuter. Sans elle, le premier parasite (ou la
+                    # position physique du knob au démarrage du service) déclenche
+                    # l'action assignée toute seule.
+                    self.derniere_valeur_cc[cle] = msg.value
+                    self.derniere_valeur_cc_quand[cle] = maintenant
                     return
-            if (knob and not eveille and avant is not None
-                    and abs(msg.value - avant) >= seuil_reveil):
-                # Pointe isolée : gros écart d'un coup, alors que le contrôle
-                # est endormi et qu'aucun autre message ne l'encadre (pas de
-                # message dans les 0,6 s précédentes, sens contraire). Un vrai
-                # geste produit un flux de messages ; un parasite, un seul.
-                # Les écarts violents (>= 48) restent admis : butée visée
-                # d'un coup de façon délibérée.
-                brut_recent = brut_precedent is not None \
-                    and (maintenant - brut_precedent[1]) < 0.6
-                meme_sens = brut_precedent is not None \
-                    and (msg.value - avant) * (avant - brut_precedent[0]) > 0
-                if not brut_recent and not meme_sens and abs(msg.value - avant) < 48:
+                if antiretour and avant is not None:
+                    hist = self.historique_cc.get(cle)
+                    if (hist and len(hist) >= 2 and msg.value == hist[0][0]
+                            and maintenant - hist[0][1] < 1.2):
+                        # Aller-retour parasite (A -> B -> A en moins de 1,2 s) :
+                        # un vrai geste ne revient pas exactement sur place aussi
+                        # vite ; un encodeur usé si. Rien n'est exécuté.
+                        return
+                # Une butée n'est pas une exception automatique : elle doit
+                # prolonger un geste récent dans le même sens. Un pic isolé vers
+                # 0 ou 127 est rejeté, même s'il saute de plus de 48 crans.
+                butee_confirmee = False
+                if knob and msg.value in (0, 127) and avant is not None \
+                        and brut_precedent is not None:
+                    hist_butee = self.historique_cc.get(cle, [])
+                    sens_historique = 0
+                    if len(hist_butee) >= 2:
+                        sens_historique = hist_butee[-1][0] - hist_butee[-2][0]
+                    sens_brut = msg.value - brut_precedent[0]
+                    sens_depuis_accepte = brut_precedent[0] - avant
+                    butee_confirmee = (
+                        maintenant - brut_precedent[1] < 0.6
+                        and sens_brut != 0
+                        and ((sens_depuis_accepte != 0
+                              and sens_brut * sens_depuis_accepte > 0)
+                             or (sens_historique != 0
+                                 and sens_brut * sens_historique > 0))
+                    )
+                if knob and msg.value in (0, 127) and not butee_confirmee:
                     return
-            if (avant is not None and abs(msg.value - avant) < seuil
-                    and msg.value not in (0, 127)):
-                # Gigue / dérive de potentiomètre usé : variation trop faible
-                # par rapport à la dernière valeur émise, on ne bouge rien
-                # (ni activité, ni actions continues) mais le message reste
-                # dans le journal de diagnostic. Les extrêmes (0 et 127)
-                # passent toujours : le haut et le bas de course doivent
-                # rester atteignables malgré la zone morte.
-                return
+                if (knob and not eveille and avant is not None
+                        and abs(msg.value - avant) >= seuil_reveil):
+                    # Pointe isolée : gros écart d'un coup, alors que le contrôle
+                    # est endormi et qu'aucun autre message ne l'encadre (pas de
+                    # message dans les 0,6 s précédentes, sens contraire). Un vrai
+                    # geste produit un flux de messages ; un parasite, un seul.
+                    # Les écarts violents (>= 48) restent admis : butée visée
+                    # d'un coup de façon délibérée.
+                    brut_recent = brut_precedent is not None \
+                        and (maintenant - brut_precedent[1]) < 0.6
+                    meme_sens = brut_precedent is not None \
+                        and (msg.value - avant) * (avant - brut_precedent[0]) > 0
+                    if not brut_recent and not meme_sens and abs(msg.value - avant) < 48:
+                        return
+                if (avant is not None and abs(msg.value - avant) < seuil
+                        and not (knob and msg.value in (0, 127) and butee_confirmee)):
+                    # Gigue / dérive : variation trop faible par rapport à la
+                    # dernière valeur acceptée. Une butée confirmée par un geste
+                    # récent reste atteignable ; un pic isolé ne passe pas.
+                    return
+                if avant is None:
+                    # Premier message d'un fader/bouton : une valeur haute peut
+                    # franchir le seuil, une valeur basse ne le franchit pas.
+                    avant = 0 if msg.value >= SEUIL_CC else SEUIL_CC
+            if est_knob_mape:
+                # Seule une valeur acceptée repart vers loopMIDI.
+                self.retransmettre(msg)
             hist = self.historique_cc.setdefault(cle, [])
             hist.append((msg.value, maintenant))
             if len(hist) > 2:
@@ -1561,7 +1727,6 @@ class MoteurMidi:
                 if msg.value > et["max"]:
                     et["max"] = msg.value
             self.activite[(identifiant, control_id)] = {"valeur": msg.value / 127.0, "quand": time.time()}
-            entry = resoudre(self.deck, identifiant, control_id, self.profil)
             if action_continue(entry):
                 # Fader/knob vers un gain ou un volume : on N'exécute PAS ici.
                 # Une exécution par message CC engorgeait la boucle dès que
@@ -1906,6 +2071,7 @@ def corps_etat() -> bytes:
         "ports_appareils": (m.deck.get("ports_appareils", {}) if m else {}) or {},
         "dernier_message": {"signature": dm.get("signature", ""),
                             "port": dm.get("port", ""),
+                            "valeur": dm.get("valeur"),
                             "age": round(time.time() - dm["quand"], 2)
                             if dm.get("quand") else 999},
         # Tampon des derniers messages bruts : une capture de mapping reste
@@ -1914,6 +2080,7 @@ def corps_etat() -> bytes:
         "messages_recents": [
             {"signature": info.get("signature", ""),
              "port": info.get("port", ""),
+             "valeur": info.get("valeur"),
              "age": round(time.time() - info.get("quand", time.time()), 2)}
             for info in list(getattr(m, "messages_recents", ()) or ())[-120:]
         ],
