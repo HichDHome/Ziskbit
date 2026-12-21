@@ -1192,10 +1192,17 @@ def action_continue(entry) -> bool:
 _DERNIER_JOURNAL_CONTINU = {}
 
 
-def lancer_audio(cible: str):
-    """Délègue le lancement WAV/MP3 et son anti-rebond au lecteur partagé."""
+def lancer_audio(cible: str, cle_action=None):
+    """Délègue le lancement WAV/MP3 avec le volume de l’action configurée."""
     import audio_player
-    return audio_player.lancer_fichier(cible)
+    volume = 100
+    if cle_action:
+        try:
+            import surcouche
+            volume = surcouche.volume_action(surcouche.config_lire(), cle_action)
+        except Exception:
+            pass
+    return audio_player.lancer_fichier(cible, volume=volume)
 
 
 def executer_action(entry, identifiant_appareil: str, control_id: str, dernier_badge: dict,
@@ -1209,10 +1216,11 @@ def executer_action(entry, identifiant_appareil: str, control_id: str, dernier_b
         args = " ".join(str(a) for a in args)
     args = str(args).strip()
     titre = str(entry.get("titre") or control_id)
+    cle_action = "%s/%s" % (identifiant_appareil, control_id)
 
     try:
         if type_action == "audio" and cible:
-            if lancer_audio(cible) is None:
+            if lancer_audio(cible, cle_action=cle_action) is None:
                 return None       # anti-rebond : aucune pastille ni notification
         elif type_action == "launch_exe" and cible:
             commande = [cible] + (args.split() if args else [])
@@ -1251,7 +1259,6 @@ def executer_action(entry, identifiant_appareil: str, control_id: str, dernier_b
             surcouche.PICTOS.get(type_action, "🎛️")
         # Clé stable de L'ACTION mappée : permet une pastille personnalisée
         # par action précise (Dofus ≠ Chrome), pas seulement par type.
-        cle_action = "%s/%s" % (identifiant_appareil, control_id)
         surcouche.SURCOUCHE.afficher(picto, pourcent, titre,
                                      cle_action=cle_action)
     except Exception:

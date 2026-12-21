@@ -222,6 +222,21 @@ def emoji_icône(valeur):
         return icone["emoji"]
     return str(valeur or "")
 
+def normaliser_volume(valeur) -> int:
+    """Volume audio borné à 0–100 ; 100 si la valeur est invalide."""
+    try:
+        return max(0, min(100, int(round(float(valeur)))))
+    except (TypeError, ValueError):
+        return 100
+
+
+def volume_action(cfg: dict, cle_action=None) -> int:
+    """Volume configuré pour une action, ou 100 % par défaut."""
+    if not cle_action:
+        return 100
+    reg = (cfg.get("actions") or {}).get(str(cle_action)) or {}
+    return normaliser_volume(reg.get("volume", 100))
+
 
 def personnaliser(cfg: dict, picto: str, titre: str, cle_action=None) -> dict:
     """Résout la personnalisation D'UNE PASTILLE.
@@ -300,7 +315,8 @@ class Surcouche:
             if audio:
                 try:
                     import audio_player
-                    audio_player.lancer_fichier(audio)
+                    audio_player.lancer_fichier(
+                        audio, volume=volume_action(cfg, cle_action))
                 except Exception:
                     # Un son invalide ne doit jamais empêcher la pastille.
                     pass

@@ -21,6 +21,14 @@ _DERNIERS_LANCEMENTS = {}
 _VERROU_LANCEMENT = threading.Lock()
 
 
+def _normaliser_volume(valeur):
+    """Volume WMP borné à 0–100 ; 100 par défaut si la valeur est invalide."""
+    try:
+        return max(0, min(100, int(round(float(valeur)))))
+    except (TypeError, ValueError):
+        return 100
+
+
 def journaliser(message):
     """Journal technique discret ; aucune exception brute à l'écran."""
     try:
@@ -31,11 +39,12 @@ def journaliser(message):
         pass
 
 
-def lancer_fichier(cible, delai=DELAI_LANCEMENT_AUDIO):
-    """Lance un WAV/MP3, ou retourne None si l'anti-rebond le bloque.
+def lancer_fichier(cible, delai=DELAI_LANCEMENT_AUDIO, volume=100):
+    """Lance un WAV/MP3 avec un volume de 0 à 100.
 
-    Le délai est mémorisé par chemin normalisé dans ce processus. Le mutex
-    Windows du processus de lecture complète la protection entre les services.
+    Retourne None si l'anti-rebond le bloque. Le délai est mémorisé par chemin
+    normalisé dans ce processus ; le mutex Windows complète la protection entre
+    les services.
     """
     chemin = Path(cible).expanduser()
     if chemin.suffix.lower() not in EXTENSIONS_AUDIO:
@@ -44,13 +53,14 @@ def lancer_fichier(cible, delai=DELAI_LANCEMENT_AUDIO):
     if not chemin.is_file():
         raise FileNotFoundError("Fichier audio introuvable : %s" % chemin)
     cle = os.path.normcase(str(chemin))
+    volume = _normaliser_volume(volume)
     with _VERROU_LANCEMENT:
         maintenant = time.monotonic()
         if maintenant - _DERNIERS_LANCEMENTS.get(cle, 0.0) < delai:
             return None
         commande = [
             sys.executable or "pythonw.exe",
-            str(Path(__file__).resolve()), str(chemin),
+            str(Path(__file__).resolve()), str(chemin), str(volume),
         ]
         subprocess.Popen(
             commande, close_fds=True, cwd=str(chemin.parent),
@@ -80,8 +90,8 @@ def _verrou_fichier(chemin):
     return handle
 
 
-def jouer(chemin):
-    """Joue un fichier avec WMP ; retourne False si une instance existe."""
+def jouer(chemin, volume=100):
+    """Joue un fichier avec WMP au volume demandé (0–100)."""
     verrou = _verrou_fichier(chemin)
     if verrou is False:
         return False
@@ -99,7 +109,7 @@ def jouer(chemin):
         wmp = win32com.client.Dispatch("WMPlayer.OCX.7")
         wmp.settings.autoStart = False
         wmp.settings.mute = False
-        wmp.settings.volume = 100
+        wmp.settings.volume = _normaliser_volume(volume)
         wmp.URL = str(chemin)
         wmp.controls.play()
 
@@ -146,9 +156,10 @@ def jouer(chemin):
 
 
 def main():
-    if len(sys.argv) != 2:
+    if len(sys.argv) not in (2, 3):
         return 2
     chemin = Path(sys.argv[1]).expanduser()
+    volume = _normaliser_volume(sys.argv[2]) if len(sys.argv) == 3 else 100
     try:
         chemin = chemin.resolve()
     except OSError:
@@ -157,7 +168,7 @@ def main():
         journaliser("Fichier audio absent ou format non pris en charge : %s" % chemin)
         return 2
     try:
-        jouer(chemin)
+        jouer(chemin, volume)
     except Exception as exc:
         journaliser("Lecture audio impossible (%s) : %s" % (
             type(exc).__name__, exc))

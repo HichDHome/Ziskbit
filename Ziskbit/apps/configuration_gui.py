@@ -756,6 +756,7 @@ class Parametres:
         var_gif = tk.BooleanVar(value=True)
         var_logo = tk.StringVar()
         var_audio = tk.StringVar()
+        var_volume = tk.DoubleVar(value=100)
         var_position = tk.StringVar(value="bas")
 
         def maj_apercu_couleur(*_a):
@@ -805,6 +806,7 @@ class Parametres:
             case_gif.config(state="normal" if a_une_anim else "disabled")
             var_logo.set(str(reg.get("logo") or ""))
             var_audio.set(str(reg.get("audio") or ""))
+            var_volume.set(surcouche.normaliser_volume(reg.get("volume", 100)))
             maj_apercu_logo()
             var_position.set(str(reg.get("position") or "bas"))
             lab_type.config(text="%s  [%s]" % (a["titre"], a["type"] or "?"))
@@ -899,6 +901,9 @@ class Parametres:
             audio = var_audio.get().strip()
             if audio:
                 reg["audio"] = audio
+            volume = surcouche.normaliser_volume(var_volume.get())
+            if audio or volume != 100:
+                reg["volume"] = volume
             position = var_position.get()
             if position and position != "bas":
                 reg["position"] = position
@@ -1201,6 +1206,23 @@ class Parametres:
         tk.Label(form, text="Le son est joué quand la pastille apparaît (anti-rebond de 2 s).",
                  bg=PANEL, fg=MUTED, font=("Segoe UI", 8)).pack(
                      anchor="w", padx=12, pady=(0, 4))
+
+        rangee_volume = tk.Frame(form, bg=PANEL)
+        rangee_volume.pack(fill="x", padx=12, pady=(2, 4))
+        tk.Label(rangee_volume, text="Volume du son", bg=PANEL, fg=MUTED,
+                 font=("Segoe UI", 9), width=18, anchor="w").pack(side="left")
+        lab_volume = tk.Label(rangee_volume, text="100 %", bg=PANEL, fg=TEXT,
+                              font=("Segoe UI", 9, "bold"), width=7)
+
+        def maj_label_volume(*_a):
+            lab_volume.config(text="%d %%" % round(var_volume.get()))
+
+        ttk.Scale(rangee_volume, from_=0, to=100, variable=var_volume,
+                  length=200, command=lambda _v: maj_label_volume()
+                  ).pack(side="left", padx=(6, 0))
+        lab_volume.pack(side="left", padx=(10, 0))
+        var_volume.trace_add("write", maj_label_volume)
+        maj_label_volume()
 
         rangee_couleur = tk.Frame(form, bg=PANEL)
         rangee_couleur.pack(anchor="w", padx=12, pady=(0, 4))
