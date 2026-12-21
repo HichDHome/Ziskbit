@@ -592,6 +592,17 @@ class Parametres:
         actions = _actions_pastilles()
         # Config existante par action (copie de travail).
         configs = {k: dict(v) for k, v in (cfg.get("actions") or {}).items()}
+        # État propre au volet, séparé de la configuration des pastilles.
+        ui_sauve = lire_json(DOSSIER_CONFIG / "pastilles-ui.json")
+        if not isinstance(ui_sauve, dict):
+            ui_sauve = {}
+        recherche_initiale = str(ui_sauve.get("recherche") or "")
+        action_initiale = str(ui_sauve.get("action_selectionnee") or "")
+        noeuds_sauves = ui_sauve.get("noeuds_ouverts")
+        restaurer_noeuds = isinstance(noeuds_sauves, list)
+        noeuds_ouverts = ({str(n) for n in noeuds_sauves}
+                          if restaurer_noeuds else set())
+        categories_sauve = ui_sauve.get("categories_ouvertes")
 
         fenetre = tk.Toplevel(self.root)
         fenetre.title("Gérer les pastilles")
@@ -622,7 +633,7 @@ class Parametres:
         recherche_cadre.pack(fill="x", padx=8, pady=(8, 4))
         tk.Label(recherche_cadre, text="🔍", bg=PANEL, fg=MUTED,
                  font=("Segoe UI", 10)).pack(side="left")
-        var_recherche = tk.StringVar()
+        var_recherche = tk.StringVar(value=recherche_initiale)
         entree_recherche = ttk.Entry(recherche_cadre, textvariable=var_recherche,
                                      font=("Segoe UI", 9))
         entree_recherche.pack(side="left", fill="x", expand=True, padx=(4, 0))
@@ -646,6 +657,7 @@ class Parametres:
         }
 
         def remplir_arbre():
+            nonlocal restaurer_noeuds
             arbre.delete(*arbre.get_children())
             terme = var_recherche.get().strip().lower()
             groupes = {}
@@ -660,7 +672,10 @@ class Parametres:
                         continue
                 groupes.setdefault(cat, []).append(a)
             for cat in sorted(groupes):
-                noeud_cat = arbre.insert("", "end", text=cat, open=True)
+                if not restaurer_noeuds:
+                    noeuds_ouverts.add(cat)
+                noeud_cat = arbre.insert(
+                    "", "end", text=cat, open=cat in noeuds_ouverts)
                 for a in groupes[cat]:
                     reg = configs.get(a["cle"], {})
                     suffixe = "" if reg.get("pastille", True) else "  (off)"
@@ -668,9 +683,7 @@ class Parametres:
                                  text="%s  [%s]%s" % (
                                      a["titre"], a["type"] or "?", suffixe),
                                  value=a["cle"])
-
-        # Redessine l'arbre à chaque frappe dans la recherche
-        var_recherche.trace_add("write", lambda *_a: remplir_arbre())
+            restaurer_noeuds = True
 
         def valeur_action(noeud):
             """Tk peut renvoyer la valeur Treeview sous forme de tuple."""
@@ -679,18 +692,27 @@ class Parametres:
                 return str(valeur[0]) if valeur else ""
             return str(valeur or "")
 
-        def selectionner_action(index):
-            if index is None:
-                return
-            cle = actions[index]["cle"]
+        def selectionner_cle(cle):
+            """Sélectionne une action si elle est visible dans le filtre."""
             for noeud in arbre.get_children():
                 for enfant in arbre.get_children(noeud):
                     if valeur_action(enfant) == cle:
                         arbre.selection_set(enfant)
                         arbre.focus(enfant)
-                        return
+                        return True
+            return False
 
-        remplir_arbre()
+        def selectionner_action(index):
+            if (index is not None and 0 <= index < len(actions)
+                    and selectionner_cle(actions[index]["cle"])):
+                return
+            # Si le filtre masque l'action demandée, prendre la première visible.
+            for noeud in arbre.get_children():
+                enfants = arbre.get_children(noeud)
+                if enfants:
+                    arbre.selection_set(enfants[0])
+                    arbre.focus(enfants[0])
+                    return
 
         # --- Volet droit : formulaire dans un canvas scrollable ---
         volet_droit = tk.Frame(paned, bg=PANEL, highlightthickness=1,
@@ -788,6 +810,7 @@ class Parametres:
             lab_type.config(text="%s  [%s]" % (a["titre"], a["type"] or "?"))
             maj_apercu_couleur()
             dessiner_icones()
+            sauvegarder_etat_ui()
 
         def choisir_couleur():
             _rgb, hexa = colorchooser.askcolor(color=var_couleur.get(),
@@ -958,18 +981,58 @@ class Parametres:
         if restantes:
             ICONES_CATEGORIEES.append(("Autres", restantes))
 
+        # Catalogue PNG : les valeurs img:<id> sont stockées telles quelles
+        # dans la configuration de la pastille.
+        try:
+            catalogue_icones = surcouche.charger_catalogue_icones()
+        except Exception:
+            catalogue_icones = []
+        noms_categories = {nom for nom, _icones in ICONES_CATEGORIEES}
+        for categorie in catalogue_icones:
+            valeurs = ["img:" + icone["id"] for icone in categorie["icones"]]
+            if not valeurs:
+                continue
+            nom_cat = categorie["nom"]
+            if nom_cat in noms_categories:
+                nom_cat += " (catalogue)"
+            ICONES_CATEGORIEES.append((nom_cat, valeurs))
+            noms_categories.add(nom_cat)
+
         CELL = 44
         TARIE_CAT = 24   # hauteur d'un en-tête de catégorie
         ICONE_PX = 32    # taille carrée fixe de chaque icône rendu
         categories_ouvertes = {nom: True for nom, _icones in ICONES_CATEGORIEES}
+        if isinstance(categories_sauve, dict):
+            for nom, ouvert in categories_sauve.items():
+                categories_ouvertes[str(nom)] = bool(ouvert)
 
         # Cache des images PhotoImage par emoji (rendu à taille fixe pour
         # un alignement parfait quelle que soit la taille native de l'emoji).
         _cache_icones = {}
 
         def _image_emoji(e):
-            if e in _cache_icones:
-                return _cache_icones[e]
+            cle_cache = e
+            if cle_cache in _cache_icones:
+                return _cache_icones[cle_cache]
+            if e.startswith("img:"):
+                chemin_png = surcouche.chemin_icône(e)
+                if chemin_png:
+                    try:
+                        from PIL import Image, ImageTk
+                        with Image.open(chemin_png) as source:
+                            image_png = source.convert("RGBA")
+                        image_png = image_png.resize(
+                            (ICONE_PX, ICONE_PX), Image.LANCZOS)
+                        photo = ImageTk.PhotoImage(image_png, master=icone_canvas)
+                        _cache_icones[cle_cache] = photo
+                        return photo
+                    except Exception:
+                        pass
+                # PNG absent/illisible : utilise l'emoji du catalogue.
+                e = surcouche.emoji_icône(e)
+                if e in _cache_icones:
+                    _cache_icones[cle_cache] = _cache_icones[e]
+                    return _cache_icones[cle_cache]
             from PIL import Image, ImageDraw, ImageFont
             import os as _os
             # Rend l'emoji sur une image carrée avec Pillow.
@@ -1003,7 +1066,7 @@ class Parametres:
             img = img.resize((ICONE_PX, ICONE_PX), Image.LANCZOS)
             from PIL import ImageTk
             photo = ImageTk.PhotoImage(img, master=icone_canvas)
-            _cache_icones[e] = photo
+            _cache_icones[cle_cache] = photo
             return photo
 
         # Canvas scrollable pour la grille d'icônes (hauteur fixe avec scroll)
@@ -1058,16 +1121,19 @@ class Parametres:
                                 cx - CELL // 2 + 2, cy - CELL // 2 + 2,
                                 cx + CELL // 2 - 2, cy + CELL // 2 - 2,
                                 outline=ACCENT, width=2)
+                        texte_icône = surcouche.emoji_icône(e)
                         try:
                             photo = _image_emoji(e)
                             if photo is not None:
                                 icone_canvas.create_image(cx, cy, image=photo)
                             else:
                                 icone_canvas.create_text(
-                                    cx, cy, text=e, font=("Segoe UI Emoji", 18))
+                                    cx, cy, text=texte_icône,
+                                    font=("Segoe UI Emoji", 18))
                         except Exception:
                             icone_canvas.create_text(
-                                cx, cy, text=e, font=("Segoe UI Emoji", 18))
+                                cx, cy, text=texte_icône,
+                                font=("Segoe UI Emoji", 18))
                         _zones_clic.append((
                             e, 8 + col * CELL,
                             y + TARIE_CAT + lig * CELL, CELL, CELL))
@@ -1080,6 +1146,7 @@ class Parametres:
                 if zx <= x < zx + zw and zy <= y < zy + zh:
                     categories_ouvertes[cat_nom] = not categories_ouvertes.get(
                         cat_nom, True)
+                    sauvegarder_etat_ui()
                     dessiner_icones()
                     return
             for e, zx, zy, zw, zh in _zones_clic:
@@ -1180,13 +1247,60 @@ class Parametres:
                    ).pack(side="left", padx=(0, 8))
         PillButton(rangee_actions, "Réinitialiser", reinitialiser,
                    "quiet").pack(side="left", padx=(0, 8))
-        PillButton(rangee_actions, "Fermer", fenetre.destroy, "quiet"
+        PillButton(rangee_actions, "Fermer", lambda: fermer(), "quiet"
                    ).pack(side="left")
 
+        def sauvegarder_etat_ui():
+            """Mémorise uniquement l'état graphique du volet."""
+            try:
+                selection = arbre.selection()
+                cle_selection = ""
+                if selection and arbre.parent(selection[0]):
+                    cle_selection = valeur_action(selection[0])
+                elif etat.get("index") is not None:
+                    cle_selection = actions[etat["index"]]["cle"]
+                ecrire_json(DOSSIER_CONFIG / "pastilles-ui.json", {
+                    "recherche": var_recherche.get(),
+                    "action_selectionnee": cle_selection,
+                    "noeuds_ouverts": sorted(noeuds_ouverts),
+                    "categories_ouvertes": dict(categories_ouvertes),
+                })
+            except Exception:
+                pass
+
+        def maj_noeud_ouvert(_e=None):
+            noeud = arbre.focus()
+            if noeud and not arbre.parent(noeud):
+                nom = str(arbre.item(noeud, "text") or "")
+                if arbre.item(noeud, "open"):
+                    noeuds_ouverts.add(nom)
+                else:
+                    noeuds_ouverts.discard(nom)
+                sauvegarder_etat_ui()
+
+        def fermer():
+            sauvegarder_etat_ui()
+            fenetre.destroy()
+
+        fenetre.protocol("WM_DELETE_WINDOW", fermer)
+
+        def _destroy(evenement):
+            if evenement.widget is fenetre:
+                sauvegarder_etat_ui()
+        fenetre.bind("<Destroy>", _destroy)
         arbre.bind("<<TreeviewSelect>>", charger)
+        arbre.bind("<<TreeviewOpen>>", maj_noeud_ouvert)
+        arbre.bind("<<TreeviewClose>>", maj_noeud_ouvert)
+        def recherche_modifiee(*_a):
+            remplir_arbre()
+            sauvegarder_etat_ui()
+        var_recherche.trace_add("write", recherche_modifiee)
+        remplir_arbre()
         if actions:
-            selectionner_action(0)
+            if not selectionner_cle(action_initiale):
+                selectionner_action(0)
             fenetre.after(120, charger)   # laisse l'arbre maj sa sélection
+        sauvegarder_etat_ui()
 
     def _carte_demarrage(self, parent):
         carte = _carte(parent, "DÉMARRAGE AVEC WINDOWS")

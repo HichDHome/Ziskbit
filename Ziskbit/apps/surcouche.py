@@ -51,6 +51,9 @@ CONFIG_DEFAUT = {"actif": True, "theme": "Nuit", "echelle": 1.0, "duree": DUREE}
 
 APPDATA = Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData/Local")))
 FICHIER_CONFIG = APPDATA / "Ziskbit" / "surcouche.json"
+DOSSIER_APPS = Path(__file__).resolve().parent
+DOSSIER_PICTOS = DOSSIER_APPS / "pictos"
+FICHIER_CATALOGUE_PICTOS = DOSSIER_PICTOS / "catalogue.json"
 
 PICTOS = {
     "voicemeeter": "🎚️",
@@ -150,6 +153,74 @@ def config_ecrire(partiel: dict) -> dict:
     FICHIER_CONFIG.write_text(json.dumps(cfg, ensure_ascii=False, indent=2),
                               encoding="utf-8")
     return cfg
+
+
+def charger_catalogue_icones() -> list:
+    """Catalogue des icônes PNG, ou liste vide s'il est illisible."""
+    try:
+        data = json.loads(FICHIER_CATALOGUE_PICTOS.read_text(encoding="utf-8"))
+        categories = data.get("categories") or []
+        if not isinstance(categories, list):
+            return []
+        resultat = []
+        for categorie in categories:
+            if not isinstance(categorie, dict):
+                continue
+            icones = []
+            for icone in categorie.get("icones") or []:
+                if not isinstance(icone, dict):
+                    continue
+                identifiant = str(icone.get("id") or "").strip()
+                if not identifiant:
+                    continue
+                icones.append({
+                    "id": identifiant,
+                    "nom": str(icone.get("nom") or identifiant),
+                    "fichier": str(icone.get("fichier") or ""),
+                    "emoji": str(icone.get("emoji") or ""),
+                })
+            resultat.append({
+                "nom": str(categorie.get("nom") or "Images"),
+                "icones": icones,
+            })
+        return resultat
+    except Exception:
+        return []
+
+
+def entree_icône(valeur):
+    """Entrée du catalogue pour une valeur ``img:<id>``, sinon None."""
+    valeur = str(valeur or "")
+    if not valeur.startswith("img:"):
+        return None
+    identifiant = valeur[4:]
+    for categorie in charger_catalogue_icones():
+        for icone in categorie["icones"]:
+            if icone["id"] == identifiant:
+                return icone
+    return None
+
+
+def chemin_icône(valeur):
+    """Chemin du PNG d'une icône ``img:<id>``, si le fichier existe."""
+    icone = entree_icône(valeur)
+    if not icone or not icone["fichier"]:
+        return None
+    try:
+        dossier = DOSSIER_PICTOS.resolve()
+        chemin = (dossier / icone["fichier"]).resolve()
+        chemin.relative_to(dossier)
+        return chemin if chemin.is_file() else None
+    except (OSError, ValueError):
+        return None
+
+
+def emoji_icône(valeur):
+    """Emoji de secours d'une icône image, puis valeur texte d'origine."""
+    icone = entree_icône(valeur)
+    if icone and icone.get("emoji"):
+        return icone["emoji"]
+    return str(valeur or "")
 
 
 def personnaliser(cfg: dict, picto: str, titre: str, cle_action=None) -> dict:
@@ -309,6 +380,20 @@ def _boucle(surc):
     # Pillow ≥ 9.1 : Image.Resampling.LANCZOS ; alias historique sinon.
     RESAMPLE = getattr(Image, "Resampling", Image).LANCZOS
 
+    def _photo_picta(valeur, taille, master):
+        """PhotoImage d'une icône PNG du catalogue, sans fuite de référence."""
+        chemin = chemin_icône(valeur)
+        if not chemin:
+            return None
+        try:
+            with Image.open(chemin) as source:
+                image = source.convert("RGBA")
+            image = image.resize((max(1, int(taille)), max(1, int(taille))),
+                                 RESAMPLE)
+            return ImageTk.PhotoImage(image, master=master)
+        except Exception:
+            return None
+
     def _wrapper_texte(titre, taille_police, largeur_max, s):
         """Wrapper un titre sur 1 ou 2 lignes max, avec ellipse si nécessaire.
 
@@ -397,7 +482,7 @@ def _boucle(surc):
             "taille_personnalisee": False,
             "gif_frames": None, "gif_idx": 0, "gif_quand": 0.0,
             "gif_actif": False, "gif_picto": None, "picto_origine": "",
-            "cle_action": None, "position": "bas"}
+            "picto_photo": None, "cle_action": None, "position": "bas"}
 
     def geometrie(cfg, decalage=0.0, nb_lignes=1):
         s = cfg["echelle"]
@@ -469,7 +554,9 @@ def _boucle(surc):
             cle = etat.get("cle_action")
             if cle:
                 reg.update((cfg.get("actions") or {}).get(str(cle)) or {})
-            if reg.get("gif", True):
+            if reg.get("gif", True) and (
+                    reg.get("logo")
+                    or not str(etat["picto"]).startswith("img:")):
                 try:
                     logo = reg.get("logo")
                     if logo:
@@ -507,16 +594,25 @@ def _boucle(surc):
         # centre est en pixels sur-échantillonnés : tout ramener à l'échelle 1.
         cx, cy, r = cx // SUR_ECH, cy // SUR_ECH, r // SUR_ECH
         fond, texte = theme["fond"], theme["texte"]
-        # Textes par-dessus l'image (polices Tk nettes et recolorables).
-        if etat["gif_actif"]:
+        # Icône PNG du catalogue, ou emoji/texte de secours par-dessus le badge.
+        etat["picto_photo"] = None
+        photo_picta = None
+        if not etat["gif_actif"] and str(etat["picto"]).startswith("img:"):
+            photo_picta = _photo_picta(
+                etat["picto"], max(12, int(42 * s)), root)
+        if photo_picta is not None:
+            # Conserver la référence PhotoImage jusqu'au prochain redraw.
+            etat["picto_photo"] = photo_picta
+            picto_id = cv.create_image(cx, cy, image=photo_picta)
+        elif etat["gif_actif"]:
             # Le GIF animé est collé sur le badge dans publier() : pas
             # d'emoji texte par-dessus.
             picto_id = cv.create_text(cx, cy, text="",
                                       font=("Segoe UI Emoji", 10), fill=texte)
         else:
-            picto_id = cv.create_text(cx, cy - int(1 * s), text=etat["picto"],
-                                      font=("Segoe UI Emoji", max(9, int(26 * s))),
-                                      fill=texte)
+            picto_id = cv.create_text(
+                cx, cy - int(1 * s), text=emoji_icône(etat["picto"]),
+                font=("Segoe UI Emoji", max(9, int(26 * s))), fill=texte)
         tx = int(100 * s)
         lignes = etat.get("lignes_titre") or [etat["titre"]]
         nb_lignes = etat.get("nb_lignes", 1)
@@ -659,7 +755,7 @@ def _boucle(surc):
                 change = True   # nouveau type : recharge aussi son GIF
             if pers["picto"] != etat["picto"]:
                 etat["picto"] = pers["picto"]
-                cv.itemconfig(etat["ids"][0], text=pers["picto"])
+                # construire() recrée le badge en PNG ou en emoji selon le cas.
                 change = True
             if pers["couleur"] != etat["couleur"]:
                 etat["couleur"] = pers["couleur"]
