@@ -379,6 +379,8 @@ Chaque application de bureau ouvre un **volet** : une fenêtre tkinter dans le s
 4. Tableau de bord web et démarrage du service.
 4. Téléchargements qBittorrent en direct : catégorie, vitesse, ratio.
 
+**Samples** : le filtre **Musiques → Samples** utilise la catégorie C411 `3050` et ne garde que les packs dont le titre contient `sample`. Ils sont rangés dans la catégorie qBittorrent **`SAMPLES`**, avec le dossier **`\\HICHEM\P\SAMPLES`**.
+
 ### Paramètres — `configuration_gui.py` (ex-Configuration)
 
 ![Volet Configuration](docs/captures-volets/configuration.png)

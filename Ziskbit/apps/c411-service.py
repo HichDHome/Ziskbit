@@ -144,7 +144,7 @@ ARBRE_C411 = {
     "Musique": {
         "Musique": (3000,),
         "Podcast Radio": (3000,),
-        "Samples": (3000,),
+        "Samples": (3050,),
     },
     "Logiciel": {
         "Windows": (4000,),
@@ -194,8 +194,8 @@ CATEGORIES_LEGACY = {
 # sans catégorie) : ajouter la ligne ici pour la faire correspondre.
 CATEGORIES_QBIT = {
     "Films & Vidéos · Film": "FILMS",
-    "Films & Vidéos · Série TV": "SÉRIES",
-    "Films & Vidéos · Série Documentaire": "SÉRIES",
+    "Films & Vidéos · Série TV": "SERIES",
+    "Films & Vidéos · Série Documentaire": "SERIES",
     "Films & Vidéos · Animation": "ANIMATION",
     "Films & Vidéos · Animation Série": "ANIMÉS",
     "Films & Vidéos · Documentaire": "DOCUMENTAIRES",
@@ -212,19 +212,45 @@ CATEGORIES_QBIT = {
     "Jeu Vidéo · Wii": "JEUX",
     "Jeu Vidéo · NDS / 3DS": "JEUX",
     "Jeu Vidéo · Autre": "JEUX",
-    "Ebook · Ebooks": "EBOOK",
-    "Ebook · BDs": "EBOOK",
-    "Ebook · Comics": "EBOOK",
-    "Ebook · Magazines": "EBOOK",
+    "Ebook · Ebooks": "EBOOKS",
+    "Ebook · BDs": "EBOOKS",
+    "Ebook · Comics": "EBOOKS",
+    "Ebook · Magazines": "EBOOKS",
     "Ebook · Livres audio": "LIVRES AUDIOS",
     "Musique · Musique": "MUSIQUE",
     "Musique · Podcast Radio": "MUSIQUE",
-    "Musique · Samples": "MUSIQUE",
+    "Musique · Samples": "SAMPLES",
+}
+
+# Anciennes surveillances enregistrées avec les noms c411-*.
+CATEGORIES_QBIT_LEGACY = {
+    "c411-film": "FILMS",
+    "c411-serie": "SERIES",
+    "c411-ebook": "EBOOKS",
+    "c411-bd": "EBOOKS",
+    "c411-presse": "EBOOKS",
+    "c411-livre-audio": "LIVRES AUDIOS",
+    "c411-musique": "MUSIQUE",
+    "c411-jeu": "JEUX",
+}
+
+# Les catégories qBittorrent et les dossiers ne portent pas toujours le même
+# nom. Conserver les dossiers existants de \\HICHEM\P (en majuscules).
+DOSSIERS_CATEGORIES = {
+    "EBOOKS": "EBOOK",
+    "SERIES": "SÉRIES",
 }
 
 # Dossier parent où créer le dossier d'une nouvelle catégorie qBittorrent :
 # \\HICHEM\P\<NOM DE LA CATEGORIE>. Le partage doit être accessible.
 DOSSIER_CATEGORIES = r"\\HICHEM\P"
+
+
+def _chemin_categorie(nom: str) -> str:
+    """Chemin UNC du dossier, avec les alias des dossiers existants."""
+    dossier = DOSSIERS_CATEGORIES.get(str(nom), str(nom).upper())
+    return (DOSSIER_CATEGORIES.rstrip("/\\") + "/" + dossier).replace("\\", "/")
+
 
 SEPARATEUR_CATEGORIE = " · "
 
@@ -293,6 +319,7 @@ def demarrer_moteur() -> None:
         LAST_ERROR = " ; ".join(CFG_ERRORS)
         write_service_log("Configuration incomplète : " + LAST_ERROR)
         return
+    _configurer_categories_qbit(cfg)
     interval = max(int(cfg.get("boucle") or 300), 1)
     ENGINE = Engine(cfg, interval=interval, ctx=build_context(cfg))
     ENGINE.start()
@@ -370,6 +397,79 @@ def lire_surveillances(store) -> list:
     if not isinstance(data, list):
         return []
     return [s for s in data if isinstance(s, dict) and str(s.get("nom", "")).strip()]
+
+
+def _mapping_categorie_qbit(categorie: str) -> str:
+    return CATEGORIES_QBIT.get(categorie) or CATEGORIES_QBIT_LEGACY.get(categorie, "")
+
+
+_CACHE_SURVEILLANCES_CATEGORIES: tuple[float, list] = (0.0, [])
+
+
+def _surveillances_pour_categories() -> list:
+    """Surveillances courtes pour le résolveur, sans lecture fichier à chaque torrent."""
+    global _CACHE_SURVEILLANCES_CATEGORIES
+    maintenant = time.time()
+    date, items = _CACHE_SURVEILLANCES_CATEGORIES
+    if maintenant - date < 30:
+        return list(items)
+    try:
+        from autodl.reglages import ConfigStore
+        items = lire_surveillances(ConfigStore())
+    except Exception:
+        items = []
+    _CACHE_SURVEILLANCES_CATEGORIES = (maintenant, items)
+    return list(items)
+
+
+def _resoudre_categorie_qbit(cfg: dict, kind: str, torznab_category: str, title: str) -> str:
+    """Choisit la catégorie existante demandée, sans inventer de nom c411-*."""
+    titre = _normaliser(title)
+    for surveillance in _surveillances_pour_categories():
+        mot = _normaliser(surveillance.get("nom", ""))
+        if len(mot) < 3 or mot not in titre:
+            continue
+        cible = str(surveillance.get("qbit") or "").strip()
+        if cible:
+            return cible
+        cible = _mapping_categorie_qbit(str(surveillance.get("categorie") or "").strip())
+        if cible:
+            return cible
+
+    numero = str(torznab_category or "").strip()
+    for domaine, sous_categories in ARBRE_C411.items():
+        for nom, numeros in sous_categories.items():
+            if numero in {str(n) for n in numeros}:
+                cible = _mapping_categorie_qbit(f"{domaine}{SEPARATEUR_CATEGORIE}{nom}")
+                if cible:
+                    return cible
+
+    # Repli pour les anciens états et les types sans catégorie Torznab précise.
+    par_type = {
+        "film": "FILMS", "serie": "SERIES", "animation": "ANIMATION",
+        "animation-serie": "ANIMÉS", "ebook": "EBOOKS", "bd": "EBOOKS",
+        "presse": "EBOOKS", "livre": "EBOOKS", "livre-audio": "LIVRES AUDIOS",
+        "musique": "MUSIQUE", "jeu": "JEUX", "logiciel": "JEUX",
+    }
+    if kind in par_type:
+        return par_type[kind]
+    # Ne jamais régénérer les anciens noms c411-*. Une catégorie personnalisée
+    # explicite est conservée ; sinon le type devient un dossier UNC en majuscules.
+    configuree = str(cfg.get("qbit_category") or "").strip()
+    if configuree and not configuree.lower().startswith("c411-"):
+        return configuree
+    return str(kind or "").upper()
+
+
+def _configurer_categories_qbit(cfg: dict) -> None:
+    """Applique les choix Ziskbit au moteur sans modifier le fichier de config."""
+    cfg["qbit_category_root"] = DOSSIER_CATEGORIES
+    cfg["qbit_category_folders"] = dict(DOSSIERS_CATEGORIES)
+    # Aucun nouveau tag : les trackers du .torrent et les tags existants sont conservés.
+    cfg["qbit_tags"] = ""
+    cfg["qbit_allow_tags"] = False
+    cfg["qbit_category_resolver"] = lambda kind, categorie, titre: _resoudre_categorie_qbit(
+        cfg, kind, categorie, titre)
 
 
 def lister_categories_qbittorrent() -> list:
@@ -548,6 +648,34 @@ def _session_qbittorrent(base: str, cfg: dict):
         return _SESSION_QBIT
 
 
+def _hashes_ajouts_nouveaux() -> set[str]:
+    """Infohash des ajouts du nouveau format, sans réinclure l'historique ancien.
+
+    Les entrées créées avant l'ajout de la catégorie Torznab n'ont pas cette
+    clé : elles restent exclues du repli par infohash, même si elles sont dans
+    l'historique du moteur.
+    """
+    if ENGINE is None:
+        return set()
+    try:
+        entrees = ENGINE.ctx.get("state", {}).seen
+        return {str(h).lower() for h, entree in entrees.items()
+                if isinstance(entree, dict) and "category" in entree}
+    except Exception:
+        return set()
+
+
+def _nom_categorie_existant(nom: str, categories: dict) -> str:
+    """Retrouve une catégorie existante malgré une différence d'accents/casse."""
+    if nom in categories:
+        return nom
+    normalise = _normaliser(nom)
+    for candidat in categories:
+        if _normaliser(candidat) == normalise:
+            return candidat
+    return nom
+
+
 def sync_categories_qbittorrent() -> None:
     """Range les torrents du tag géré dans la catégorie qBittorrent réelle :
     le choix fait dans le volet (champ qbit) prime, sinon le mapping
@@ -569,7 +697,7 @@ def sync_categories_qbittorrent() -> None:
             mot = _normaliser(s["nom"])
             if len(mot) < 3:
                 continue
-            cible = str(s.get("qbit", "")).strip() or CATEGORIES_QBIT.get(str(s["categorie"]).strip(), "")
+            cible = str(s.get("qbit", "")).strip() or _mapping_categorie_qbit(str(s["categorie"]).strip())
             if cible:
                 gerees.append((cible, mot))
         if not gerees or not cfg.get("qbit_url") or not cfg.get("qbit_user"):
@@ -579,22 +707,30 @@ def sync_categories_qbittorrent() -> None:
         torrents = json.loads(ouvrir.open(base + "/torrents/info", timeout=8).read().decode("utf-8"))
         existantes = json.loads(ouvrir.open(base + "/torrents/categories", timeout=8).read().decode("utf-8"))
         tag_gere = _normaliser(str(cfg.get("own_tag") or "autodl"))
+        # Les nouveaux torrents n'ont plus de tag : l'historique du moteur les
+        # identifie par infohash. Les anciens torrents tagués restent inclus.
+        managed_hashes = _hashes_ajouts_nouveaux()
+        gerees = [(_nom_categorie_existant(cible, existantes), mot) for cible, mot in gerees]
         changees = 0
         for torrent in torrents:
             tags = {_normaliser(t) for t in str(torrent.get("tags", "")).split(",") if t.strip()}
-            if tag_gere not in tags:
+            hash_t = str(torrent.get("hash") or "").lower()
+            if tag_gere not in tags and hash_t not in managed_hashes:
                 continue
             nom = _normaliser(str(torrent.get("name", "")))
             categorie = str(torrent.get("category") or "")
             # Une vieille catégorie c411-* doit être re-rangée elle aussi.
-            if categorie and not categorie.lower().startswith("c411") \
+            if hash_t not in managed_hashes and categorie and not categorie.lower().startswith("c411") \
                     and categorie not in {cible for cible, _ in gerees}:
                 continue
             for cible, mot in gerees:
                 if mot in nom and categorie != cible:
                     if cible not in existantes:
                         _creer_categorie_qbittorrent(ouvrir, base, cible)
-                        existantes[cible] = {"name": cible}
+                        existantes[cible] = {"name": cible, "save_path": _chemin_categorie(cible)}
+                    elif not existantes[cible].get("save_path"):
+                        _creer_categorie_qbittorrent(ouvrir, base, cible, existantes[cible])
+                        existantes[cible]["save_path"] = _chemin_categorie(cible)
                     corps = urllib.parse.urlencode({"hashes": torrent.get("hash", ""), "category": cible}).encode()
                     ouvrir.open(Request(base + "/torrents/setCategory", data=corps), timeout=8)
                     write_service_log(f"Catégorie qBittorrent : « {torrent.get('name', '')} » -> {cible}")
@@ -606,22 +742,30 @@ def sync_categories_qbittorrent() -> None:
         write_service_log("Sync catégories qBittorrent : " + str(exc))
 
 
-def _creer_categorie_qbittorrent(ouvrir, base: str, nom: str) -> None:
-    """Crée la catégorie qBittorrent manquante et son dossier de destination
-    (DOSSIER_CATEGORIES + nom de la catégorie)."""
-    dossier = Path(DOSSIER_CATEGORIES) / nom
+def _creer_categorie_qbittorrent(ouvrir, base: str, nom: str, existante: dict | None = None) -> None:
+    """Réutilise une catégorie ou crée son dossier UNC en majuscules.
+
+    Un chemin personnalisé existant est conservé. Un chemin vide est corrigé
+    avec l'alias de dossier éventuel (par exemple EBOOKS -> EBOOK).
+    """
+    if existante is not None and existante.get("save_path"):
+        return
+    savepath = _chemin_categorie(nom)
+    dossier = Path(savepath.replace("/", "\\"))
     try:
         dossier.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
         write_service_log(f"Dossier de catégorie non créé ({dossier}) : {exc}")
-    savepath = str(dossier).replace("\\", "/")
+    endpoint = "editCategory" if existante is not None else "createCategory"
     corps = urllib.parse.urlencode({"category": nom, "savePath": savepath}).encode()
     try:
-        ouvrir.open(Request(base + "/torrents/createCategory", data=corps), timeout=8)
-        write_service_log(f"Catégorie qBittorrent créée : {nom} -> {dossier}")
+        ouvrir.open(Request(base + "/torrents/" + endpoint, data=corps), timeout=8)
+        action = "chemin corrigé" if existante is not None else "catégorie créée"
+        write_service_log(f"Catégorie qBittorrent {action} : {nom} -> {savepath}")
     except urllib.error.HTTPError as exc:
-        if exc.code != 409:
-            raise
+        if endpoint == "createCategory" and exc.code == 409:
+            return
+        raise
 
 
 def boucle_sync_qbittorrent() -> None:
@@ -800,6 +944,7 @@ def torrents_payload() -> dict:
         ouvrir = _session_qbittorrent(base, cfg)
         torrents = json.loads(ouvrir.open(base + "/torrents/info", timeout=8).read().decode("utf-8"))
         tag_gere = _normaliser(str(cfg.get("own_tag") or "autodl"))
+        managed_hashes = _hashes_ajouts_nouveaux()
         tri = sorted(torrents, key=lambda t: t.get("added_on") or 0, reverse=True)
         return {"ok": True, "tag_gere": tag_gere, "torrents": [{
             "hash": t.get("hash", ""),
@@ -813,7 +958,8 @@ def torrents_payload() -> dict:
             "vitesse_up": t.get("upspeed", 0),
             "ratio": t.get("ratio", 0),
             "ajoute": t.get("added_on", 0),
-            "surveille": tag_gere in {_normaliser(x) for x in str(t.get("tags", "")).split(",") if x.strip()},
+            "surveille": (tag_gere in {_normaliser(x) for x in str(t.get("tags", "")).split(",") if x.strip()}
+                          or str(t.get("hash") or "").lower() in managed_hashes),
         } for t in tri]}
     except Exception as exc:
         return {"ok": False, "error": str(exc)}
@@ -1156,14 +1302,23 @@ def _ranger_ajout(item: dict) -> str:
     et la catégorie si absents. Retourne le nom de catégorie appliqué."""
     try:
         nom = _categorie_qbit_pour_torznab(item.get("category") or "")
+        if ENGINE is not None and ENGINE.cfg.get("qbit_category_resolver"):
+            from autodl.contenu import content_type, qbit_category
+            nom = qbit_category(content_type(item.get("category") or "", item.get("title") or ""),
+                                ENGINE.cfg, item.get("category") or "", item.get("title") or "")
         if not nom or ENGINE is None:
             return ""
         qbit = ENGINE.ctx["qbit"]
         qbit.login(quiet=True)
-        dossier = Path(DOSSIER_CATEGORIES) / nom
-        dossier.mkdir(parents=True, exist_ok=True)
-        savepath = str(dossier).replace("\\", "/")
+        savepath = _chemin_categorie(nom)
+        if hasattr(qbit, "category_save_path"):
+            savepath = qbit.category_save_path(nom, savepath)
         qbit.ensure_category(nom, savepath)
+        dossier = Path(savepath.replace("/", "\\"))
+        try:
+            dossier.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            write_service_log(f"Dossier de rangement non créé ({dossier}) : {exc}")
         titre = str(item.get("title") or "")
         h = ""
         for torrent in qbit.torrents():
@@ -1175,8 +1330,8 @@ def _ranger_ajout(item: dict) -> str:
             return ""
         qbit.set_auto_management(h, False)
         qbit.set_category(h, nom)
-        qbit._form("torrents/setLocation", {"hashes": h, "location": str(dossier)})
-        write_service_log(f"Rangement manuel : {titre} -> {nom} ({dossier})")
+        qbit._form("torrents/setLocation", {"hashes": h, "location": savepath})
+        write_service_log(f"Rangement manuel : {titre} -> {nom} ({savepath})")
         return nom
     except Exception as exc:
         write_service_log(f"Rangement manuel impossible : {exc}")

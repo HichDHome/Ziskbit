@@ -176,6 +176,7 @@ Détails supplémentaires : [`Ziskbit/TELEPHONE-SETUP.txt`](../Ziskbit/TELEPHONE
 4. Fenêtre **Surveillance C411** (carte du panneau) : état du moteur, ratio, dernier passage, gestion des surveillances ; la vitesse en direct est aussi sur le panneau (↓/↑).
 5. Anti-doublons : les éléments déjà téléchargés sont marqués (ratio/tags qBittorrent) et ignorés au passage suivant.
 6. Pastilles C411 : au démarrage et à la fin d’un téléchargement, la pastille affiche le **nom du torrent et sa taille** (ou « taille inconnue » si qBittorrent ne la fournit pas).
+7. **Samples** : le filtre **Musiques → Samples** utilise la catégorie C411 `3050` et ne conserve que les packs marqués `sample`. Ils sont rangés dans la catégorie qBittorrent **`SAMPLES`**, dossier **`\\HICHEM\P\SAMPLES`**.
 
 ## 7. Panneau de bureau
 
