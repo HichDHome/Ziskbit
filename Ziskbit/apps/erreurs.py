@@ -35,7 +35,38 @@ _HTTP = {
 }
 
 
-def http(code):
+def _service_depuis_url(url):
+    """Reconnaît le service derrière une URL, sans jamais l'afficher."""
+    u = str(url or "").lower()
+    if "/api/v2/" in u or "qbittorrent" in u or ":8080" in u:
+        return "qbittorrent"
+    if "c411" in u:
+        return "c411"
+    if "127.0.0.1" in u or "localhost" in u or ":8412" in u:
+        return "local"
+    return ""
+
+
+def http(code, url="", service=""):
+    """Traduit un code HTTP en message compréhensible et actionnable."""
+    cible = _service_depuis_url(url) or str(service or "").lower()
+    if cible == "c411":
+        if code == 401:
+            return "C411 a refusé la clé API. Vérifie la clé « Torznab/RSS (lecture) » dans les intégrations C411."
+        if code == 403:
+            return ("C411 a bloqué l’accès. Vérifie la clé API Torznab et les téléchargements autorisés sur ton compte ; "
+                    "si le lien a expiré, relance la recherche.")
+        if code == 404:
+            return "Le torrent est introuvable ou le lien a expiré. Relance la recherche, puis réessaie."
+        if code == 429:
+            return "C411 a limité le nombre de requêtes. Attends un instant, puis réessaie."
+    if cible == "qbittorrent" and code in (401, 403):
+        return ("qBittorrent a refusé la connexion. Vérifie l’adresse, l’utilisateur, le mot de passe et les droits "
+                "dans la configuration C411.")
+    if cible == "local" and code in (401, 403):
+        return "Ziskbit a refusé la demande locale. Relance « Configurer C411 » pour vérifier la connexion, puis réessaie."
+    if code == 403:
+        return "Accès refusé — une clé API, une session ou une permission a expiré. Vérifie la configuration du service."
     if code in _HTTP:
         return _HTTP[code]
     if code >= 500:
@@ -45,16 +76,16 @@ def http(code):
     return f"Le service a répondu un code inhabituel (HTTP {code})."
 
 
-def court(exc):
+def court(exc, service=""):
     """Une ligne claire et actionnable, pour un label de statut."""
     numero = getattr(exc, "errno", None)
     if numero in _CODES:
         return _CODES[numero]
     if isinstance(exc, urllib.error.HTTPError):
-        return http(exc.code)
+        return http(exc.code, getattr(exc, "url", ""), service)
     if isinstance(exc, urllib.error.URLError):
         raison = getattr(exc, "reason", exc)
-        return f"Service ou serveur injoignable ({court(raison)})."
+        return f"Service ou serveur injoignable ({court(raison, service=service)})."
     if isinstance(exc, (ConnectionRefusedError,)):
         return _CODES[10061]
     if isinstance(exc, (socket.timeout, TimeoutError)):
@@ -68,6 +99,20 @@ def court(exc):
     if isinstance(exc, FileNotFoundError):
         return _CODES[2]
     texte = str(exc).strip()
+    bas = texte.lower()
+    if "qbittorrent" in bas:
+        if "identifiants refusés" in bas or "http 401" in bas:
+            return http(401, service="qbittorrent")
+        if "http 403" in bas or "accès refusé" in bas or "connexion refusée" in bas:
+            return http(403, service="qbittorrent")
+    if str(service or "").lower() == "c411" and (
+            "scope" in bas or ("clé" in bas and ("absente" in bas or "invalide" in bas))):
+        return http(403, service="c411")
+    # Le moteur peut envelopper une HTTPError dans un RuntimeError : on retraduit
+    # le code sans jamais renvoyer le message technique à l'utilisateur.
+    for code in (401, 403, 404, 429):
+        if f"http error {code}" in bas or f"http {code}" in bas:
+            return http(code, service=service)
     return texte or exc.__class__.__name__
 
 

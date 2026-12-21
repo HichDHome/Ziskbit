@@ -983,6 +983,17 @@ C411_SERVICE_LOG = os.path.join(os.environ.get('TEMP', ''),
                                 'ziskbit-c411-service.log')
 
 
+def module_c411():
+    """Charge le contrôleur commun sans dépendre du répertoire courant."""
+    if APPS not in sys.path:
+        sys.path.insert(0, APPS)
+    try:
+        import c411_control
+        return c411_control
+    except Exception as exc:
+        raise Exception("Module de contrôle C411 introuvable. Mets à jour Ziskbit.") from exc
+
+
 def lire_config_c411():
     """Get-C411Config du PS."""
     if not os.path.isfile(C411_CONFIG_PATH):
@@ -994,24 +1005,26 @@ def lire_config_c411():
         cfg = {}
     if not cfg.get('token') or not cfg.get('port'):
         raise Exception('Configuration du service C411 invalide.')
+    if str(cfg.get('token') or '').startswith('dpapi:'):
+        # Ne jamais envoyer le blob DPAPI à l'API locale.
+        cfg['token'] = module_c411().lire_config()['token']
     return cfg
 
 
 def statut_c411(cfg):
-    """Get-C411Status du PS : GET /status, None si le service ne répond pas."""
+    """GET /status local, None si le service ne répond pas."""
     try:
-        return requete_json('http://127.0.0.1:{0}/status'.format(cfg['port']),
-                            delai=2)
+        return module_c411().etat(cfg)
     except Exception:
         return None
 
 
 def action_c411(cfg, action):
-    """Invoke-C411Action du PS : POST /action/<action> avec le token."""
-    return requete_json('http://127.0.0.1:{0}/action/{1}'.format(cfg['port'], action),
-                        methode='POST',
-                        entetes={'X-Ziskbit-Token': str(cfg['token'])},
-                        delai=5)
+    """POST local avec le jeton déchiffré et sans proxy."""
+    if str(cfg.get('token') or '').startswith('dpapi:'):
+        cfg = dict(cfg)
+        cfg['token'] = module_c411().lire_config()['token']
+    return module_c411().action_locale(cfg, action)
 
 
 def demarrer_service_c411():
@@ -2349,9 +2362,8 @@ def handler_c411_reprise():
 
 def handler_c411_restart():
     try:
-        arreter_service_c411()
-        time.sleep(2)
-        demarrer_service_c411()
+        module_c411().redemarrer()
+        journaliser('Moteur C411 relancé sans redémarrer le serveur HTTP.')
     except Exception as erreur:
         erreur_c411('redémarrage', str(erreur))
 
@@ -2405,10 +2417,10 @@ def handler_quitter():
 
 
 def handler_redemarrer():
-    """$itemRestart.Add_Click du PS : relance le lanceur (lance-silencieux,
-    sinon pythonw) avec -Restart, puis quitte."""
+    """Redémarrage complet : arrête les services, le panneau et le lanceur,
+    puis relance tout via redemarrer_complet.py."""
     try:
-        journaliser("Redemarrage demande depuis l'icone")
+        journaliser("Redemarrage complet demande depuis l'icone")
         etat['quit'] = True
         arreter_minutiers()
         tray.supprimer()
@@ -2416,17 +2428,23 @@ def handler_redemarrer():
             kernel32.ReleaseMutex(h_mutex)
         except Exception:
             pass
-        lance_silencieux = os.path.join(DOSSIER, 'lanceur', 'lance-silencieux.exe')
-        if os.path.exists(lance_silencieux):
-            subprocess.Popen([lance_silencieux, CHEMIN, '-Restart'])
-        else:
+        # Lance le script de redémarrage complet en arrière-plan
+        script_redem = os.path.join(APPS, 'redemarrer_complet.py')
+        if os.path.exists(script_redem):
             pythonw = obtenir_pythonw()
-            if not pythonw and sys.executable:
-                voisin = os.path.join(os.path.dirname(sys.executable), 'pythonw.exe')
-                pythonw = voisin if os.path.exists(voisin) else None
-            if pythonw:
-                subprocess.Popen([pythonw, CHEMIN, '-Restart'])
-        journaliser('Nouvelle instance lancee')
+            subprocess.Popen([pythonw, script_redem],
+                             creationflags=subprocess.CREATE_NO_WINDOW
+                             if hasattr(subprocess, 'CREATE_NO_WINDOW') else 0)
+        else:
+            # Fallback : redémarrage du lanceur uniquement
+            lance_silencieux = os.path.join(DOSSIER, 'lanceur', 'lance-silencieux.exe')
+            if os.path.exists(lance_silencieux):
+                subprocess.Popen([lance_silencieux, CHEMIN, '-Restart'])
+            else:
+                pythonw = obtenir_pythonw()
+                if pythonw:
+                    subprocess.Popen([pythonw, CHEMIN, '-Restart'])
+        journaliser('Script de redemarrage lance')
     except Exception as erreur:
         journaliser('  -> ERREUR au redemarrage : ' + str(erreur))
     finally:
