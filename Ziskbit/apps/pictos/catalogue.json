@@ -1,0 +1,528 @@
+{
+  "categories": [
+    {
+      "nom": "Réseaux sociaux",
+      "icones": [
+        {
+          "id": "facebook",
+          "nom": "Facebook",
+          "fichier": "facebook.png",
+          "emoji": "📘"
+        },
+        {
+          "id": "youtube",
+          "nom": "YouTube",
+          "fichier": "youtube.png",
+          "emoji": "▶️"
+        },
+        {
+          "id": "whatsapp",
+          "nom": "WhatsApp",
+          "fichier": "whatsapp.png",
+          "emoji": "💬"
+        },
+        {
+          "id": "instagram",
+          "nom": "Instagram",
+          "fichier": "instagram.png",
+          "emoji": "📷"
+        },
+        {
+          "id": "x",
+          "nom": "X (Twitter)",
+          "fichier": "x.png",
+          "emoji": "🐦"
+        },
+        {
+          "id": "discord",
+          "nom": "Discord",
+          "fichier": "discord.png",
+          "emoji": "🎮"
+        },
+        {
+          "id": "telegram",
+          "nom": "Telegram",
+          "fichier": "telegram.png",
+          "emoji": "✈️"
+        },
+        {
+          "id": "linkedin",
+          "nom": "LinkedIn",
+          "fichier": "linkedin.png",
+          "emoji": "💼"
+        },
+        {
+          "id": "tiktok",
+          "nom": "TikTok",
+          "fichier": "tiktok.png",
+          "emoji": "🎵"
+        },
+        {
+          "id": "pinterest",
+          "nom": "Pinterest",
+          "fichier": "pinterest.png",
+          "emoji": "📌"
+        },
+        {
+          "id": "reddit",
+          "nom": "Reddit",
+          "fichier": "reddit.png",
+          "emoji": "📴"
+        },
+        {
+          "id": "snapchat",
+          "nom": "Snapchat",
+          "fichier": "snapchat.png",
+          "emoji": "👻"
+        }
+      ]
+    },
+    {
+      "nom": "Navigateurs / Web",
+      "icones": [
+        {
+          "id": "chrome",
+          "nom": "Chrome",
+          "fichier": "chrome.png",
+          "emoji": "🌐"
+        },
+        {
+          "id": "firefox",
+          "nom": "Firefox",
+          "fichier": "firefox.png",
+          "emoji": "🦊"
+        },
+        {
+          "id": "safari",
+          "nom": "Safari",
+          "fichier": "safari.png",
+          "emoji": "🧭"
+        },
+        {
+          "id": "opera",
+          "nom": "Opera",
+          "fichier": "opera.png",
+          "emoji": "🅾️"
+        },
+        {
+          "id": "github",
+          "nom": "GitHub",
+          "fichier": "github.png",
+          "emoji": "🐙"
+        },
+        {
+          "id": "wikipedia",
+          "nom": "Wikipédia",
+          "fichier": "wikipedia.png",
+          "emoji": "📚"
+        },
+        {
+          "id": "stackoverflow",
+          "nom": "Stack Overflow",
+          "fichier": "stackoverflow.png",
+          "emoji": "❓"
+        },
+        {
+          "id": "google",
+          "nom": "Google",
+          "fichier": "google.png",
+          "emoji": "🔍"
+        },
+        {
+          "id": "edge",
+          "nom": "Edge",
+          "fichier": "edge.png",
+          "emoji": "🌊"
+        }
+      ]
+    },
+    {
+      "nom": "Logiciels PC",
+      "icones": [
+        {
+          "id": "vlc",
+          "nom": "VLC",
+          "fichier": "vlc.png",
+          "emoji": "🔣"
+        },
+        {
+          "id": "obs",
+          "nom": "OBS Studio",
+          "fichier": "obs.png",
+          "emoji": "📹"
+        },
+        {
+          "id": "spotify",
+          "nom": "Spotify",
+          "fichier": "spotify.png",
+          "emoji": "🎵"
+        },
+        {
+          "id": "steam",
+          "nom": "Steam",
+          "fichier": "steam.png",
+          "emoji": "🎮"
+        },
+        {
+          "id": "blender",
+          "nom": "Blender",
+          "fichier": "blender.png",
+          "emoji": "🌀"
+        },
+        {
+          "id": "zoom",
+          "nom": "Zoom",
+          "fichier": "zoom.png",
+          "emoji": "📞"
+        },
+        {
+          "id": "dropbox",
+          "nom": "Dropbox",
+          "fichier": "dropbox.png",
+          "emoji": "📦"
+        },
+        {
+          "id": "vscode",
+          "nom": "Visual Studio Code",
+          "fichier": "vscode.png",
+          "emoji": "💻"
+        },
+        {
+          "id": "teams",
+          "nom": "Teams",
+          "fichier": "teams.png",
+          "emoji": "👥"
+        },
+        {
+          "id": "excel",
+          "nom": "Excel",
+          "fichier": "excel.png",
+          "emoji": "📊"
+        },
+        {
+          "id": "word",
+          "nom": "Word",
+          "fichier": "word.png",
+          "emoji": "📄"
+        },
+        {
+          "id": "powerpoint",
+          "nom": "PowerPoint",
+          "fichier": "powerpoint.png",
+          "emoji": "📽️"
+        },
+        {
+          "id": "outlook",
+          "nom": "Outlook",
+          "fichier": "outlook.png",
+          "emoji": "📧"
+        },
+        {
+          "id": "onedrive",
+          "nom": "OneDrive",
+          "fichier": "onedrive.png",
+          "emoji": "☁️"
+        },
+        {
+          "id": "windows",
+          "nom": "Windows",
+          "fichier": "windows.png",
+          "emoji": "🪟"
+        }
+      ]
+    },
+    {
+      "nom": "Symboles colorés",
+      "icones": [
+        {
+          "id": "sym_1f39a",
+          "nom": "🎚️",
+          "fichier": "sym_1f39a.png",
+          "emoji": "🎚️"
+        },
+        {
+          "id": "sym_1f50a",
+          "nom": "🔊",
+          "fichier": "sym_1f50a.png",
+          "emoji": "🔊"
+        },
+        {
+          "id": "sym_1f514",
+          "nom": "🔔",
+          "fichier": "sym_1f514.png",
+          "emoji": "🔔"
+        },
+        {
+          "id": "sym_1f4a1",
+          "nom": "💡",
+          "fichier": "sym_1f4a1.png",
+          "emoji": "💡"
+        },
+        {
+          "id": "sym_1f526",
+          "nom": "🔦",
+          "fichier": "sym_1f526.png",
+          "emoji": "🔦"
+        },
+        {
+          "id": "sym_1f56f",
+          "nom": "🕯️",
+          "fichier": "sym_1f56f.png",
+          "emoji": "🕯️"
+        },
+        {
+          "id": "sym_1f3a4",
+          "nom": "🎤",
+          "fichier": "sym_1f3a4.png",
+          "emoji": "🎤"
+        },
+        {
+          "id": "sym_1f399",
+          "nom": "🎙️",
+          "fichier": "sym_1f399.png",
+          "emoji": "🎙️"
+        },
+        {
+          "id": "sym_1f3a5",
+          "nom": "🎥",
+          "fichier": "sym_1f3a5.png",
+          "emoji": "🎥"
+        },
+        {
+          "id": "sym_1f4f9",
+          "nom": "📹",
+          "fichier": "sym_1f4f9.png",
+          "emoji": "📹"
+        },
+        {
+          "id": "sym_1f4f7",
+          "nom": "📷",
+          "fichier": "sym_1f4f7.png",
+          "emoji": "📷"
+        },
+        {
+          "id": "sym_1f3ae",
+          "nom": "🎮",
+          "fichier": "sym_1f3ae.png",
+          "emoji": "🎮"
+        },
+        {
+          "id": "sym_1f579",
+          "nom": "🕹️",
+          "fichier": "sym_1f579.png",
+          "emoji": "🕹️"
+        },
+        {
+          "id": "sym_1f3b2",
+          "nom": "🎲",
+          "fichier": "sym_1f3b2.png",
+          "emoji": "🎲"
+        },
+        {
+          "id": "sym_1f310",
+          "nom": "🌐",
+          "fichier": "sym_1f310.png",
+          "emoji": "🌐"
+        },
+        {
+          "id": "sym_1f50d",
+          "nom": "🔍",
+          "fichier": "sym_1f50d.png",
+          "emoji": "🔍"
+        },
+        {
+          "id": "sym_2699",
+          "nom": "⚙️",
+          "fichier": "sym_2699.png",
+          "emoji": "⚙️"
+        },
+        {
+          "id": "sym_1f527",
+          "nom": "🔧",
+          "fichier": "sym_1f527.png",
+          "emoji": "🔧"
+        },
+        {
+          "id": "sym_26a1",
+          "nom": "⚡",
+          "fichier": "sym_26a1.png",
+          "emoji": "⚡"
+        },
+        {
+          "id": "sym_1f50b",
+          "nom": "🔋",
+          "fichier": "sym_1f50b.png",
+          "emoji": "🔋"
+        },
+        {
+          "id": "sym_1f512",
+          "nom": "🔒",
+          "fichier": "sym_1f512.png",
+          "emoji": "🔒"
+        },
+        {
+          "id": "sym_1f321",
+          "nom": "🌡️",
+          "fichier": "sym_1f321.png",
+          "emoji": "🌡️"
+        },
+        {
+          "id": "sym_2744",
+          "nom": "❄️",
+          "fichier": "sym_2744.png",
+          "emoji": "❄️"
+        },
+        {
+          "id": "sym_2600",
+          "nom": "☀️",
+          "fichier": "sym_2600.png",
+          "emoji": "☀️"
+        },
+        {
+          "id": "sym_1f327",
+          "nom": "🌧️",
+          "fichier": "sym_1f327.png",
+          "emoji": "🌧️"
+        },
+        {
+          "id": "sym_23f0",
+          "nom": "⏰",
+          "fichier": "sym_23f0.png",
+          "emoji": "⏰"
+        },
+        {
+          "id": "sym_23f1",
+          "nom": "⏱",
+          "fichier": "sym_23f1.png",
+          "emoji": "⏱"
+        },
+        {
+          "id": "sym_231b",
+          "nom": "⌛",
+          "fichier": "sym_231b.png",
+          "emoji": "⌛"
+        },
+        {
+          "id": "sym_1f4c5",
+          "nom": "📅",
+          "fichier": "sym_1f4c5.png",
+          "emoji": "📅"
+        },
+        {
+          "id": "sym_1f4e3",
+          "nom": "📣",
+          "fichier": "sym_1f4e3.png",
+          "emoji": "📣"
+        },
+        {
+          "id": "sym_1f6a8",
+          "nom": "🚨",
+          "fichier": "sym_1f6a8.png",
+          "emoji": "🚨"
+        },
+        {
+          "id": "sym_1f3b5",
+          "nom": "🎵",
+          "fichier": "sym_1f3b5.png",
+          "emoji": "🎵"
+        },
+        {
+          "id": "sym_1f3b6",
+          "nom": "🎶",
+          "fichier": "sym_1f3b6.png",
+          "emoji": "🎶"
+        },
+        {
+          "id": "sym_1f3b8",
+          "nom": "🎸",
+          "fichier": "sym_1f3b8.png",
+          "emoji": "🎸"
+        },
+        {
+          "id": "sym_1f3a8",
+          "nom": "🎨",
+          "fichier": "sym_1f3a8.png",
+          "emoji": "🎨"
+        },
+        {
+          "id": "sym_2b50",
+          "nom": "⭐",
+          "fichier": "sym_2b50.png",
+          "emoji": "⭐"
+        },
+        {
+          "id": "sym_1f48e",
+          "nom": "💎",
+          "fichier": "sym_1f48e.png",
+          "emoji": "💎"
+        },
+        {
+          "id": "sym_1f525",
+          "nom": "🔥",
+          "fichier": "sym_1f525.png",
+          "emoji": "🔥"
+        },
+        {
+          "id": "sym_1f4af",
+          "nom": "💯",
+          "fichier": "sym_1f4af.png",
+          "emoji": "💯"
+        },
+        {
+          "id": "sym_2705",
+          "nom": "✅",
+          "fichier": "sym_2705.png",
+          "emoji": "✅"
+        },
+        {
+          "id": "sym_274c",
+          "nom": "❌",
+          "fichier": "sym_274c.png",
+          "emoji": "❌"
+        },
+        {
+          "id": "sym_26a0",
+          "nom": "⚠️",
+          "fichier": "sym_26a0.png",
+          "emoji": "⚠️"
+        },
+        {
+          "id": "sym_2753",
+          "nom": "❓",
+          "fichier": "sym_2753.png",
+          "emoji": "❓"
+        },
+        {
+          "id": "sym_2757",
+          "nom": "❗",
+          "fichier": "sym_2757.png",
+          "emoji": "❗"
+        },
+        {
+          "id": "sym_1f4a4",
+          "nom": "💤",
+          "fichier": "sym_1f4a4.png",
+          "emoji": "💤"
+        },
+        {
+          "id": "sym_1f3af",
+          "nom": "🎯",
+          "fichier": "sym_1f3af.png",
+          "emoji": "🎯"
+        },
+        {
+          "id": "sym_1f3c6",
+          "nom": "🏆",
+          "fichier": "sym_1f3c6.png",
+          "emoji": "🏆"
+        },
+        {
+          "id": "sym_1f451",
+          "nom": "👑",
+          "fichier": "sym_1f451.png",
+          "emoji": "👑"
+        }
+      ]
+    }
+  ]
+}
