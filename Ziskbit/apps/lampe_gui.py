@@ -689,11 +689,6 @@ class LightController:
         box = tk.Frame(contenu, bg=PANEL, padx=22, pady=18,
                        highlightthickness=1, highlightbackground=LINE)
         box.pack(fill="x", padx=14, pady=14)
-        tk.Label(box, text="Ajouter une lumière", bg=PANEL, fg=TEXT,
-                 font=("Segoe UI Semibold", 18)).pack(anchor="w")
-        tk.Label(box, text="Une lampe Tuya du réseau local, ou une sortie RVB du PC pilotée par OpenRGB.",
-                 bg=PANEL, fg=MUTED, font=("Segoe UI", 9)).pack(anchor="w", pady=(3, 12))
-
         # --- Équipements déjà configurés : gestion sans passer par les cartes ---
         section_configurees = tk.Frame(box, bg=PANEL)
         section_configurees.pack(fill="x", pady=(0, 12))
@@ -763,6 +758,12 @@ class LightController:
                            height=28).pack(side="left", padx=(6, 0))
 
         rafraichir_configurees()
+
+        # --- Fonction d'ajout : regroupée après la gestion de l'existant ---
+        tk.Label(box, text="Ajouter une lumière", bg=PANEL, fg=TEXT,
+                 font=("Segoe UI Semibold", 18)).pack(anchor="w")
+        tk.Label(box, text="Une lampe Tuya du réseau local, ou une sortie RVB du PC pilotée par OpenRGB.",
+                 bg=PANEL, fg=MUTED, font=("Segoe UI", 9)).pack(anchor="w", pady=(3, 12))
 
         rooms = sorted(set(["Salon"] + self.ui_config.get("rooms", [])))
         type_var = tk.StringVar(value="cloud")
