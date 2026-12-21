@@ -498,20 +498,271 @@ class LightController:
         except Exception as exc:
             return [], erreurs.court(exc)
 
+    @staticmethod
+    def _type_lumiere_lisible(lamp):
+        """Type lisible pour la liste, sans exposer d'identifiant technique."""
+        return {
+            "cloud": "Cloud Tuya",
+            "openrgb": "OpenRGB",
+        }.get(lamp.get("type"), "Tuya local")
+
+    def _renommer_lumiere(self, lamp, parent=None, callback=None):
+        """Renomme uniquement le nom affiché, sans toucher aux identifiants."""
+        cle = self._lamp_key(lamp)
+        fenetre = tk.Toplevel(parent or self.root)
+        fenetre.title("Ziskbit · Renommer une lumière")
+        fenetre.configure(bg=PANEL)
+        ui_commun._iconer(fenetre, "ziskbit-lightbulb.ico", "Ziskbit.Lighting")
+        fenetre.transient(parent or self.root)
+        fenetre.grab_set()
+        fenetre.geometry("440x190")
+        fenetre.minsize(360, 170)
+        box = tk.Frame(fenetre, bg=PANEL, padx=18, pady=18)
+        box.pack(fill="both", expand=True)
+        tk.Label(box, text="Nouveau nom affiché", bg=PANEL, fg=MUTED,
+                 font=("Segoe UI", 9)).pack(anchor="w")
+        nom_var = tk.StringVar(value=self._lamp_display_name(lamp))
+        ttk.Entry(box, textvariable=nom_var).pack(fill="x", pady=(6, 14))
+        actions = tk.Frame(box, bg=PANEL)
+        actions.pack(fill="x")
+
+        def enregistrer():
+            nom = nom_var.get().strip()
+            if not nom:
+                messagebox.showinfo("Nom", "Saisis un nom pour cette lumière.", parent=fenetre)
+                return
+            try:
+                self.ui_config.setdefault("lamp_names", {})[cle] = nom
+                self._save_ui_config()
+                self._reconstruire_items()
+            except Exception as exc:
+                core.write_log("Renommage d'une lumière : {}".format(exc))
+                messagebox.showerror("Renommer la lumière", erreurs.court(exc), parent=fenetre)
+                return
+            if hasattr(self, "status_var"):
+                self.status_var.set("Lumière renommée en « {} ».".format(nom))
+            if callback is not None:
+                callback()
+            fenetre.destroy()
+
+        PillButton(actions, "Enregistrer", enregistrer, variant="accent").pack(side="right")
+        PillButton(actions, "Annuler", fenetre.destroy, variant="quiet").pack(
+            side="right", padx=(0, 8))
+
+    def _modifier_lumiere(self, lamp, parent=None, callback=None):
+        """Modifie le nom affiché, la pièce et, si besoin, les paramètres OpenRGB."""
+        cle = self._lamp_key(lamp)
+        est_openrgb = lamp.get("type") == "openrgb"
+        fenetre = tk.Toplevel(parent or self.root)
+        fenetre.title("Ziskbit · Modifier une lumière")
+        fenetre.configure(bg=PANEL)
+        ui_commun._iconer(fenetre, "ziskbit-lightbulb.ico", "Ziskbit.Lighting")
+        fenetre.transient(parent or self.root)
+        fenetre.grab_set()
+        fenetre.geometry("540x460" if est_openrgb else "460x240")
+        fenetre.minsize(400, 220)
+        box = tk.Frame(fenetre, bg=PANEL, padx=18, pady=18)
+        box.pack(fill="both", expand=True)
+        grille = tk.Frame(box, bg=PANEL)
+        grille.pack(fill="x")
+        grille.columnconfigure(1, weight=1)
+
+        index_courant = next(
+            (i for i, item in enumerate(self.items)
+             if self._lamp_key(item["lamp"]) == cle), None)
+        piece_courante = (self._room_for(index_courant)
+                          if index_courant is not None else "Salon")
+        rooms = sorted(set(["Salon"] + self.ui_config.get("rooms", []) + [piece_courante]))
+        nom_var = tk.StringVar(value=self._lamp_display_name(lamp))
+        piece_var = tk.StringVar(value=piece_courante)
+        tk.Label(grille, text="Nom affiché", bg=PANEL, fg=MUTED,
+                 font=("Segoe UI", 9)).grid(row=0, column=0, sticky="w", pady=4)
+        ttk.Entry(grille, textvariable=nom_var).grid(
+            row=0, column=1, sticky="ew", padx=(10, 0), pady=4)
+        tk.Label(grille, text="Pièce", bg=PANEL, fg=MUTED,
+                 font=("Segoe UI", 9)).grid(row=1, column=0, sticky="w", pady=4)
+        ttk.Combobox(grille, textvariable=piece_var, state="readonly",
+                     values=rooms).grid(row=1, column=1, sticky="ew", padx=(10, 0), pady=4)
+
+        champs = {}
+        if est_openrgb:
+            tk.Label(grille, text="PARAMÈTRES OPENRGB", bg=PANEL, fg=ACCENT,
+                     font=("Consolas", 8, "bold")).grid(
+                         row=2, column=0, columnspan=2, sticky="w", pady=(12, 4))
+            valeurs = {
+                "host": str(lamp.get("host", "127.0.0.1")),
+                "port": str(lamp.get("port", 6742)),
+                "zone": str(lamp.get("zone", -1)),
+                "leds": "" if lamp.get("leds") in (None, "") else str(lamp.get("leds")),
+            }
+            libelles = (
+                ("host", "Hôte"),
+                ("port", "Port"),
+                ("zone", "Zone (-1 = tout l’appareil)"),
+                ("leds", "LED forcées (vide = automatique)"),
+            )
+            for rangee, (nom_champ, libelle) in enumerate(libelles, start=3):
+                tk.Label(grille, text=libelle, bg=PANEL, fg=MUTED,
+                         font=("Segoe UI", 9)).grid(row=rangee, column=0, sticky="w", pady=4)
+                var = tk.StringVar(value=valeurs[nom_champ])
+                ttk.Entry(grille, textvariable=var).grid(
+                    row=rangee, column=1, sticky="ew", padx=(10, 0), pady=4)
+                champs[nom_champ] = var
+
+        actions = tk.Frame(box, bg=PANEL)
+        actions.pack(fill="x", pady=(16, 0))
+
+        def enregistrer():
+            nom = nom_var.get().strip()
+            if not nom:
+                messagebox.showinfo("Nom", "Saisis un nom pour cette lumière.", parent=fenetre)
+                return
+            piece = piece_var.get().strip() or "Salon"
+            port = zone = leds = None
+            if est_openrgb:
+                try:
+                    port = int(champs["port"].get().strip() or "6742")
+                    zone = int(champs["zone"].get().strip() or "-1")
+                    texte_leds = champs["leds"].get().strip()
+                    leds = int(texte_leds) if texte_leds else None
+                except ValueError:
+                    messagebox.showinfo(
+                        "Paramètres OpenRGB",
+                        "Port, zone et nombre de LED doivent être des nombres entiers.",
+                        parent=fenetre)
+                    return
+                if not 1 <= port <= 65535 or zone < -1 or (leds is not None and leds < 1):
+                    messagebox.showinfo(
+                        "Paramètres OpenRGB",
+                        "Port entre 1 et 65535, zone supérieure ou égale à -1, LED positive.",
+                        parent=fenetre)
+                    return
+            try:
+                if est_openrgb:
+                    entrees = core.charger_lampes_utilisateur()
+                    trouve = False
+                    for entree in entrees:
+                        if (entree.get("type") == "openrgb" and
+                                str(entree.get("name", "")).strip() ==
+                                str(lamp.get("name", "")).strip()):
+                            entree["host"] = champs["host"].get().strip() or "127.0.0.1"
+                            entree["port"] = port
+                            entree["zone"] = zone
+                            if leds is None:
+                                entree.pop("leds", None)
+                            else:
+                                entree["leds"] = leds
+                            trouve = True
+                            break
+                    if not trouve:
+                        raise RuntimeError("Entrée OpenRGB introuvable dans lampe_lampes.json.")
+                    core.enregistrer_lampes_utilisateur(entrees)
+                self.ui_config.setdefault("rooms_by_lamp", {})[cle] = piece
+                self.ui_config.setdefault("lamp_names", {})[cle] = nom
+                self.ui_config["rooms"] = sorted(
+                    set(self.ui_config.get("rooms", [])) | {piece})
+                self._save_ui_config()
+                self._reconstruire_items()
+            except Exception as exc:
+                core.write_log("Modification d'une lumière : {}".format(exc))
+                messagebox.showerror("Modifier la lumière", erreurs.court(exc), parent=fenetre)
+                return
+            if hasattr(self, "status_var"):
+                self.status_var.set("Lumière « {} » modifiée.".format(nom))
+            if callback is not None:
+                callback()
+            fenetre.destroy()
+
+        PillButton(actions, "Enregistrer", enregistrer, variant="accent").pack(side="right")
+        PillButton(actions, "Annuler", fenetre.destroy, variant="quiet").pack(
+            side="right", padx=(0, 8))
+
     def _ajouter_lumiere(self):
         dialog = tk.Toplevel(self.root)
         dialog.title("Ziskbit · Ajouter une lumière")
         dialog.configure(bg=BG)
         dialog.transient(self.root)
         dialog.grab_set()
-        dialog.geometry("620x640")
-        dialog.minsize(560, 560)
-        box = tk.Frame(dialog, bg=PANEL, padx=22, pady=18, highlightthickness=1, highlightbackground=LINE)
-        box.pack(fill="both", expand=True, padx=14, pady=14)
+        dialog.geometry("620x720")
+        dialog.minsize(520, 480)
+        contenu = interface.volet_defilant(dialog, fond=PANEL)
+        box = tk.Frame(contenu, bg=PANEL, padx=22, pady=18,
+                       highlightthickness=1, highlightbackground=LINE)
+        box.pack(fill="x", padx=14, pady=14)
         tk.Label(box, text="Ajouter une lumière", bg=PANEL, fg=TEXT,
                  font=("Segoe UI Semibold", 18)).pack(anchor="w")
         tk.Label(box, text="Une lampe Tuya du réseau local, ou une sortie RVB du PC pilotée par OpenRGB.",
                  bg=PANEL, fg=MUTED, font=("Segoe UI", 9)).pack(anchor="w", pady=(3, 12))
+
+        # --- Équipements déjà configurés : gestion sans passer par les cartes ---
+        section_configurees = tk.Frame(box, bg=PANEL)
+        section_configurees.pack(fill="x", pady=(0, 12))
+        tk.Label(section_configurees, text="Lumières déjà configurées", bg=PANEL,
+                 fg=ACCENT, font=("Consolas", 8, "bold")).pack(anchor="w")
+        tk.Label(section_configurees,
+                 text="Renomme, modifie ou supprime un équipement sans passer par les cartes du volet.",
+                 bg=PANEL, fg=MUTED, font=("Segoe UI", 8), justify="left").pack(
+                     anchor="w", pady=(2, 6))
+        liste_configurees = tk.Frame(section_configurees, bg=PANEL)
+        liste_configurees.pack(fill="x")
+
+        def rafraichir_configurees():
+            for enfant in liste_configurees.winfo_children():
+                enfant.destroy()
+            if not self.items:
+                tk.Label(liste_configurees, text="Aucune lumière configurée.",
+                         bg=PANEL, fg=MUTED, font=("Segoe UI", 9)).pack(anchor="w", pady=4)
+                return
+            for index, item in enumerate(list(self.items)):
+                lamp = item["lamp"]
+                cle = self._lamp_key(lamp)
+                ligne = tk.Frame(liste_configurees, bg=PANEL,
+                                 highlightthickness=1, highlightbackground=LINE)
+                ligne.pack(fill="x", pady=3)
+                info = tk.Label(
+                    ligne,
+                    text="{} · {} · {}".format(
+                        self._lamp_display_name(lamp),
+                        self._type_lumiere_lisible(lamp),
+                        self._room_for(index)),
+                    bg=PANEL, fg=TEXT, font=("Segoe UI", 9), anchor="w", justify="left")
+                info.pack(fill="x", padx=8, pady=(6, 2))
+                interface.texte_fluide(info, marge=20)
+                boutons = tk.Frame(ligne, bg=PANEL)
+                boutons.pack(fill="x", padx=8, pady=(0, 6))
+
+                def renommer(lamp=lamp):
+                    self._renommer_lumiere(lamp, parent=dialog,
+                                           callback=rafraichir_configurees)
+
+                def modifier(lamp=lamp):
+                    self._modifier_lumiere(lamp, parent=dialog,
+                                           callback=rafraichir_configurees)
+
+                def supprimer(cle=cle):
+                    # L'indice peut avoir changé après une autre action : on le recalcule.
+                    index_actuel = next(
+                        (i for i, item in enumerate(self.items)
+                         if self._lamp_key(item["lamp"]) == cle), None)
+                    if index_actuel is None:
+                        rafraichir_configurees()
+                        return
+                    try:
+                        self.supprimer_lumiere(index_actuel, parent=dialog)
+                    except Exception as exc:
+                        core.write_log("Suppression d'une lumière : {}".format(exc))
+                        messagebox.showerror("Supprimer la lumière", erreurs.court(exc),
+                                             parent=dialog)
+                    rafraichir_configurees()
+
+                PillButton(boutons, "Renommer", renommer, variant="quiet",
+                           height=28).pack(side="left")
+                PillButton(boutons, "Modifier", modifier, variant="quiet",
+                           height=28).pack(side="left", padx=(6, 0))
+                PillButton(boutons, "Supprimer", supprimer, variant="danger",
+                           height=28).pack(side="left", padx=(6, 0))
+
+        rafraichir_configurees()
 
         rooms = sorted(set(["Salon"] + self.ui_config.get("rooms", [])))
         type_var = tk.StringVar(value="cloud")
@@ -771,14 +1022,14 @@ class LightController:
         bascule_section()
 
     def _gerer_boutons(self):
-        """Configure chaque interrupteur pour chacun de ses trois gestes."""
+        """Configure les interrupteurs avec une liste et un formulaire unique."""
         dialog = tk.Toplevel(self.root)
-        dialog.title("Ziskbit · Configuration des interrupteurs")
+        dialog.title("Ziskbit · Interrupteurs")
         dialog.configure(bg=BG)
         ui_commun._iconer(dialog, "ziskbit-lightbulb.ico", "Ziskbit.Buttons")
         dialog.transient(self.root)
         dialog.grab_set()
-        dialog.geometry("1040x720")
+        dialog.geometry("960x680")
         dialog.minsize(700, 480)
         outer = tk.Frame(dialog, bg=BG)
         outer.pack(fill="both", expand=True)
@@ -787,14 +1038,11 @@ class LightController:
         tk.Label(entete, text="Interrupteurs sans fil", bg=BG, fg=TEXT,
                  font=("Segoe UI Semibold", 18)).pack(anchor="w")
         explication = tk.Label(
-            entete, text="Choisis une action pour le clic simple, le double-clic et l’appui long. "
-                         "Auto utilise la pièce déduite du nom ; tu peux aussi choisir une pièce.",
+            entete, text="Sélectionne un interrupteur à gauche, puis règle son activation, sa pièce et ses trois gestes. "
+                         "Auto déduit la pièce du nom ; tu peux aussi choisir une pièce.",
             bg=BG, fg=MUTED, font=("Segoe UI", 9), justify="left")
         explication.pack(anchor="w", pady=(3, 0))
         interface.texte_fluide(explication)
-        actions = tk.Frame(outer, bg=BG, padx=20, pady=12)
-        actions.pack(fill="x", side="bottom")
-        frame_list = interface.volet_defilant(outer, fond=BG)
 
         try:
             boutons = self._cloud_button_inventory()
@@ -803,59 +1051,45 @@ class LightController:
             boutons = []
             bouton_erreur = exc
             core.write_log("Inventaire des interrupteurs cloud : {}".format(exc))
-        actifs = self._charger_boutons_configures()
-        if bouton_erreur is not None:
-            tk.Label(frame_list, text="Impossible de charger les interrupteurs : {}".format(
-                         erreurs.court(bouton_erreur)), bg=BG, fg=DANGER,
-                     font=("Segoe UI", 9), wraplength=700).pack(anchor="w", padx=20, pady=10)
-        elif not boutons:
-            tk.Label(frame_list, text="Aucun interrupteur détecté sur le cloud Tuya.",
-                     bg=BG, fg=MUTED, font=("Segoe UI", 9)).pack(anchor="w", padx=20, pady=10)
 
+        actifs = self._charger_boutons_configures()
         rooms = sorted(set(["Salon"] + self.ui_config.get("rooms", [])))
         actions_par_libelle = {label: value for value, label in button_actions.ACTIONS}
         configured_actions = self.ui_config.get("button_actions", {})
         configured_targets = self.ui_config.get("button_targets", {})
-        variables = {}
-        action_variables = {}
-        target_variables = {}
+        variables, action_variables, target_variables = {}, {}, {}
         for b in boutons:
             device_id = b["device_id"]
-            var = tk.BooleanVar(value=device_id in actifs)
-            variables[device_id] = var
-            row = tk.Frame(frame_list, bg=PANEL, highlightthickness=1,
-                           highlightbackground=LINE)
-            row.pack(fill="x", padx=20, pady=5)
-            haut = tk.Frame(row, bg=PANEL)
-            haut.pack(fill="x", padx=12, pady=(8, 4))
-            ttk.Checkbutton(haut, variable=var).pack(side="left")
-            tk.Label(haut, text=b["name"], bg=PANEL, fg=TEXT, width=25,
-                     anchor="w", font=("Segoe UI", 10)).pack(side="left", padx=(4, 12))
-            tk.Label(haut, text="Pièce :", bg=PANEL, fg=MUTED,
-                     font=("Segoe UI", 9)).pack(side="left")
+            variables[device_id] = tk.BooleanVar(value=device_id in actifs)
             cible = configured_targets.get(device_id, "auto")
             target = tk.StringVar(value="Auto" if cible == "auto" else cible)
             if target.get() not in ["Auto"] + rooms:
                 target.set("Auto")
             target_variables[device_id] = target
-            ttk.Combobox(haut, textvariable=target, state="readonly",
-                         values=["Auto"] + rooms, width=20).pack(side="left", padx=(4, 0))
-
-            choix = tk.Frame(row, bg=PANEL)
-            choix.pack(fill="x", padx=12, pady=(0, 8))
             action_variables[device_id] = {}
             config_bouton = configured_actions.get(device_id, {})
-            for event, event_label in button_actions.EVENT_DEFINITIONS:
-                bloc = tk.Frame(choix, bg=PANEL)
-                bloc.pack(side="left", fill="x", expand=True, padx=(0, 8))
-                tk.Label(bloc, text=event_label, bg=PANEL, fg=MUTED,
-                         font=("Segoe UI", 9)).pack(anchor="w")
+            for event, _event_label in button_actions.EVENT_DEFINITIONS:
                 courant = config_bouton.get(event, button_actions.DEFAULT_ACTIONS[event])
-                var_action = tk.StringVar(value=button_actions.label_action(courant))
-                action_variables[device_id][event] = var_action
-                ttk.Combobox(bloc, textvariable=var_action, state="readonly",
-                             values=list(actions_par_libelle), width=23).pack(
-                                 anchor="w", pady=(2, 0))
+                action_variables[device_id][event] = tk.StringVar(
+                    value=button_actions.label_action(courant))
+
+        compteur = tk.StringVar()
+
+        def maj_compteur(*_args):
+            nombre_actifs = sum(1 for var in variables.values() if var.get())
+            compteur.set("{} / {} actif(s)".format(nombre_actifs, len(variables)))
+
+        for var in variables.values():
+            var.trace_add("write", maj_compteur)
+        maj_compteur()
+
+        def tout_cocher():
+            for var in variables.values():
+                var.set(True)
+
+        def tout_decocher():
+            for var in variables.values():
+                var.set(False)
 
         def sauvegarder():
             if bouton_erreur is not None:
@@ -875,14 +1109,116 @@ class LightController:
             self.ui_config["button_actions"] = actions_config
             self.ui_config["button_targets"] = targets_config
             self._boutons_configures = set(self.ui_config["enabled_buttons"])
-            self._save_ui_config()
-            self._demarrer_button_monitor()
+            try:
+                self._save_ui_config()
+                self._demarrer_button_monitor()
+            except Exception as exc:
+                core.write_log("Enregistrement des interrupteurs : {}".format(exc))
+                messagebox.showerror("Interrupteurs", erreurs.court(exc), parent=dialog)
+                return
             dialog.destroy()
 
+        actions = tk.Frame(outer, bg=BG, padx=20, pady=12)
+        actions.pack(fill="x", side="bottom")
+        if boutons:
+            PillButton(actions, "Tout cocher", tout_cocher, variant="quiet", width=110).pack(side="left")
+            PillButton(actions, "Tout décocher", tout_decocher, variant="quiet", width=118).pack(
+                side="left", padx=(8, 0))
         PillButton(actions, "Enregistrer", sauvegarder, variant="accent", width=118).pack(side="right")
-        PillButton(actions, "Annuler", dialog.destroy, variant="quiet", width=96).pack(side="right", padx=(0, 8))
+        PillButton(actions, "Annuler", dialog.destroy, variant="quiet", width=96).pack(
+            side="right", padx=(0, 8))
 
-    def supprimer_lumiere(self, index):
+        corps = tk.Frame(outer, bg=BG)
+        corps.pack(fill="both", expand=True)
+        if bouton_erreur is not None:
+            tk.Label(corps, text="Impossible de charger les interrupteurs : {}".format(
+                         erreurs.court(bouton_erreur)), bg=BG, fg=DANGER,
+                     font=("Segoe UI", 9), wraplength=700).pack(anchor="w", padx=20, pady=10)
+        elif not boutons:
+            tk.Label(corps, text="Aucun interrupteur détecté sur le cloud Tuya.",
+                     bg=BG, fg=MUTED, font=("Segoe UI", 9)).pack(anchor="w", padx=20, pady=10)
+        else:
+            paned = ttk.Panedwindow(corps, orient="horizontal")
+            paned.pack(fill="both", expand=True, padx=20, pady=(0, 12))
+            liste_cadre = tk.Frame(paned, bg=PANEL, highlightthickness=1, highlightbackground=LINE)
+            detail_cadre = tk.Frame(paned, bg=PANEL, highlightthickness=1, highlightbackground=LINE)
+            paned.add(liste_cadre, weight=1)
+            paned.add(detail_cadre, weight=3)
+
+            tk.Label(liste_cadre, text="INTERRUPTEURS", bg=PANEL, fg=ACCENT,
+                     font=("Consolas", 8, "bold")).pack(anchor="w", padx=14, pady=(14, 2))
+            tk.Label(liste_cadre, textvariable=compteur, bg=PANEL, fg=MUTED,
+                     font=("Segoe UI", 9)).pack(anchor="w", padx=14, pady=(0, 10))
+            liste = tk.Listbox(
+                liste_cadre, exportselection=False, activestyle="none",
+                bg=PANEL, fg=TEXT, selectbackground=ACCENT_DARK, selectforeground=TEXT,
+                highlightthickness=0, font=("Segoe UI", 10))
+            scroll = ttk.Scrollbar(liste_cadre, orient="vertical", command=liste.yview)
+            liste.configure(yscrollcommand=scroll.set)
+            scroll.pack(side="right", fill="y")
+            liste.pack(side="left", fill="both", expand=True, padx=(14, 0), pady=(0, 14))
+            for b in boutons:
+                liste.insert(tk.END, b["name"])
+
+            detail = interface.volet_defilant(detail_cadre, fond=PANEL)
+            premier = boutons[0]["device_id"]
+            nom_selection = tk.StringVar(value=boutons[0]["name"])
+            tk.Label(detail, textvariable=nom_selection, bg=PANEL, fg=TEXT,
+                     font=("Segoe UI Semibold", 16)).pack(anchor="w", padx=18, pady=(18, 4))
+            case_active = ttk.Checkbutton(
+                detail, text="Activer la surveillance de cet interrupteur",
+                variable=variables[premier])
+            case_active.pack(anchor="w", padx=18, pady=(0, 4))
+            note_activation = tk.Label(
+                detail, text="Désactivé = aucune surveillance pour cet interrupteur.",
+                bg=PANEL, fg=MUTED, font=("Segoe UI", 8), justify="left")
+            note_activation.pack(anchor="w", padx=18, pady=(0, 14))
+            interface.texte_fluide(note_activation)
+
+            tk.Label(detail, text="PIÈCE CIBLE", bg=PANEL, fg=ACCENT,
+                     font=("Consolas", 8, "bold")).pack(anchor="w", padx=18, pady=(0, 4))
+            room_combo = ttk.Combobox(
+                detail, textvariable=target_variables[premier], state="readonly",
+                values=["Auto"] + rooms, width=30)
+            room_combo.pack(fill="x", padx=18, pady=(0, 4))
+            note_piece = tk.Label(
+                detail, text="Auto utilise la pièce déduite du nom de l’interrupteur.",
+                bg=PANEL, fg=MUTED, font=("Segoe UI", 8), justify="left")
+            note_piece.pack(anchor="w", padx=18, pady=(0, 14))
+            interface.texte_fluide(note_piece)
+
+            tk.Label(detail, text="ACTIONS ASSOCIÉES", bg=PANEL, fg=ACCENT,
+                     font=("Consolas", 8, "bold")).pack(anchor="w", padx=18, pady=(0, 4))
+            action_combos = {}
+            for event, event_label in button_actions.EVENT_DEFINITIONS:
+                tk.Label(detail, text=event_label, bg=PANEL, fg=MUTED,
+                         font=("Segoe UI", 9)).pack(anchor="w", padx=18, pady=(10, 2))
+                combo = ttk.Combobox(
+                    detail, textvariable=action_variables[premier][event], state="readonly",
+                    values=list(actions_par_libelle), width=32)
+                combo.pack(fill="x", padx=18, pady=(0, 4))
+                action_combos[event] = combo
+
+            def selectionner(_event=None):
+                selection = liste.curselection()
+                if not selection:
+                    return
+                b = boutons[selection[0]]
+                device_id = b["device_id"]
+                nom_selection.set(b["name"])
+                case_active.configure(variable=variables[device_id])
+                room_combo.configure(textvariable=target_variables[device_id])
+                room_combo.set(target_variables[device_id].get())
+                for event, combo in action_combos.items():
+                    var = action_variables[device_id][event]
+                    combo.configure(textvariable=var)
+                    combo.set(var.get())
+
+            liste.bind("<<ListboxSelect>>", selectionner)
+            liste.selection_set(0)
+            selectionner()
+
+    def supprimer_lumiere(self, index, parent=None):
         """Retire une lumière du volet (fichier lampe_lampes.json + config GUI)."""
         lamp = self.items[index]["lamp"]
         nom_affiche = self._lamp_display_name(lamp)
@@ -890,7 +1226,7 @@ class LightController:
                 "Supprimer la lumière",
                 "Retirer « {} » du volet Éclairage ?\n\nLa lampe physique n'est pas touchée : "
                 "elle reste pilotable par la suite.".format(nom_affiche),
-                parent=self.root):
+                parent=parent or self.root):
             return
         cle = self._lamp_key(lamp)
         entrees = core.charger_lampes_utilisateur()
@@ -1395,8 +1731,13 @@ class LightController:
                 codes = device.capabilities()
             except Exception as exc:
                 raise RuntimeError("Impossible de lire les capacités de cette ampoule cloud.") from exc
-            requis = "bright_value_v2" if fonction == "brightness" else "colour_data_v2"
-            if requis not in codes:
+            if fonction == "brightness":
+                supporte = "bright_value_v2" in codes
+            else:
+                # Certains sous-appareils Zigbee acceptent colour_data_v2
+                # groupé avec work_mode sans le déclarer dans getdps.
+                supporte = "colour_data_v2" in codes or "work_mode" in codes
+            if not supporte:
                 raise RuntimeError(
                     "Cette ampoule Zigbee n’expose pas la {} via le cloud Tuya. "
                     "Une commande locale de la passerelle est nécessaire.".format(label))
@@ -1681,10 +2022,13 @@ class LightController:
             return
         boutons = [b for b in disponibles
                    if b["device_id"] in self._boutons_configures]
-        if not boutons:
-            return
+        # Une configuration sans interrupteur actif doit aussi arrêter
+        # l'ancien moniteur : sinon il rejoue les anciennes actions.
         if self.button_monitor is not None:
             self.button_monitor.arreter()
+            self.button_monitor = None
+        if not boutons:
+            return
         self.button_monitor = tuya_buttons.ButtonMonitor(
             boutons,
             on_event=lambda nom, did, action: self.events.put(("button", nom, (did, action))),
