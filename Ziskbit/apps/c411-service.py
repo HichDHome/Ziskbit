@@ -700,7 +700,7 @@ def _titre_pastille_c411(nom: str, evenement: str, taille=0) -> str:
     nom = str(nom or "").strip() or "Torrent inconnu"
     taille_texte = _fmt_taille(int(taille or 0)) or "taille inconnue"
     action = "lancé" if evenement == "debut" else "terminé"
-    return f"C411 : {nom} · {taille_texte} — {action}"
+    return f"{nom} · {taille_texte} — {action}"
 
 
 def _pastille_c411(nom: str, evenement: str, taille=0) -> None:
