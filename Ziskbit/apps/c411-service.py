@@ -695,7 +695,15 @@ def verifier_nouveaux_telechargements() -> list[dict]:
     return nouveaux
 
 
-def _pastille_c411(nom: str, evenement: str) -> None:
+def _titre_pastille_c411(nom: str, evenement: str, taille=0) -> str:
+    """Titre court avec les informations utiles du torrent."""
+    nom = str(nom or "").strip() or "Torrent inconnu"
+    taille_texte = _fmt_taille(int(taille or 0)) or "taille inconnue"
+    action = "lancé" if evenement == "debut" else "terminé"
+    return f"C411 : {nom} · {taille_texte} — {action}"
+
+
+def _pastille_c411(nom: str, evenement: str, taille=0) -> None:
     """Émet une pastille de surcouche pour un événement C411.
 
     evenement : "debut" (téléchargement lancé) ou "fin" (terminé).
@@ -703,12 +711,8 @@ def _pastille_c411(nom: str, evenement: str) -> None:
     """
     try:
         import surcouche
-        if evenement == "debut":
-            titre = "C411 : téléchargement lancé"
-            cle = "c411/telechargement/debut"
-        else:
-            titre = "C411 : téléchargement terminé"
-            cle = "c411/telechargement/fin"
+        titre = _titre_pastille_c411(nom, evenement, taille)
+        cle = "c411/telechargement/debut" if evenement == "debut" else "c411/telechargement/fin"
         surcouche.SURCOUCHE.afficher("⬇️", None, titre, cle_action=cle)
     except Exception:
         pass
@@ -747,7 +751,7 @@ def boucle_notifications_qbittorrent() -> None:
                     + "; ".join(str(t.get("nom", "")) for t in nouveaux)
                 )
                 for t in nouveaux:
-                    _pastille_c411(str(t.get("nom", "")), "debut")
+                    _pastille_c411(str(t.get("nom", "")), "debut", t.get("taille"))
 
             # Détecte les téléchargements terminés (progression → 1.0)
             resultat = torrents_payload()
@@ -757,7 +761,7 @@ def boucle_notifications_qbittorrent() -> None:
                     prog = float(t.get("progression") or 0)
                     avant = _ETAT_PROGRESSIONS.get(h)
                     if avant is not None and avant < 1.0 and prog >= 1.0:
-                        _pastille_c411(str(t.get("nom", "")), "fin")
+                        _pastille_c411(str(t.get("nom", "")), "fin", t.get("taille"))
                         write_service_log(
                             "Téléchargement terminé : %s" % t.get("nom", ""))
                     _ETAT_PROGRESSIONS[h] = prog

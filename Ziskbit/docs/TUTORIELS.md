@@ -175,6 +175,7 @@ Détails supplémentaires : [`Ziskbit/TELEPHONE-SETUP.txt`](../Ziskbit/TELEPHONE
 3. **Principe** : seuls les **filtres** que tu crées téléchargent — rien d'autre ne passe jamais. Un filtre = nom/titre, saison, catégorie C411 (menus et sous-catégories : Films & Vidéos · Série TV, · Animation Série, · Documentaire…, Ebook, Musique, Jeu Vidéo…) et la catégorie qBittorrent de destination.
 4. Fenêtre **Surveillance C411** (carte du panneau) : état du moteur, ratio, dernier passage, gestion des surveillances ; la vitesse en direct est aussi sur le panneau (↓/↑).
 5. Anti-doublons : les éléments déjà téléchargés sont marqués (ratio/tags qBittorrent) et ignorés au passage suivant.
+6. Pastilles C411 : au démarrage et à la fin d’un téléchargement, la pastille affiche le **nom du torrent et sa taille** (ou « taille inconnue » si qBittorrent ne la fournit pas).
 
 ## 7. Panneau de bureau
 
