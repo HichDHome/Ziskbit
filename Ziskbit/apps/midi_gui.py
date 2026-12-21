@@ -3,7 +3,7 @@
 
 Deux volets dessinés d'après les layouts (Trigger Finger Pro, KeyLab
 Essential 49 MK4), éditeur d'actions complet (programme, disquette .cfg,
-site web, raccourci clavier), banques A/B/C/D, profils automatiques par
+fichier audio WAV/MP3, site web, raccourci clavier), banques A/B/C/D, profils automatiques par
 fenêtre active, MIDI Learn en un clic et journal en direct. Démarre tout
 seul le service d'écoute (midi-nexus.py) s'il ne tourne pas encore.
 """
@@ -52,6 +52,7 @@ TYPES_ACTIONS = [
     ("none", "Ne rien faire (contrôle libre)"),
     ("launch_exe", "Ouvrir un programme"),
     ("disquette", "Ouvrir une disquette Ziskbit (.cfg)"),
+    ("audio", "Lire un fichier audio (.wav / .mp3)"),
     ("url", "Ouvrir un site web"),
     ("hotkey", "Envoyer un raccourci clavier"),
     ("commande", "Exécuter une commande Windows"),
@@ -72,6 +73,7 @@ ACTIONS_VOLET = [
     ("OBS — Volume d'une source (fader/knob)", "obs", "volume"),
     ("OBS — Sauver le replay", "obs", "replay"),
     ("Son — Régler Voicemeter (fader, knob, bouton)", "voicemeeter", None),
+    ("Son — Lire un fichier .wav / .mp3", "audio", None),
     ("Lumière — Allumer / éteindre (bouton)", "lampe", "onoff"),
     ("Lumière — Luminosité", "lampe", "luminosite"),
     ("Lumière — Température du blanc", "lampe", "temperature"),
@@ -158,8 +160,8 @@ CORPS_BORD = "#0f1116"
 
 # Libellés courts affichés en overlay sous les contrôles mappés.
 LIBELLES_COURTS = {
-    "launch_exe": "EXE", "disquette": "CFG", "url": "Web", "hotkey": "Touches",
-    "commande": "Cmd", "voicemeeter": "VM", "obs": "OBS",
+    "launch_exe": "EXE", "disquette": "CFG", "audio": "Son", "url": "Web",
+    "hotkey": "Touches", "commande": "Cmd", "voicemeeter": "VM", "obs": "OBS",
 }
 
 
@@ -2106,6 +2108,7 @@ class VoletMidi:
         precision_par_type = {
             "launch_exe": ("Programme", False, False, True, "Parcourir…"),
             "disquette": ("Fichier .cfg", False, False, True, "Parcourir…"),
+            "audio": ("Fichier audio", False, False, True, "Choisir…"),
             "voicemeeter": ("Réglages", False, False, True, "Choisir des faders…"),
             "url": ("Adresse", False, False, False, ""),
             "hotkey": ("Touches", False, False, False, ""),
@@ -2158,6 +2161,7 @@ class VoletMidi:
         placeholders_cible = {
             "launch_exe": "Clique « Parcourir… » — chemin du programme",
             "disquette": "Clique « Parcourir… » — fichier .cfg",
+            "audio": "Clique « Choisir… » — fichier .wav ou .mp3",
             "url": "https://exemple.com",
             "hotkey": "ex : ctrl shift f1",
             "commande": "ex : notepad.exe C:\\notes.txt",
@@ -2191,6 +2195,7 @@ class VoletMidi:
             "launch_exe": "Clique « Parcourir… » : le chemin et le nom s'écrivent tout seuls. "
                           "Laisse les options VIDE la plupart du temps (« Suggestions… » pour les rares cas, ex : démarrer réduit).",
             "disquette": "Choisis un fichier .cfg créé par le volet Ziskbit (jeu, site, application…).",
+            "audio": "Choisis un fichier .wav ou .mp3. Anti-rebond de 2 s par fichier : les mouvements fantômes des knobs ne relancent pas le son.",
             "url": "Adresse complète, ex : https://youtube.com/tv",
             "hotkey": "Touches séparées par des espaces, ex : ctrl shift f1 — envoyées à la fenêtre active (OBS, FL Studio…).",
             "commande": "Commande Windows complète, ex : notepad.exe C:\\notes.txt — ou un script .bat / .ps1 suivi de ses arguments.",
@@ -2226,7 +2231,7 @@ class VoletMidi:
         Les actions OBS n'y passent plus : la liste en direct les remplace.
         """
         type_action = self._type_courant()
-        if type_action in ("launch_exe", "disquette"):
+        if type_action in ("launch_exe", "disquette", "audio"):
             self._parcourir()
         elif type_action == "voicemeeter":
             self._choisir_vm()
@@ -2255,14 +2260,18 @@ class VoletMidi:
         if type_action == "launch_exe":
             chemin = filedialog.askopenfilename(title="Programme à lancer",
                                                 filetypes=[("Programmes", "*.exe"), ("Tous", "*.*")])
+        elif type_action == "audio":
+            chemin = filedialog.askopenfilename(
+                title="Fichier audio à lancer",
+                filetypes=[("Fichiers audio", "*.wav *.mp3"),
+                           ("WAV", "*.wav"), ("MP3", "*.mp3")])
         else:
             chemin = filedialog.askopenfilename(title="Disquette (fichier .cfg)",
                                                 filetypes=[("Configurations", "*.cfg"), ("Tous", "*.*")])
         if chemin:
             self._fixer_cible(chemin)
-            # Nom affiché pré-rempli : le nom du programme suffit dans la
-            # plupart des cas (obs64.exe → "obs64", lisible et suffisant).
-            if type_action == "launch_exe" and self._valeur_champ(self.champ_titre) == "":
+            # Nom affiché pré-rempli : le nom du programme ou du son suffit.
+            if type_action in ("launch_exe", "audio") and self._valeur_champ(self.champ_titre) == "":
                 self._retire_placeholder(self.champ_titre)
                 base = os.path.splitext(os.path.basename(chemin))[0].strip()
                 if base:
@@ -2369,8 +2378,9 @@ class VoletMidi:
     def _titre_automatique(self, type_action, cible, args) -> str:
         """Nom affiché par défaut, lisible, quand le champ est laissé vide."""
         try:
-            if type_action in ("launch_exe", "disquette"):
-                return os.path.splitext(os.path.basename(cible))[0].strip() or "Programme"
+            if type_action in ("launch_exe", "disquette", "audio"):
+                return os.path.splitext(os.path.basename(cible))[0].strip() or (
+                    "Son" if type_action == "audio" else "Programme")
             if type_action == "url":
                 return cible.split("//")[-1].split("/")[0].strip() or "Site web"
             if type_action == "hotkey":
@@ -2456,11 +2466,17 @@ class VoletMidi:
             self.statut.config(text="Choisis d'abord un contrôle à tester.", fg=DANGER)
             return
         entry = self._entry_depuis_formulaire()
-        ok = midi_nexus.executer_action(entry, self.identifiant, self.controle_actif, {})
-        self.statut.config(
-            text=("Action lancée : vérifie le résultat à l'écran." if ok
-                  else "Rien à lancer : choisis un type d'action et une cible valide."),
-            fg=TEAL if ok else DANGER)
+        resultat = midi_nexus.executer_action(
+            entry, self.identifiant, self.controle_actif, {})
+        if resultat is None:
+            self.statut.config(
+                text="Déclenchement ignoré : anti-rebond audio de 2 s.",
+                fg=MUTED)
+        else:
+            self.statut.config(
+                text=("Action lancée : vérifie le résultat à l'écran." if resultat
+                      else "Rien à lancer : choisis un type d'action et une cible valide."),
+                fg=TEAL if resultat else DANGER)
 
     def _enregistrer(self):
         if not self.controle_actif:

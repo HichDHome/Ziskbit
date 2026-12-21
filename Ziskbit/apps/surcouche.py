@@ -56,6 +56,7 @@ PICTOS = {
     "lampe": "💡",
     "obs": "🎥",
     "launch_exe": "🚀",
+    "audio": "🎵",
     "disquette": "🎮",
     "url": "🌐",
     "hotkey": "⌨️",

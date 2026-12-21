@@ -250,6 +250,7 @@ Ziskbit transforme tes pads, faders et knobs en lanceurs physiques. Tout se règ
 2. **Assigner une action** : clique sur un pad dans le dessin du contrôleur (ou « Apprendre un contrôle » puis touche le pad : MIDI Learn le trouve tout seul), puis choisis :
    - **Lancer un programme** (.exe, avec arguments) — Windows ;
    - **Lancer une disquette** (.cfg — mêmes formats que les clés USB : `type=exe|url|steam`) — Ziskbit ;
+   - **Lire un son** (.wav ou .mp3, avec anti-rebond de 2 s pour les knobs fatigués) ;
    - **Ouvrir un site web** ;
    - **Raccourci clavier** envoyé à la fenêtre active (ex : `ctrl shift f1` pour une scène OBS, un transport FL Studio).
 3. **Jouer en même temps dans FL Studio (ou un autre DAW)** : installe [loopMIDI](https://www.tobias-erichsen.de/software/loopmidi.html) et crée un port (une seule fois) — Ziskbit **choisit le port loopMIDI tout seul** dès qu'il existe, sans réglage dans le volet (tu peux toujours en choisir un autre dans **« Sortie MIDI (FL Studio, DAW…) »**). Dans FL Studio, active ce port comme entrée MIDI (en désactivant les entrées directes des contrôleurs pour éviter les doublons). Tous les messages du contrôleur sont **retransmis tels quels** au DAW pendant que Ziskbit exécute ses mappings — les deux en même temps.

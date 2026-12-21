@@ -637,8 +637,8 @@ class Parametres:
         scroll.pack(side="right", fill="y")
 
         CATEGORIES = {
-            "voicemeeter": "Volume / Audio", "lampe": "Lumières",
-            "launch_exe": "Programmes", "url": "Sites web",
+            "voicemeeter": "Volume / Audio", "audio": "Musique",
+            "lampe": "Lumières", "launch_exe": "Programmes", "url": "Sites web",
             "disquette": "Disquettes / jeux", "obs": "OBS / caméra",
             "hotkey": "Raccourcis clavier", "commande": "Commandes",
             "minuteur": "Minuteur", "temperature": "Température",

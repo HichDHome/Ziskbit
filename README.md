@@ -213,7 +213,7 @@ Le PC peut aussi monter **tout le stockage du téléphone** comme un disque rés
 
 ## Le volet MIDI : contrôleurs en lanceurs physiques
 
-Les contrôleurs MIDI branchés au PC deviennent des **lanceurs physiques** : chaque pad, fader, knob ou bouton déclenche une action — lancer un programme, monter une disquette, ouvrir un site, envoyer un raccourci clavier — **tout en continuant de jouer normalement dans FL Studio ou un autre DAW**.
+Les contrôleurs MIDI branchés au PC deviennent des **lanceurs physiques** : chaque pad, fader, knob ou bouton déclenche une action — lancer un programme, monter une disquette, lire un fichier **WAV/MP3**, ouvrir un site, envoyer un raccourci clavier — **tout en continuant de jouer normalement dans FL Studio ou un autre DAW**.
 
 | M-Audio Trigger Finger Pro | Arturia KeyLab Essential 49 MK4 |
 |---|---|
@@ -234,6 +234,7 @@ Un clic sur un contrôle (ou un **MIDI Learn** — bouton dédié, puis touche l
 |---|---|
 | **Programme** (.exe) | Lance le programme, avec arguments optionnels (ex : `WMP --minimized`) |
 | **Disquette** (.cfg) | Monte une disquette : réutilise les formats `launch.cfg` (`exe`, `url`, `steam`) — une disquette devient un pad |
+| **Audio** (.wav / .mp3) | Lit le fichier avec Windows Media Player, sans fenêtre externe ; **anti-rebond de 2 s par fichier** pour éviter les lancements en rafale dus aux knobs fatigués |
 | **Site web** | Ouvre l'URL dans le navigateur par défaut |
 | **Raccourci clavier** | Envoie la combinaison à la **fenêtre active** (ex : `Ctrl+R` pour OBS) |
 | **OBS Studio** (obs-websocket) | Contrôle **natif** d'OBS : changer de **scène**, démarrer/arrêter **enregistrement** ou **stream**, couper une **source audio**, **volume** d'une source piloté par fader/knob (0-127 → −60/+6 dB), **buffer de replay**. À activer une fois dans OBS : Outils → **WebSocket Server Settings** (port 4455, mot de passe réglable dans le volet, bouton « Tester OBS ») |
@@ -252,6 +253,7 @@ Avec une **sortie MIDI virtuelle [loopMIDI](https://www.tobias-erichsen.de/softw
 
 - Le volet démarre tout seul **`midi-nexus.py`** (service résident, port **8416**, `127.0.0.1` uniquement) qui écoute les contrôleurs et sert l'état au volet et au panneau de bureau (`/etat`, `/panneau` : banque active, dernier déclenchement, activité des contrôles). La boucle d'écoute tourne à **5 ms** et le retour visuel du volet à **40 ms** : le pad s'illumine dès qu'on le touche, sans latence perceptible.
 - **Surcouche visuelle** (`surcouche.py`) : quand un **signal MIDI mappé** agit sur un paramètre (pad, fader, knob), une **pastille-pilule** anti-aliasée apparaît en bas-centre de l'écran — badge circulaire **coloré selon le type d'action** (icône choisissable par mapping dans le volet), titre, **anneau de progression animé** avec le pourcentage pour faders/knobs — apparition en fondu, et s'efface seule après ~1,4 s. On voit donc d'un coup d'œil quel mapping vient de jouer, même fenêtres fermées. Le fil Tk tourne en tâche de fond du service : la pastille s'affiche même quand les volets sont fermés.
+- **Lecture audio** : `audio_player.py` lance les fichiers WAV/MP3 dans un processus Windows Media Player sans fenêtre ; un mutex par fichier et un délai de 2 s dans `midi-nexus.py` bloquent les instances et déclenchements parasites.
 - Layouts calibrés : [`Ziskbit/apps/layouts/`](Ziskbit/apps/layouts/) (`m-audio-trigger-finger-pro.json`, `arturia-keylab-essential-49-mk4.json`) ; cartes MIDI par défaut, numéros de notes/CC et réglages matériel documentés.
 - L'ancien `C:\Ziskbit\midi-deck.json` est **importé automatiquement** au premier lancement.
 - Fiches techniques complètes du matériel (dimensions, messages MIDI par défaut, réglage des couleurs sur le matériel, manuels PDF) : [`Ziskbit/docs/materiel/MIDI-MATERIEL.md`](Ziskbit/docs/materiel/MIDI-MATERIEL.md).
@@ -566,6 +568,7 @@ Ziskbit/                                        # Le programme, à copier dans C
 │   ├── GameRoulette.ps1 / PsychoData.ps1
 │   ├── ipcamera_funcs.ps1 / enregistrer-identifiants-camera.ps1
 │   ├── midi-nexus.py / midi_gui.py            # Volet MIDI : réplique photo-réaliste des contrôleurs
+│   ├── audio_player.py                        # Lecture WAV/MP3 sans fenêtre via Windows Media Player
 │   ├── layouts/*.json / materiel/*.png        # Layouts calibrés + photos officielles des contrôleurs
 │   ├── launch.py                              # Dispatcher des actions du panneau de bureau
 │   ├── version.txt                            # Version affichée (Version=... / DateMAJ=...)
