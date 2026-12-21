@@ -39,11 +39,6 @@ FICHIER_LEARN = Path(os.environ.get("TEMP", os.path.expanduser("~"))) / "ziskbit
 PORT_HTTP = 8416
 BANQUES = ("A", "B", "C", "D")
 INTERVALLE_REPRISE = 0.4
-# Un son ne doit pas être relancé en rafale par un knob fatigué. Le délai est
-# propre à chaque fichier et completé par le mutex du processus audio_player.py.
-DELAI_AUDIO = 2.0
-_AUDIO_DERNIERS = {}
-_AUDIO_VERROU = threading.Lock()
 SEUIL_CC = 64
 # Gigue de potentiometre : les pots uses (ex : knobs 1-2 du Trigger Finger
 # Pro) recrachent en continu des variations de +/- 1 ou 2 sans etre touches.
@@ -1198,32 +1193,9 @@ _DERNIER_JOURNAL_CONTINU = {}
 
 
 def lancer_audio(cible: str):
-    """Lance un WAV/MP3, ou retourne None si l'anti-rebond le bloque.
-
-    La clé est le chemin normalisé : deux mappings vers le même fichier sont
-    également protégés. Le processus audio possède en plus un mutex Windows
-    par fichier pour couvrir les démarrages simultanés ou un service relancé.
-    """
-    chemin = Path(cible).expanduser()
-    if chemin.suffix.lower() not in (".wav", ".mp3"):
-        raise ValueError("Le fichier audio doit être au format .wav ou .mp3.")
-    chemin = chemin.resolve()
-    if not chemin.is_file():
-        raise FileNotFoundError("Fichier audio introuvable : %s" % chemin)
-    cle = os.path.normcase(str(chemin))
-    with _AUDIO_VERROU:
-        maintenant = time.monotonic()
-        if maintenant - _AUDIO_DERNIERS.get(cle, 0.0) < DELAI_AUDIO:
-            return None
-        commande = [
-            sys.executable or "pythonw.exe",
-            str(DOSSIER_APPS / "audio_player.py"), str(chemin),
-        ]
-        subprocess.Popen(
-            commande, close_fds=True, cwd=str(chemin.parent),
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        _AUDIO_DERNIERS[cle] = maintenant
-    return True
+    """Délègue le lancement WAV/MP3 et son anti-rebond au lecteur partagé."""
+    import audio_player
+    return audio_player.lancer_fichier(cible)
 
 
 def executer_action(entry, identifiant_appareil: str, control_id: str, dernier_badge: dict,

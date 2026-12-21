@@ -16,7 +16,8 @@ Tk dessinées par-dessus l'image, pour rester nets et recolorables à chaud.
 Réglable depuis le volet MIDI (bouton « Pastilles… ») : activation,
 thème de couleurs et échelle. Les réglages vivent dans
 %LOCALAPPDATA%/Ziskbit/surcouche.json et sont lus à chaud : changer
-thème/échelle dans le volet s'applique en ~1 s, sans redémarrage.
+thème/échelle dans le volet s'applique en ~1 s, sans redémarrage. Une action
+peut aussi recevoir un fichier WAV/MP3 à jouer à son apparition.
 
 Le fil Tk tourne en tâche de fond du service (pythonw) : les volets peuvent
 être fermés, la pastille s'affiche quand même. Les événements arrivent par
@@ -224,6 +225,14 @@ class Surcouche:
             reg = actions.get(str(cle_action)) or {}
             if reg.get("pastille") is False:
                 return
+            audio = str(reg.get("audio") or "").strip()
+            if audio:
+                try:
+                    import audio_player
+                    audio_player.lancer_fichier(audio)
+                except Exception:
+                    # Un son invalide ne doit jamais empêcher la pastille.
+                    pass
         if self.thread is None:
             self.thread = threading.Thread(
                 target=_boucle, args=(self,), daemon=True, name="surcouche")

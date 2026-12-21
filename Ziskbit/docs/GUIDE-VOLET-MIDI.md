@@ -248,6 +248,7 @@ Quand un contrôle mappé agit, une **pastille** apparaît brièvement en bas de
 - **Afficher les pastilles** : active ou désactive complètement la fonctionnalité.
 - **Thème** : Nuit (sombre, par défaut), Ardoise, Aurore (clair), Ambre, Rose — l'aperçu montre les couleurs en direct.
 - **Taille** : de 50 % à 200 % — curseur, la pastille s'étire dans les deux sens.
+- **Son à lancer** : dans **Gérer les pastilles par action**, choisis un fichier **WAV/MP3** pour cette action (par exemple **Minuteur terminé**). Le son suit l’apparition de la pastille, avec un anti-rebond de 2 s.
 
 Le bouton **Tester** affiche une pastille d'exemple immédiatement. **Enregistrer** applique en ~1 s, **sans redémarrage** : tu peux ajuster le thème et la taille en direct.
 

@@ -600,8 +600,9 @@ def _boucle() -> None:
                             ecrire_log("Minuteur terminé : 5 clignotements + pastille.")
                             try:
                                 import surcouche
-                                surcouche.SURCOUCHE.afficher("⏰", None,
-                                                             "Minuteur terminé")
+                                surcouche.SURCOUCHE.afficher(
+                                    "⏰", None, "Minuteur terminé",
+                                    cle_action="minuteur/fin")
                             except Exception:
                                 pass
                             if thread_mesures is not None:

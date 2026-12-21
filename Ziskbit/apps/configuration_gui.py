@@ -575,7 +575,7 @@ class Parametres:
         """Catalogue des actions qui émettent une pastille (mappings MIDI
         + fin du minuteur + événements système) et édition PAR ACTION :
         pastille on/off, nom, icône, couleur, taille, GIF animé, logo de
-        programme et position à l’écran. Écrit la section « actions » de
+        programme, son WAV/MP3 et position à l’écran. Écrit la section « actions » de
         surcouche.json, relue à chaud par le service."""
         try:
             import surcouche
@@ -604,7 +604,7 @@ class Parametres:
                  bg=BG, fg=TEXT, font=("Segoe UI Semibold", 12)
                  ).pack(anchor="w", padx=14, pady=(12, 2))
         tk.Label(fenetre, text="Chaque action a sa propre pastille : active/désactive, nom, "
-                 "icône, couleur, taille, GIF animé, logo et position à l’écran.",
+                 "icône, couleur, taille, GIF animé, logo, son WAV/MP3 et position à l’écran.",
                  bg=BG, fg=MUTED, font=("Segoe UI", 9), wraplength=860,
                  justify="left").pack(anchor="w", padx=14)
 
@@ -733,6 +733,7 @@ class Parametres:
         var_taille = tk.DoubleVar(value=1.0)
         var_gif = tk.BooleanVar(value=True)
         var_logo = tk.StringVar()
+        var_audio = tk.StringVar()
         var_position = tk.StringVar(value="bas")
 
         def maj_apercu_couleur(*_a):
@@ -781,6 +782,7 @@ class Parametres:
             var_gif.set(bool(reg.get("gif", True)) and a_une_anim)
             case_gif.config(state="normal" if a_une_anim else "disabled")
             var_logo.set(str(reg.get("logo") or ""))
+            var_audio.set(str(reg.get("audio") or ""))
             maj_apercu_logo()
             var_position.set(str(reg.get("position") or "bas"))
             lab_type.config(text="%s  [%s]" % (a["titre"], a["type"] or "?"))
@@ -833,6 +835,19 @@ class Parametres:
             var_logo.set("")
             maj_apercu_logo()
 
+        def choisir_audio():
+            from tkinter import filedialog
+            chemin = filedialog.askopenfilename(
+                parent=fenetre,
+                title="Choisir le son de la pastille",
+                filetypes=[("Fichiers audio", "*.wav *.mp3"),
+                           ("WAV", "*.wav"), ("MP3", "*.mp3")])
+            if chemin:
+                var_audio.set(chemin)
+
+        def retirer_audio():
+            var_audio.set("")
+
         def enregistrer():
             a = action_courante()
             if a is None:
@@ -858,6 +873,9 @@ class Parametres:
             logo = var_logo.get().strip()
             if logo:
                 reg["logo"] = logo
+            audio = var_audio.get().strip()
+            if audio:
+                reg["audio"] = audio
             position = var_position.get()
             if position and position != "bas":
                 reg["position"] = position
@@ -1101,6 +1119,21 @@ class Parametres:
         PillButton(rangee_logo, "Retirer", retirer_logo, "quiet"
                    ).pack(side="left")
         maj_apercu_logo()
+
+        _section_titre("Son à lancer")
+        rangee_audio = tk.Frame(form, bg=PANEL)
+        rangee_audio.pack(anchor="w", padx=12, pady=(0, 4))
+        tk.Label(rangee_audio, text="WAV / MP3", bg=PANEL, fg=MUTED,
+                 font=("Segoe UI", 9)).pack(side="left")
+        PillButton(rangee_audio, "Choisir…", choisir_audio, "quiet"
+                   ).pack(side="left", padx=(8, 4))
+        PillButton(rangee_audio, "Retirer", retirer_audio, "quiet"
+                   ).pack(side="left")
+        tk.Entry(form, textvariable=var_audio, font=("Segoe UI", 10)
+                 ).pack(fill="x", padx=12, pady=(2, 4))
+        tk.Label(form, text="Le son est joué quand la pastille apparaît (anti-rebond de 2 s).",
+                 bg=PANEL, fg=MUTED, font=("Segoe UI", 8)).pack(
+                     anchor="w", padx=12, pady=(0, 4))
 
         rangee_couleur = tk.Frame(form, bg=PANEL)
         rangee_couleur.pack(anchor="w", padx=12, pady=(0, 4))

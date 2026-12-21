@@ -1,19 +1,24 @@
 """Lecture sans fenêtre d'un fichier WAV ou MP3 pour les actions MIDI.
 
-Ce script est lancé par midi-nexus.py dans un processus distinct : Windows
-Media Player reste ainsi responsable du décodage, y compris pour les MP3, et
-le service MIDI ne dépend pas d'un lecteur externe.
+Ce script est lancé par midi-nexus.py ou surcouche.py dans un processus
+distinct : Windows Media Player reste ainsi responsable du décodage, y compris
+pour les MP3, et les services ne dépendent pas d'un lecteur externe.
 """
 
 import ctypes
 import hashlib
 import os
+import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
 EXTENSIONS_AUDIO = {".wav", ".mp3"}
 DUREE_MAX_SECOURS = 300.0
+DELAI_LANCEMENT_AUDIO = 2.0
+_DERNIERS_LANCEMENTS = {}
+_VERROU_LANCEMENT = threading.Lock()
 
 
 def journaliser(message):
@@ -24,6 +29,34 @@ def journaliser(message):
             flux.write("%s  %s\n" % (time.strftime("%d/%m/%Y %H:%M:%S"), message))
     except OSError:
         pass
+
+
+def lancer_fichier(cible, delai=DELAI_LANCEMENT_AUDIO):
+    """Lance un WAV/MP3, ou retourne None si l'anti-rebond le bloque.
+
+    Le délai est mémorisé par chemin normalisé dans ce processus. Le mutex
+    Windows du processus de lecture complète la protection entre les services.
+    """
+    chemin = Path(cible).expanduser()
+    if chemin.suffix.lower() not in EXTENSIONS_AUDIO:
+        raise ValueError("Le fichier audio doit être au format .wav ou .mp3.")
+    chemin = chemin.resolve()
+    if not chemin.is_file():
+        raise FileNotFoundError("Fichier audio introuvable : %s" % chemin)
+    cle = os.path.normcase(str(chemin))
+    with _VERROU_LANCEMENT:
+        maintenant = time.monotonic()
+        if maintenant - _DERNIERS_LANCEMENTS.get(cle, 0.0) < delai:
+            return None
+        commande = [
+            sys.executable or "pythonw.exe",
+            str(Path(__file__).resolve()), str(chemin),
+        ]
+        subprocess.Popen(
+            commande, close_fds=True, cwd=str(chemin.parent),
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        _DERNIERS_LANCEMENTS[cle] = maintenant
+    return True
 
 
 def _verrou_fichier(chemin):

@@ -263,6 +263,8 @@ Ziskbit transforme tes pads, faders et knobs en lanceurs physiques. Tout se règ
 
 Les mappings sont enregistrés dans `%LOCALAPPDATA%\Ziskbit\midi-deck.json`. Un ancien `C:\Ziskbit\midi-deck.json` est repris automatiquement. Les touches du clavier maître ne déclenchent jamais d'action : seul les pads, faders et knobs (sur front montant) le peuvent.
 
+Pour jouer un son avec une pastille, ouvre **Paramètres → Pastilles → Gérer les pastilles par action**, sélectionne l’action (par exemple **Minuteur terminé**) puis **Son à lancer → Choisir…** et choisis un `.wav` ou `.mp3`. Le son suit la pastille avec un anti-rebond de 2 s.
+
 ## 13. Dépannage général
 
 - **« Ce module n'est pas présent dans cette installation »** (Configuration, Préparer les appareils…) : le panneau est récent mais `C:\Ziskbit\apps` est ancien. Recopie la dernière version du dépôt dans `C:\Ziskbit`, puis relance le Lanceur (menu → **Redémarrer**).
