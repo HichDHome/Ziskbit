@@ -50,6 +50,7 @@ except Exception:                                     # pragma: no cover
     securite = None
 
 DOSSIER_CONFIG = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "Ziskbit"
+DOSSIER_BIBLIOTHEQUE_SONS = Path(r"C:\Ziskbit\lanceur\Pastilles")
 FICHIER_METEO = DOSSIER_CONFIG / "meteo.json"
 FICHIER_STOCKAGE = DOSSIER_CONFIG / "stockage.json"
 FICHIER_NOTIFS = DOSSIER_CONFIG / "notifications.json"
@@ -604,6 +605,16 @@ class Parametres:
                           if restaurer_noeuds else set())
         categories_sauve = ui_sauve.get("categories_ouvertes")
 
+        # Bibliothèque lue une fois à l'ouverture ; un dossier absent donne
+        # simplement une liste vide, sans empêcher l'ouverture du volet.
+        try:
+            sons_bibliotheque = sorted(
+                (str(p.resolve()) for p in DOSSIER_BIBLIOTHEQUE_SONS.iterdir()
+                 if p.is_file() and p.suffix.lower() in (".wav", ".mp3")),
+                key=lambda chemin: Path(chemin).name.lower())
+        except OSError:
+            sons_bibliotheque = []
+
         fenetre = tk.Toplevel(self.root)
         fenetre.title("Gérer les pastilles")
         fenetre.configure(bg=BG)
@@ -756,8 +767,13 @@ class Parametres:
         var_gif = tk.BooleanVar(value=True)
         var_logo = tk.StringVar()
         var_audio = tk.StringVar()
+        var_bibliotheque = tk.StringVar()
         var_volume = tk.DoubleVar(value=100)
         var_position = tk.StringVar(value="bas")
+
+        def synchroniser_bibliotheque():
+            chemin = var_audio.get().strip()
+            var_bibliotheque.set(chemin if chemin in sons_bibliotheque else "")
 
         def maj_apercu_couleur(*_a):
             try:
@@ -806,6 +822,7 @@ class Parametres:
             case_gif.config(state="normal" if a_une_anim else "disabled")
             var_logo.set(str(reg.get("logo") or ""))
             var_audio.set(str(reg.get("audio") or ""))
+            synchroniser_bibliotheque()
             var_volume.set(surcouche.normaliser_volume(reg.get("volume", 100)))
             maj_apercu_logo()
             var_position.set(str(reg.get("position") or "bas"))
@@ -869,9 +886,17 @@ class Parametres:
                            ("WAV", "*.wav"), ("MP3", "*.mp3")])
             if chemin:
                 var_audio.set(chemin)
+                synchroniser_bibliotheque()
 
         def retirer_audio():
             var_audio.set("")
+            synchroniser_bibliotheque()
+
+        def choisir_son_bibliotheque(_e=None):
+            chemin = var_bibliotheque.get().strip()
+            if chemin in sons_bibliotheque:
+                # Les valeurs du Combobox sont déjà des chemins complets.
+                var_audio.set(chemin)
 
         def enregistrer():
             a = action_courante()
@@ -1201,6 +1226,13 @@ class Parametres:
                    ).pack(side="left", padx=(8, 4))
         PillButton(rangee_audio, "Retirer", retirer_audio, "quiet"
                    ).pack(side="left")
+        tk.Label(rangee_audio, text="Bibliothèque", bg=PANEL, fg=MUTED,
+                 font=("Segoe UI", 9)).pack(side="left", padx=(8, 4))
+        combo_bibliotheque = ttk.Combobox(
+            rangee_audio, textvariable=var_bibliotheque,
+            values=sons_bibliotheque, state="readonly", width=26)
+        combo_bibliotheque.pack(side="left")
+        combo_bibliotheque.bind("<<ComboboxSelected>>", choisir_son_bibliotheque)
         tk.Entry(form, textvariable=var_audio, font=("Segoe UI", 10)
                  ).pack(fill="x", padx=12, pady=(2, 4))
         tk.Label(form, text="Le son est joué quand la pastille apparaît (anti-rebond de 2 s).",
