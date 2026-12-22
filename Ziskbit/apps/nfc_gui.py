@@ -26,10 +26,12 @@ import erreurs
 import interface
 
 try:
-    from PIL import Image, ImageTk
+    from PIL import Image, ImageTk, ImageDraw, ImageColor
 except Exception:
     Image = None
     ImageTk = None
+    ImageDraw = None
+    ImageColor = None
 
 try:
     import qrcode
@@ -39,6 +41,19 @@ except Exception:
 import ui_commun
 from ui_commun import RoundedPanel, PillButton, _iconer
 from ui_commun import BG, PANEL, TEXT, MUTED, DANGER, LINE  # alias historiques du kit
+
+# Le volet adopte le thème nuit du panneau de bureau. On redéfinit les
+# alias localement : les autres volets conservent leur thème clair.
+BG = "#1b1f2e"
+PANEL = "#232838"
+TEXT = "#e8eaf2"
+MUTED = "#9aa3b8"
+ACCENT = "#7c8bff"
+DANGER = "#f0798f"
+LINE = "#363e55"
+VERT = "#3fbf8f"
+CHAMP = "#2a3145"
+OMBRE = "#12141d"
 
 # Bulles du volet : une bulle par action, jaquette grande et lisible
 # (environ 4 fois l'ancienne vignette de 44x66).
@@ -146,7 +161,11 @@ class TagsNfc:
         root.title("Ziskbit · Tags NFC & QR codes")
         _iconer(root, "ziskbit-nfc.ico", "Ziskbit.Nfc")
         root.configure(bg=BG)
-        root.geometry("1180x820")
+        # Taille de départ adaptée à l'écran ; une géométrie mémorisée
+        # peut ensuite être restaurée par geometrie_volets.restaurer().
+        largeur = min(1180, max(760, root.winfo_screenwidth() - 160))
+        hauteur = min(820, max(560, root.winfo_screenheight() - 140))
+        root.geometry(f"{largeur}x{hauteur}")
         root.minsize(500, 420)
 
         # Toute erreur dans un callback Tk est journalisee et affichee
@@ -182,25 +201,28 @@ class TagsNfc:
 
     # --- construction -------------------------------------------------
     def _construire(self):
-        parent = interface.volet_defilant(self.root)
+        parent = interface.volet_defilant(self.root, fond=BG)
 
-        entete = RoundedPanel(parent, pad=16)
-        entete.pack(fill="x", padx=18, pady=(18, 8))
+        entete = RoundedPanel(parent, fill=PANEL, pad=18, radius=22,
+                              line=LINE, ombre=OMBRE)
+        entete.pack(fill="x", padx=18, pady=(18, 10))
         tk.Label(entete.content, text="Tags NFC & QR codes",
-                 font=("Segoe UI", 15, "bold"), bg=PANEL, fg=TEXT).pack(anchor="w")
+                 font=("Segoe UI Semibold", 18), bg=PANEL, fg=TEXT).pack(anchor="w")
         tk.Label(entete.content,
                  text="Chaque action de nfc.json : écris-la dans un tag NFC ou imprime son QR code.",
-                 font=("Segoe UI", 9), bg=PANEL, fg=MUTED).pack(anchor="w", pady=(2, 8))
-        self.lbl_serveur = tk.Label(entete.content, font=("Segoe UI", 9, "bold"),
+                 font=("Segoe UI", 10), bg=PANEL, fg=MUTED).pack(anchor="w", pady=(3, 8))
+        self.lbl_serveur = tk.Label(entete.content, font=("Segoe UI", 10, "bold"),
                                     bg=PANEL, fg=MUTED, anchor="w")
         self.lbl_serveur.pack(fill="x")
         lignes = tk.Frame(entete.content, bg=PANEL)
-        lignes.pack(anchor="w", pady=(10, 0))
-        PillButton(lignes, "Créer une action…", self.ouvrir_generateur,
-                   variant="accent").pack(side="left", padx=(0, 8))
-        PillButton(lignes, "Page d'écriture (téléphone)",
-                   self.ouvrir_ecriture).pack(side="left", padx=(0, 8))
-        PillButton(lignes, "Rafraîchir", self.rafraichir).pack(side="left")
+        lignes.pack(fill="x", pady=(12, 0))
+        ajouter_bouton = interface.rangee_fluide(lignes, espace=8, dessous=6)
+        ajouter_bouton(PillButton(lignes, "Créer une action…", self.ouvrir_generateur,
+                                  variant="nuit_accent", height=34))
+        ajouter_bouton(PillButton(lignes, "Page d'écriture (téléphone)",
+                                  self.ouvrir_ecriture, variant="nuit", height=34))
+        ajouter_bouton(PillButton(lignes, "Rafraîchir", self.rafraichir,
+                                  variant="nuit", height=34))
 
         self.carte_actions = tk.Frame(parent, bg=BG)
         self.carte_actions.pack(fill="x", padx=18, pady=(0, 8))
@@ -213,7 +235,7 @@ class TagsNfc:
         self._disposition_prevue = None
         self._disposition_attente = None
 
-        self.lbl_statut = tk.Label(parent, font=("Segoe UI", 9), bg=BG, fg=MUTED,
+        self.lbl_statut = tk.Label(parent, font=("Segoe UI", 10), bg=BG, fg=MUTED,
                                    anchor="w", justify="left")
         self.lbl_statut.pack(fill="x", padx=6, pady=(4, 2))
 
@@ -233,7 +255,7 @@ class TagsNfc:
             self.lbl_serveur.config(
                 text=(f"Serveur NFC : en ligne sur le port {self.port}" if en_ligne
                       else f"Serveur NFC : arrêté (port {self.port} — il démarre tout seul quand tu écris une puce)"),
-                fg="#1e7a4c" if en_ligne else DANGER)
+                fg=VERT if en_ligne else DANGER)
             for bulle in self.bulles:
                 bulle.destroy()
             self.bulles.clear()
@@ -242,7 +264,7 @@ class TagsNfc:
             actions = config.get("actions") if isinstance(config.get("actions"), dict) else {}
             if not actions:
                 tk.Label(self.cadre_cartes, text="Aucune action déclarée dans nfc.json.",
-                         font=("Segoe UI", 10), bg=BG, fg=MUTED).grid(row=0, column=0,
+                         font=("Segoe UI", 11), bg=BG, fg=MUTED).grid(row=0, column=0,
                                                                       pady=12)
             for nom, action in actions.items():
                 try:
@@ -252,7 +274,7 @@ class TagsNfc:
                     journaliser_volet(f"Bulle '{nom}' : {erreurs.complet(exc, 'Affichage')}")
                     tk.Label(self.cadre_cartes,
                              text=f"« {nom} » non affichable (voir %TEMP%\\nfc.log).",
-                             font=("Segoe UI", 9), bg=BG, fg=DANGER
+                             font=("Segoe UI", 10), bg=BG, fg=DANGER
                              ).grid(row=len(self.bulles), column=0, pady=2)
             self._disposer_bulles()
         except Exception as exc:
@@ -284,12 +306,23 @@ class TagsNfc:
             self.cadre_cartes.columnconfigure(colonne, weight=1)
         for i, bulle in enumerate(self.bulles):
             bulle.grid(row=i // colonnes, column=i % colonnes,
-                       padx=6, pady=6, sticky="n")
+                       padx=6, pady=6, sticky="new")
 
     def _bulle(self, nom: str, action: dict, config: dict) -> tk.Frame:
-        """Une bulle = un tag : grande jaquette, QR code, boutons."""
+        """Une bulle = une carte nuit : jaquette, QR et actions."""
+        type_action = str(action.get("type", "?")).lower()
+        libelles = {"steam": "jeu Steam", "xbox": "Xbox / Store",
+                    "url": "lien Playnite" if str(action.get("url", "")).startswith("playnite://")
+                    else "lien web", "script": "programme", "exe": "programme"}
+        accents = {"steam": ACCENT, "xbox": "#9b59b6", "url": VERT,
+                   "script": "#f0a35e", "exe": "#f0a35e"}
+        accent_type = accents.get(type_action, ACCENT)
+
+        # Carte simple volontairement : pas de RoundedPanel par bulle,
+        # pour conserver la stabilité du volet sur les vieilles versions Tk.
         bulle = tk.Frame(self.cadre_cartes, bg=PANEL, highlightthickness=1,
                          highlightbackground=LINE, bd=0)
+        tk.Frame(bulle, bg=accent_type, height=3).pack(fill="x")
         interieur = tk.Frame(bulle, bg=PANEL)
         interieur.pack(fill="x", padx=10, pady=10)
 
@@ -298,55 +331,58 @@ class TagsNfc:
         if photo is not None:
             tk.Label(interieur, image=photo, bg=PANEL).pack()
         else:
-            cadre_vide = tk.Frame(interieur, bg="#f0f2f8",
-                                  width=IMAGE_LARGEUR, height=IMAGE_VIDE)
+            cadre_vide = tk.Frame(interieur, bg=CHAMP, highlightthickness=1,
+                                  highlightbackground=LINE, width=IMAGE_LARGEUR,
+                                  height=IMAGE_VIDE)
             cadre_vide.pack()
             cadre_vide.pack_propagate(False)
             tk.Label(cadre_vide, text="Pas d'image\n(bouton Jaquette)",
-                     font=("Segoe UI", 8), bg="#f0f2f8", fg=MUTED,
+                     font=("Segoe UI", 9), bg=CHAMP, fg=MUTED,
                      justify="center").place(relx=0.5, rely=0.5, anchor="center")
 
-        type_action = str(action.get("type", "?")).lower()
-        libelles = {"steam": "jeu Steam", "xbox": "Xbox / Store",
-                    "url": "lien Playnite" if str(action.get("url", "")).startswith("playnite://")
-                    else "lien web", "script": "programme"}
-        tk.Label(interieur, text=nom, font=("Segoe UI", 11, "bold"),
+        tk.Label(interieur, text=nom, font=("Segoe UI Semibold", 12),
                  bg=PANEL, fg=TEXT, wraplength=IMAGE_LARGEUR - 6,
-                 justify="center").pack(pady=(8, 0))
+                 justify="center").pack(pady=(10, 0))
         tk.Label(interieur, text=libelles.get(type_action, type_action),
-                 font=("Segoe UI", 8), bg=PANEL, fg=MUTED).pack()
+                 font=("Segoe UI", 9, "bold"), bg=PANEL, fg=accent_type).pack(pady=(2, 0))
 
         ip = self.serveur.ip_serveur(config)
         url = f"http://{ip}:{self.port}/launch/{nom}?t={config.get('token', '')}"
         apercu = self._qr_photo(url)
         if apercu is not None:
-            etiquette_qr = tk.Label(interieur, image=apercu, bg=PANEL, cursor="hand2")
-            etiquette_qr.pack(pady=(8, 0))
+            tuile_qr = tk.Frame(interieur, bg="#ffffff", highlightthickness=1,
+                                highlightbackground=LINE, bd=0)
+            tuile_qr.pack(pady=(10, 0), padx=18)
+            etiquette_qr = tk.Label(tuile_qr, image=apercu, bg="#ffffff", cursor="hand2")
+            etiquette_qr.pack(padx=6, pady=6)
             etiquette_qr.bind("<Button-1>",
                               lambda e, n=nom, u=url: self.imprimer_qr(n, u))
+            tk.Label(interieur, text="Scan pour lancer · clic pour imprimer",
+                     font=("Segoe UI", 8), bg=PANEL, fg=MUTED).pack(pady=(5, 0))
 
         boutons = tk.Frame(interieur, bg=PANEL)
-        boutons.pack(fill="x", pady=(8, 0))
+        boutons.pack(fill="x", pady=(10, 0))
         for colonne in range(3):
             boutons.columnconfigure(colonne, weight=1)
         PillButton(boutons, "Tester", lambda n=nom: self.tester(n),
-                   width=86, height=26).grid(row=0, column=0, columnspan=3,
-                                                       sticky="ew", pady=(0, 3))
+                   variant="nuit_accent", width=86, height=28, police=8
+                   ).grid(row=0, column=0, columnspan=3, sticky="ew", pady=(0, 4))
         PillButton(boutons, "Copier l'URL", lambda u=url: self.copier(u),
-                   width=86, height=26).grid(row=1, column=0, columnspan=3,
-                                                       sticky="ew", pady=(0, 3))
+                   variant="nuit", width=86, height=28, police=8
+                   ).grid(row=1, column=0, columnspan=3, sticky="ew", pady=(0, 4))
         PillButton(boutons, "Imprimer le QR", lambda n=nom, u=url: self.imprimer_qr(n, u),
-                   width=86, height=26).grid(row=2, column=0, columnspan=3,
-                                                       sticky="ew", pady=(0, 3))
+                   variant="nuit", width=86, height=28, police=8
+                   ).grid(row=2, column=0, columnspan=3, sticky="ew", pady=(0, 4))
         PillButton(boutons, "Renommer", lambda n=nom: self.renommer(n),
-                   width=58, height=26).grid(row=3, column=0, sticky="ew")
+                   variant="nuit", width=58, height=28, police=8
+                   ).grid(row=3, column=0, sticky="ew")
         bouton_jaquette = PillButton(boutons, "Jaquette", lambda: None,
-                                     width=58, height=26)
+                                     variant="nuit", width=58, height=28, police=8)
         bouton_jaquette.command = (lambda n=nom, a=action, b=bouton_jaquette:
                                    self.jaquette_menu(n, a, b))
         bouton_jaquette.grid(row=3, column=1, sticky="ew", padx=(2, 2))
         PillButton(boutons, "Supprimer", lambda n=nom: self.supprimer(n),
-                   variant="danger", width=58, height=26
+                   variant="nuit_danger", width=58, height=28, police=8
                    ).grid(row=3, column=2, sticky="ew")
         return bulle
 
@@ -414,12 +450,16 @@ appuyez sur Ctrl+P.</p>
             qr.add_data(url)
             qr.make(fit=True)
             modules = qr.modules_count + 4        # bordure de 2 de chaque cote
-            qr.box_size = max(2, IMAGE_LARGEUR // modules)
+            qr.box_size = max(1, IMAGE_LARGEUR // modules)
             image = qr.make_image(fill_color="black", back_color="white")
-            if image.width > IMAGE_LARGEUR:
+            # PilImage.width est le nombre de modules ; get_image() donne
+            # le vrai PIL Image pour contrôler les pixels affichés.
+            pil = image.get_image() if hasattr(image, "get_image") else image
+            if pil.width > IMAGE_LARGEUR:
                 # URL tres longue : on reste dans la largeur de la bulle
-                image = image.resize((IMAGE_LARGEUR, image.height), Image.LANCZOS)
-            photo = ImageTk.PhotoImage(image, master=self.root)
+                haut = max(1, round(pil.height * IMAGE_LARGEUR / pil.width))
+                pil = pil.resize((IMAGE_LARGEUR, haut), Image.LANCZOS)
+            photo = ImageTk.PhotoImage(pil, master=self.root)
             self.qr_images.append(photo)
             return photo
         except Exception:
@@ -441,7 +481,24 @@ appuyez sur Ctrl+P.</p>
             with Image.open(io.BytesIO(chemin.read_bytes())) as image:
                 image.load()
                 image.thumbnail((IMAGE_LARGEUR, IMAGE_HAUTEUR), Image.LANCZOS)
-                photo = ImageTk.PhotoImage(image, master=self.root)
+                # Coins arrondis peints avec la couleur de la carte : le
+                # rendu reste fiable même sur les versions Tk sans alpha.
+                fond = ImageColor.getrgb(PANEL)
+                if "A" in image.getbands():
+                    image = Image.alpha_composite(
+                        Image.new("RGBA", image.size, fond + (255,)),
+                        image.convert("RGBA"))
+                image = image.convert("RGB")
+                masque = Image.new("L", image.size, 0)
+                rayon = min(14, image.width // 4, image.height // 4)
+                ImageDraw.Draw(masque).rounded_rectangle(
+                    (0, 0, image.width - 1, image.height - 1), radius=rayon, fill=255)
+                affiche = Image.new("RGB", image.size, fond)
+                affiche.paste(image, (0, 0), masque)
+                ImageDraw.Draw(affiche).rounded_rectangle(
+                    (0, 0, image.width - 1, image.height - 1), radius=rayon,
+                    outline=ImageColor.getrgb(LINE), width=1)
+                photo = ImageTk.PhotoImage(affiche, master=self.root)
             self.qr_images.append(photo)
             return photo
         except Exception as exc:
@@ -455,7 +512,9 @@ appuyez sur Ctrl+P.</p>
             (dossier / fichier).unlink(missing_ok=True)
 
     def jaquette_menu(self, nom: str, action: dict, bouton):
-        menu = tk.Menu(self.root, tearoff=0)
+        menu = tk.Menu(self.root, tearoff=0, bg=PANEL, fg=TEXT,
+                       activebackground=ACCENT, activeforeground="#10121c",
+                       highlightbackground=LINE, highlightthickness=1)
         menu.add_command(label="Générer automatiquement",
                          command=lambda: self.jaquette_generer(nom, action))
         menu.add_command(label="Choisir une image…",

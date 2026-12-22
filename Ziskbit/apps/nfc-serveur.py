@@ -391,8 +391,10 @@ def chemin_jaquette(nom: str) -> Path | None:
 def assurer_jaquette(nom: str, action: dict) -> Path | None:
     """Jaquette ou pictogramme de l'action, telecharges a la demande.
 
-    Jeux : jaquette de la boutique Steam ; programmes : icone du .exe ;
-    liens web : favicon du site (voir nfc-biblio.jaquette_action).
+    Jeux : jaquette de la boutique Steam ; programmes : icône du .exe
+    composée sur une couverture nuit ; liens web : favicon composé de
+    la même façon (voir nfc-biblio.jaquette_action). Si la source est
+    indisponible, une couverture générée prend le relais.
     Best effort : renvoie None sans jamais bloquer la page si le
     telechargement echoue ; un echec n'est pas retente dans la session.
     """

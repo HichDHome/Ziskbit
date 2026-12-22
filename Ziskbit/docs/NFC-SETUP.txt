@@ -164,19 +164,22 @@ automatiquement :
       une seule fois).
 Les actions qui ne sont pas des jeux ont aussi leur image :
     - Programme (fichier .exe, script...) : l'icone du programme est
-      extraite du fichier et posee sur un fond de sa couleur ;
-    - Lien web : le favicon du site.
+      extraite du fichier et posee sur une couverture nuit avec halo,
+      tuile arrondie, nom et type de l'action ;
+    - Lien web : le favicon du site est compose sur la meme couverture.
 Le volet "Tags NFC et QR codes" gere tout ca : chaque tag est une
-BULLE (une grille de bulles, qui se replace toute seule quand on
-redimensionne la fenetre). Chaque bulle montre l'image de l'action
-EN GRAND (184x276 pixels) et un bouton "Jaquette" avec trois choix :
+CARTE SOMBRE dans le style du panneau de bureau (une grille qui se
+replace toute seule quand on redimensionne la fenetre). Chaque bulle
+montre l'image de l'action EN GRAND (184x276 pixels) et un bouton
+"Jaquette" avec trois choix :
     - Generer automatiquement : jaquette Steam de l'appid (jeux),
       icone du programme (fichier .exe) ou favicon du site (lien web).
       Pour un script qui lance un interpreteur (Python, wscript,
       PowerShell...), l'icone de l'interpreteur ne dirait rien :
-      une couverture est generee a la place (degrade de couleurs
-      + grande lettre initiale, meme nom = meme couverture).
-      Pareil si l'icone extraite ressort illisible (quasi noire).
+      une couverture est generee a la place (fond nuit, halo coloré,
+      grande lettre initiale, nom et type ; meme nom = meme visuel).
+      Pareil si l'icone extraite ressort illisible (quasi noire),
+      ou si la source est indisponible.
     - Choisir une image... : n'importe quelle image du PC (redimensionnee
       en 600x900 max) ;
     - Supprimer la jaquette.
@@ -185,8 +188,8 @@ sans canal alpha), elle est reconstruite depuis le masque monochrome
 de l'icone : le picto reste lisible. Pour regenerer les pictos des
 actions existantes : bouton "Jaquette" puis "Generer automatiquement".
 L'image est conservee dans disquettes/<nom>/jaquette.png (renommage et
-suppression la suivent comme le reste). Sans Internet, tout marche
-pareil, juste sans l'image. Si le volet affiche un probleme, il est
+suppression la suivent comme le reste). Sans Internet, la couverture
+generee prend le relais. Si le volet affiche un probleme, il est
 trace dans %TEMP%\nfc.log (lignes [volet]).
 
 A LA MAIN DANS nfc.json
