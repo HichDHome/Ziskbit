@@ -754,8 +754,8 @@ def _couleur_sombre(couleur, facteur: float):
     return tuple(max(0, min(255, round(c * facteur))) for c in couleur[:3])
 
 
-def _fond_couverture(accent, accent_secondaire):
-    """Fond nuit 600x900 : dégradé, halo coloré et grille discrète."""
+def _fond_couverture(accent, accent_secondaire, source=None):
+    """Fond nuit 600x900 : dégradé, ambient et halos colorés."""
     from PIL import Image, ImageDraw, ImageFilter
     haut = (15, 17, 27)
     bas = _couleur_sombre(accent_secondaire, .30)
@@ -766,12 +766,27 @@ def _fond_couverture(accent, accent_secondaire):
         couleur = tuple(round(haut[i] + (bas[i] - haut[i]) * part)
                         for i in range(3))
         dessin.line([(0, y), (600, y)], fill=couleur)
+    if source is not None:
+        # Ambient issu de l'icône : flou large, assombri puis voilé,
+        # pour donner de la profondeur sans nuire à la lisibilité.
+        from PIL import ImageEnhance, ImageOps
+        source_rgba = source.convert("RGBA")
+        fond_source = Image.new("RGBA", source_rgba.size, tuple(accent) + (255,))
+        fond_source.alpha_composite(source_rgba)
+        ambient = ImageOps.fit(fond_source.convert("RGB"), (600, 900), Image.LANCZOS)
+        ambient = ambient.filter(ImageFilter.GaussianBlur(55))
+        ambient = ImageEnhance.Brightness(ambient).enhance(.42).convert("RGBA")
+        ambient.putalpha(95)
+        toile = Image.alpha_composite(toile.convert("RGBA"), ambient)
     # Halo calculé en demi-résolution puis agrandi : doux et peu coûteux.
     halo = Image.new("RGBA", (300, 450), (0, 0, 0, 0))
     dessin_halo = ImageDraw.Draw(halo)
-    for rayon, alpha in ((190, 20), (135, 28), (85, 38)):
-        dessin_halo.ellipse((150 - rayon, 210 - rayon, 150 + rayon, 210 + rayon),
-                            fill=tuple(accent) + (alpha,))
+    for cx, cy, rayon, couleur, alpha in (
+            (70, 105, 150, accent, 34),
+            (250, 335, 170, accent_secondaire, 28),
+            (150, 210, 100, accent, 38)):
+        dessin_halo.ellipse((cx - rayon, cy - rayon, cx + rayon, cy + rayon),
+                            fill=tuple(couleur) + (alpha,))
     halo = halo.filter(ImageFilter.GaussianBlur(45)).resize((600, 900), Image.LANCZOS)
     toile = Image.alpha_composite(toile.convert("RGBA"), halo)
     grille = Image.new("RGBA", toile.size, (0, 0, 0, 0))
@@ -855,7 +870,7 @@ def _composer_picto(donnees: bytes, nom_action: str = "",
         if max(accent) < 120:
             facteur = 120 / max(1, max(accent))
             accent = tuple(min(255, round(c * facteur)) for c in accent)
-        toile = _fond_couverture(accent, accent)
+        toile = _fond_couverture(accent, accent, icone)
         if max(icone.size) < 360:
             cote = min(360, max(icone.size) * 3)
             icone = icone.resize((cote, cote), Image.LANCZOS)
@@ -875,8 +890,10 @@ def _composer_picto(donnees: bytes, nom_action: str = "",
         calque = Image.new("RGBA", toile.size, (0, 0, 0, 0))
         dessin = ImageDraw.Draw(calque)
         dessin.rounded_rectangle((x, y, x + largeur_tuile, y + hauteur_tuile),
-                                 radius=34, fill=(255, 255, 255, 24),
-                                 outline=(255, 255, 255, 58), width=2)
+                                 radius=34, fill=(255, 255, 255, 32),
+                                 outline=(255, 255, 255, 75), width=2)
+        dessin.line((x + 34, y + 1, x + largeur_tuile - 34, y + 1),
+                    fill=(255, 255, 255, 95), width=1)
         toile = Image.alpha_composite(toile, calque)
         toile.alpha_composite(icone, (x + marge, y + marge))
         toile = _finaliser_couverture(toile, nom_action, type_action, accent)
@@ -951,28 +968,47 @@ def _image_trop_sombre(donnees: bytes) -> bool:
 
 
 def _couverture_lettre(nom_action: str, type_action: str = "programme") -> bytes:
-    """Couverture 600x900 : fond nuit, halo, tuile arrondie et initiale.
+    """Couverture 600x900 : ambient, monogramme et tuile en verre.
 
-    Le même nom donne toujours la même couleur et la même composition.
+    Le même nom donne toujours le même visuel. Pour les noms composés,
+    les initiales des deux premiers mots forment un monogramme lisible.
     """
-    from PIL import Image, ImageDraw
+    from PIL import Image, ImageDraw, ImageFilter
     nom = str(nom_action or "").strip().replace("-", " ").replace("_", " ")
     cle = (nom or "?").lower().encode("utf-8")
     accent, accent_secondaire = _PALETTE_COUVERTURES[
         int(hashlib.sha256(cle).hexdigest(), 16) % len(_PALETTE_COUVERTURES)]
     toile = _fond_couverture(accent, accent_secondaire)
+    mots = [mot for mot in nom.split() if mot]
+    if len(mots) >= 2:
+        monogramme = (mots[0][0] + mots[1][0]).upper()
+    else:
+        monogramme = (nom[:1] or "?").upper()
+    taille = 250 if len(monogramme) > 1 else 280
+    police = _police(taille)
+    dessin_temp = ImageDraw.Draw(Image.new("RGBA", (1, 1)))
+    while True:
+        boite = dessin_temp.textbbox((0, 0), monogramme, font=police)
+        if (boite[2] - boite[0] <= 280 and boite[3] - boite[1] <= 300) or taille <= 140:
+            break
+        taille -= 10
+        police = _police(taille)
+    x = 300 - (boite[2] - boite[0]) / 2 - boite[0]
+    y = 375 - (boite[3] - boite[1]) / 2 - boite[1]
+    # Halo du monogramme, puis tuile translucide et lettrage net.
+    lueur = Image.new("RGBA", toile.size, (0, 0, 0, 0))
+    ImageDraw.Draw(lueur).text((x, y), monogramme, font=police,
+                               fill=tuple(accent) + (150,))
+    lueur = lueur.filter(ImageFilter.GaussianBlur(18))
+    toile = Image.alpha_composite(toile, lueur)
     calque = Image.new("RGBA", toile.size, (0, 0, 0, 0))
     dessin = ImageDraw.Draw(calque)
     dessin.rounded_rectangle((142, 202, 458, 548), radius=42,
-                             fill=(255, 255, 255, 18),
-                             outline=(255, 255, 255, 52), width=2)
-    lettre = (nom[:1] or "?").upper()
-    police = _police(280)
-    boite = dessin.textbbox((0, 0), lettre, font=police)
-    x = 300 - (boite[2] - boite[0]) / 2 - boite[0]
-    y = 375 - (boite[3] - boite[1]) / 2 - boite[1]
-    dessin.text((x + 5, y + 7), lettre, font=police, fill=(0, 0, 0, 90))
-    dessin.text((x, y), lettre, font=police, fill=(255, 255, 255, 255))
+                             fill=(255, 255, 255, 28),
+                             outline=(255, 255, 255, 70), width=2)
+    dessin.line((176, 203, 424, 203), fill=(255, 255, 255, 95), width=1)
+    dessin.text((x + 3, y + 4), monogramme, font=police, fill=(0, 0, 0, 55))
+    dessin.text((x, y), monogramme, font=police, fill=(255, 255, 255, 255))
     toile = Image.alpha_composite(toile, calque)
     toile = _finaliser_couverture(toile, nom, type_action, accent)
     sortie = io.BytesIO()
