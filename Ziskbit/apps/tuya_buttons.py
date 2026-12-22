@@ -19,8 +19,34 @@ import time
 
 from tinytuya import Cloud
 
-TUYA_DIR = os.path.join(os.path.expanduser("~"), "tuya")
+TUYA_DIR = os.environ.get("ZISKBIT_TUYA_DIR") or os.path.join(os.path.expanduser("~"), "tuya")
 CLOUD_CONFIG = os.path.join(TUYA_DIR, "tinytuya.json")
+SERVICE_LOCK = os.path.join(TUYA_DIR, "interrupteurs-service.lock")
+
+
+def service_actif():
+    """Vrai si le service autonome des interrupteurs tourne (verrou PID vivant).
+
+    Le volet Éclairage s'en sert pour ne pas lancer un second moniteur :
+    les actions d'un même appui partiraient sinon en double.
+    """
+    try:
+        with open(SERVICE_LOCK, encoding="ascii") as f:
+            pid = int(f.read().strip())
+    except (OSError, ValueError):
+        return False
+    if pid <= 0 or pid == os.getpid():
+        return False
+    try:
+        import ctypes
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.OpenProcess(0x1000, False, pid)  # QUERY_LIMITED_INFORMATION
+        if handle:
+            kernel32.CloseHandle(handle)
+            return True
+    except Exception:
+        pass
+    return False
 
 POLL_INTERVAL = 5.0      # secondes entre deux lectures de logs
 LOG_SIZE = 20            # nombre de logs recus a chaque poll

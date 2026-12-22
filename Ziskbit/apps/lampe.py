@@ -103,7 +103,7 @@ for _nom, _valeurs in (LAMPE_PREFS.get("blancs") or {}).items():
         except (TypeError, ValueError):
             pass
 
-TUYA_DIR     = os.path.join(os.path.expanduser("~"), "tuya")
+TUYA_DIR     = os.environ.get("ZISKBIT_TUYA_DIR") or os.path.join(os.path.expanduser("~"), "tuya")
 DEVICES_FILE = os.path.join(TUYA_DIR, "devices.json")
 PROTO_FILE   = os.path.join(TUYA_DIR, "lampe_proto.json")
 LAMPS_FILE   = os.path.join(TUYA_DIR, "lampe_lampes.json")

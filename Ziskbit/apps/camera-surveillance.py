@@ -34,7 +34,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 import erreurs  # noqa: E402
 
-DOSSIER_CONFIG = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "Ziskbit"
+DOSSIER_CONFIG = Path(os.environ.get("ZISKBIT_CONFIG_DIR") or os.path.join(os.environ.get("LOCALAPPDATA", str(Path.home())), "Ziskbit"))
 FICHIER_CONFIG = DOSSIER_CONFIG / "camera-surveillance.json"
 FICHIER_VERROU = DOSSIER_CONFIG / "camera-surveillance.lock"
 FICHIER_ARRET = DOSSIER_CONFIG / "camera-surveillance.stop"
@@ -204,7 +204,7 @@ def lire_config():
 def ecrire_config_defaut():
     if not FICHIER_CONFIG.exists():
         try:
-            DOSSIER_CONFIG.mkdir(parents=True, exist_ok=True)
+            FICHIER_CONFIG.parent.mkdir(parents=True, exist_ok=True)
             FICHIER_CONFIG.write_text(
                 json.dumps(CONFIG_DEFAUT, ensure_ascii=False, indent=2), encoding="utf-8")
         except OSError:
@@ -214,7 +214,7 @@ def ecrire_config_defaut():
 def dossier_clips(config):
     if config.get("dossier"):
         return Path(config["dossier"])
-    return DOSSIER_CONFIG / "camera"
+    return FICHIER_CONFIG.parent / "camera"
 
 
 def pid_vivant(pid):
@@ -232,9 +232,9 @@ def pid_vivant(pid):
 
 
 def verifier_instance_unique():
-    """Vrai si on peut démarrer ; pose le verrou au passage."""
+    """Verrou atomique : refuse les doublons et le mode sans verrou."""
     try:
-        DOSSIER_CONFIG.mkdir(parents=True, exist_ok=True)
+        FICHIER_VERROU.parent.mkdir(parents=True, exist_ok=True)
         if FICHIER_VERROU.exists():
             try:
                 ancien = int(FICHIER_VERROU.read_text(encoding="ascii").strip())
@@ -242,10 +242,21 @@ def verifier_instance_unique():
                 ancien = 0
             if ancien != os.getpid() and pid_vivant(ancien):
                 return False
-        FICHIER_VERROU.write_text(str(os.getpid()), encoding="ascii")
+            # Verrou obsolète : on le retire avant une création atomique.
+            try:
+                FICHIER_VERROU.unlink()
+            except FileNotFoundError:
+                pass
+        descripteur = os.open(str(FICHIER_VERROU),
+                              os.O_WRONLY | os.O_CREAT | os.O_EXCL)
+        with os.fdopen(descripteur, "w", encoding="ascii") as f:
+            f.write(str(os.getpid()))
         return True
-    except OSError:
-        return True  # verrou indisponible : on tente quand même
+    except FileExistsError:
+        return False
+    except OSError as exc:
+        journaliser("Verrou indisponible, service non démarré : {}".format(exc))
+        return False
 
 
 def retirer_verrou():
@@ -767,6 +778,17 @@ def test_enregistrement(config):
 
 
 def main():
+    global FICHIER_CONFIG, FICHIER_VERROU, FICHIER_ARRET
+    if "--config" in sys.argv:
+        # Config alternative (ex. C:\\SERVICES\\camera-surveillance.json
+        # quand le service tourne sur un autre PC). Verrou et arrêt
+        # suivent le dossier de cette configuration.
+        index = sys.argv.index("--config")
+        if index + 1 >= len(sys.argv):
+            raise SystemExit("--config nécessite un chemin de fichier JSON")
+        FICHIER_CONFIG = Path(sys.argv[index + 1]).expanduser()
+        FICHIER_VERROU = FICHIER_CONFIG.parent / "camera-surveillance.lock"
+        FICHIER_ARRET = FICHIER_CONFIG.parent / "camera-surveillance.stop"
     ecrire_config_defaut()
     if "--auto-test" in sys.argv:
         chemin = test_enregistrement(lire_config())

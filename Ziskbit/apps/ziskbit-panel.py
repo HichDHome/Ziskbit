@@ -280,7 +280,7 @@ ITEMS_BANDEAU = (
     ("midi", "MIDI", "midi", "midi"),
     ("nfc", "NFC", "nfc", None),
     ("c411", "C411", None, "c411"),
-    ("camera", "Caméra", "camera", "camera"),
+    ("camera", "Caméra", None, "camera"),
     ("telephone", "Téléphone", "telephone", None),
     ("eclairage", "Éclairage", None, "eclairage"),
     ("climat", "Climat", None, "climat"),
@@ -2473,7 +2473,6 @@ class Panneau:
     # Cartes dont la visibilité dépend aussi d'un service.
     # Les autres cartes sont pilotées uniquement par leur préférence Visible.
     CARTE_SERVICE = {
-        "camera": "camera",
         "c411": "c411",
         "midi": "midi",
         "stockage": "stockage",
@@ -2894,9 +2893,50 @@ class Panneau:
                     y + self._hauteur_carte("camera"))
         self._icone_animee(self.XL + 17, y + 18, "camera")
         self._titre_carte(self.XL, y, "Caméra IP",
-                          "Flux local sécurisé, lecture VLC")
-        self._pilule_centree(self.XL, y + 75, 118, "Voir la caméra  ›",
-                             ACCENT, lambda: self._lancer_module("camera"))
+                          "Direct · réglages serveur · clips")
+        self._pilule(self.XL + 17, y + 75, 92, "Direct  ›",
+                     ACCENT, lambda: self._lancer_module("camera"))
+        self._pilule(self.XL + 117, y + 75, 112, "Paramètres  ›",
+                     ACCENT, self._ouvrir_parametres_camera)
+        self._pilule(self.XL + 237, y + 75, 86, "Clips  ›",
+                     ACCENT, self._ouvrir_dossier_clips)
+
+    def _ouvrir_parametres_camera(self):
+        """Ouvre le volet Paramètres sur la config du SERVEUR.
+
+        Le service caméra tourne sur le serveur (pilote unique) : les
+        réglages de la carte visent donc sa config réseau, et les
+        boutons Démarrer/Arrêter du volet agissent sur le service
+        serveur via le fichier d'arrêt partagé.
+        """
+        journaliser("Carte caméra : ouverture des paramètres serveur")
+        env = dict(os.environ)
+        env["ZISKBIT_CONFIG_DIR"] = r"\\HICHEM\C\SERVICES"
+        try:
+            subprocess.Popen(
+                [sys.executable, str(Path(__file__).with_name("configuration_gui.py"))],
+                env=env, close_fds=True, creationflags=DETACHE)
+        except OSError as exc:
+            journaliser("Échec ouverture paramètres caméra : %s" % exc)
+
+    def _ouvrir_dossier_clips(self):
+        """Ouvre le dossier des clips configuré sur le SERVEUR."""
+        dossier = ""
+        try:
+            dossier_config = Path(
+                os.environ.get("ZISKBIT_CONFIG_DIR") or r"\\HICHEM\C\SERVICES")
+            config_path = dossier_config / "camera-surveillance.json"
+            if not config_path.exists():
+                config_path = (Path(os.environ.get("LOCALAPPDATA", "")) / "Ziskbit"
+                               / "camera-surveillance.json")
+            config = json.loads(config_path.read_text(encoding="utf-8-sig"))
+            dossier = str(config.get("dossier") or config.get("dossier_clips") or "")
+        except Exception:
+            pass
+        if not dossier:
+            dossier = r"\\HICHEM\p\Captures\CAMIP"
+        journaliser("Carte caméra : ouverture des clips %s" % dossier)
+        self._ouvrir_chemin(dossier)
 
     def _carte_lanceur(self):
         y = self.Y1 + 152

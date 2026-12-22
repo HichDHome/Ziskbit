@@ -49,12 +49,22 @@ try:
 except Exception:                                     # pragma: no cover
     securite = None
 
-DOSSIER_CONFIG = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "Ziskbit"
+DOSSIER_CONFIG = Path(os.environ.get("ZISKBIT_CONFIG_DIR") or os.path.join(os.environ.get("LOCALAPPDATA", str(Path.home())), "Ziskbit"))
 DOSSIER_BIBLIOTHEQUE_SONS = Path(r"C:\Ziskbit\lanceur\Pastilles")
 FICHIER_METEO = DOSSIER_CONFIG / "meteo.json"
 FICHIER_STOCKAGE = DOSSIER_CONFIG / "stockage.json"
 FICHIER_NOTIFS = DOSSIER_CONFIG / "notifications.json"
-FICHIER_CAMERA = DOSSIER_CONFIG / "camera-surveillance.json"
+# Caméra : le service tourne sur le SERVEUR (pilote unique). Sur le client,
+# les réglages caméra viseent donc le fichier réseau du serveur dès qu'il
+# est joignable — toute modification est ainsi enregistrée sur le serveur.
+# ZISKBIT_CONFIG_DIR prime pour le serveur lui-même.
+_CAMERA_SERVEUR = r"\\HICHEM\C\SERVICES"
+if not os.environ.get("ZISKBIT_CONFIG_DIR") and os.path.exists(_CAMERA_SERVEUR + r"\camera-surveillance.json"):
+    FICHIER_CAMERA = Path(_CAMERA_SERVEUR) / "camera-surveillance.json"
+    FICHIER_CAMERA_STOP = Path(_CAMERA_SERVEUR) / "camera-surveillance.stop"
+else:
+    FICHIER_CAMERA = DOSSIER_CONFIG / "camera-surveillance.json"
+    FICHIER_CAMERA_STOP = DOSSIER_CONFIG / "camera-surveillance.stop"
 FICHIER_BOITIER = DOSSIER_CONFIG / "lcd-soeyi.json"
 FICHIER_LAMPE = DOSSIER_CONFIG / "lampe.json"
 FICHIER_VIDEOS = DOSSIER_CONFIG / "videosdiscord.json"
@@ -135,12 +145,26 @@ def lire_json(chemin: Path) -> dict:
 
 
 def ecrire_json(chemin: Path, data: dict) -> bool:
+    """Remplace le JSON atomiquement pour les services qui le relisent."""
+    import tempfile
+    temp_name = None
     try:
         chemin.parent.mkdir(parents=True, exist_ok=True)
-        chemin.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        with tempfile.NamedTemporaryFile(
+                mode="w", encoding="utf-8", dir=str(chemin.parent),
+                prefix=chemin.name + ".", suffix=".tmp", delete=False) as f:
+            temp_name = f.name
+            json.dump(data, f, ensure_ascii=False, indent=2)
+        os.replace(temp_name, chemin)
         return True
     except OSError:
         return False
+    finally:
+        if temp_name:
+            try:
+                Path(temp_name).unlink()
+            except OSError:
+                pass
 
 
 def _actions_pastilles():
@@ -3067,7 +3091,7 @@ class Parametres:
             # Pas de superviseur : replis directs (processus ou fichier stop).
             try:
                 if actif:
-                    stop = DOSSIER_CONFIG / "camera-surveillance.stop"
+                    stop = FICHIER_CAMERA_STOP
                     if stop.exists():
                         stop.unlink()
                     script = Path(__file__).with_name("ziskbit-services.py")
@@ -3076,7 +3100,7 @@ class Parametres:
                                      creationflags=subprocess.CREATE_NO_WINDOW)
                     statut("Réglages enregistrés ✓ — surveillance démarrée (service direct).")
                 else:
-                    (DOSSIER_CONFIG / "camera-surveillance.stop").write_text(
+                    (FICHIER_CAMERA_STOP).write_text(
                         "", encoding="ascii")
                     statut("Réglages enregistrés ✓ — arrêt de la surveillance demandé.")
             except OSError as exc:
@@ -3137,7 +3161,7 @@ class Parametres:
     def demarrer_camera(self):
         self.enregistrer_camera()
         try:
-            stop = DOSSIER_CONFIG / "camera-surveillance.stop"
+            stop = FICHIER_CAMERA_STOP
             if stop.exists():
                 stop.unlink()
             # Processus fusionné : transmet au superviseur s'il tourne déjà.
@@ -3151,7 +3175,7 @@ class Parametres:
 
     def arreter_camera(self):
         try:
-            (DOSSIER_CONFIG / "camera-surveillance.stop").write_text("", encoding="ascii")
+            (FICHIER_CAMERA_STOP).write_text("", encoding="ascii")
             self._statut_camera("Arrêt demandé — le service se ferme dans quelques secondes.")
         except OSError as exc:
             self._statut_camera("Impossible d'écrire le fichier d'arrêt : " + erreurs.court(exc), erreur=True)

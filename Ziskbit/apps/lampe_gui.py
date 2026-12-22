@@ -12,6 +12,8 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import messagebox, ttk
 from concurrent.futures import ThreadPoolExecutor
+import json
+import os
 
 import button_actions
 import erreurs
@@ -20,6 +22,12 @@ import interface
 import lampe as core
 import tinytuya
 import tuya_buttons
+
+# Clés de configuration des interrupteurs qui peuvent être partagées en
+# réseau (ZISKBIT_BOUTONS_CONFIG) : le service du serveur lit le même
+# fichier, les modifications faites ici lui sont appliquées.
+BOUTON_KEYS_PARTAGES = ("enabled_buttons", "button_actions", "button_targets",
+                        "button_transition_seconds")
 import ui_commun
 from ui_commun import RoundedPanel, PillButton
 from ui_commun import BG, PANEL, TEXT, MUTED, ACCENT, DANGER, LINE
@@ -55,6 +63,22 @@ class LightController:
         self.visible_indices = []
         self.config_path = Path(core.TUYA_DIR) / "lampe_gui_config.json"
         self.ui_config = self._load_ui_config()
+        # Config des interrupteurs partagée en réseau (option) : les valeurs
+        # du fichier partagé priment sur la copie locale. Par défaut, viser
+        # le fichier du SERVEUR dès qu'il est joignable (pilote unique du
+        # service interrupteurs) — toute modification est ainsi enregistrée
+        # sur le serveur. ZISKBIT_BOUTONS_CONFIG prime pour forcer un chemin.
+        _BOUTONS_SERVEUR = r"\\HICHEM\C\SERVICES\tuya\lampe_gui_config.json"
+        self.config_boutons = os.environ.get("ZISKBIT_BOUTONS_CONFIG") or (
+            _BOUTONS_SERVEUR if os.path.exists(_BOUTONS_SERVEUR) else "")
+        if self.config_boutons:
+            try:
+                partage = json.loads(Path(self.config_boutons).read_text(encoding="utf-8-sig"))
+                for cle in BOUTON_KEYS_PARTAGES:
+                    if cle in partage:
+                        self.ui_config[cle] = partage[cle]
+            except Exception:
+                pass
         self.button_transition_var = tk.DoubleVar(value=button_actions.duree_valide(
             self.ui_config.get("button_transition_seconds", 4.0)))
         self.current_room = tk.StringVar(value="Toutes les pièces")
@@ -139,6 +163,43 @@ class LightController:
         import json
         self.config_path.parent.mkdir(parents=True, exist_ok=True)
         self.config_path.write_text(json.dumps(self.ui_config, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    def _sauvegarder_boutons_partages(self):
+        """Écrit atomiquement la config des interrupteurs partagée en réseau.
+
+        Le service interrupteurs du serveur relit le même fichier à chaque
+        événement : un remplacement atomique évite de lui lire un JSON
+        partiellement écrit. Si le fichier n'existe pas, on part de la
+        configuration complète du volet pour ne pas perdre les lampes.
+        """
+        import tempfile
+        if not self.config_boutons:
+            return
+        chemin = Path(self.config_boutons)
+        chemin.parent.mkdir(parents=True, exist_ok=True)
+        if chemin.exists():
+            data = json.loads(chemin.read_text(encoding="utf-8-sig"))
+            if not isinstance(data, dict):
+                raise ValueError("Configuration partagée invalide : {}".format(chemin))
+        else:
+            data = dict(self.ui_config)
+        for cle in BOUTON_KEYS_PARTAGES:
+            if cle in self.ui_config:
+                data[cle] = self.ui_config[cle]
+        temp_name = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                    mode="w", encoding="utf-8", dir=str(chemin.parent),
+                    prefix=chemin.name + ".", suffix=".tmp", delete=False) as f:
+                temp_name = f.name
+                json.dump(data, f, ensure_ascii=False, indent=2)
+            os.replace(temp_name, chemin)
+        finally:
+            if temp_name:
+                try:
+                    Path(temp_name).unlink()
+                except OSError:
+                    pass
 
     def _room_for(self, index):
         lamp = self.items[index]["lamp"]
@@ -1112,6 +1173,7 @@ class LightController:
             self._boutons_configures = set(self.ui_config["enabled_buttons"])
             try:
                 self._save_ui_config()
+                self._sauvegarder_boutons_partages()
                 self._demarrer_button_monitor()
             except Exception as exc:
                 core.write_log("Enregistrement des interrupteurs : {}".format(exc))
@@ -2016,6 +2078,14 @@ class LightController:
         return re.sub(r"\s+", " ", texte).strip()
 
     def _demarrer_button_monitor(self):
+        if self.ui_config.get("button_monitor_mode") == "service":
+            # Surveillance déléguée au service autonome
+            # (apps/interrupteurs-service.py, ex. sur le PC serveur).
+            return
+        if tuya_buttons.service_actif():
+            # Le service autonome tourne déjà sur cette machine : un second
+            # moniteur rejouerait les actions de chaque appui en double.
+            return
         try:
             disponibles = self._cloud_button_inventory()
         except Exception as exc:
