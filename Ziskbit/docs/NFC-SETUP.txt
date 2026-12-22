@@ -183,6 +183,8 @@ montre l'image de l'action EN GRAND (184x276 pixels) et un bouton
       une, ou "Annuler" pour conserver l'image actuelle. Les variantes
       changent de palette et, si PIXABAY_API_KEY est configuree, de fond.
       Sans source exploitable, six couvertures generees sont proposees.
+      Si la generation depasse 4 secondes, une barre de chargement
+      indeterminee apparait au-dessus des cartes puis se masque a la fin.
     - Choisir une image... : n'importe quelle image du PC (redimensionnee
       en 600x900 max) ;
     - Supprimer la jaquette.

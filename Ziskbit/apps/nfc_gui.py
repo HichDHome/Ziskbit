@@ -56,6 +56,7 @@ LINE = "#363e55"
 VERT = "#3fbf8f"
 CHAMP = "#2a3145"
 OMBRE = "#12141d"
+DELAI_BARRE_JAQUETTE_MS = 4000
 
 
 def titre_affichage(nom: str, action: dict | None = None) -> str:
@@ -435,6 +436,12 @@ class TagsNfc:
 
         self.carte_actions = tk.Frame(parent, bg=BG)
         self.carte_actions.pack(fill="x", padx=18, pady=(0, 8))
+        self.cadre_chargement = tk.Frame(self.carte_actions, bg=BG)
+        self.barre_chargement = ttk.Progressbar(
+            self.cadre_chargement, mode="indeterminate")
+        self.barre_chargement.pack(fill="x", padx=6, pady=(4, 2))
+        self._barre_chargement_visible = False
+        self._chargement_jaquette_apres = None
         self.cadre_cartes = tk.Frame(self.carte_actions, bg=BG)
         self.cadre_cartes.pack(fill="x")
         self.cadre_cartes.columnconfigure(0, weight=1)
@@ -488,6 +495,38 @@ class TagsNfc:
 
     def _statut(self, texte, erreur=False):
         self.lbl_statut.config(text=texte, fg=DANGER if erreur else MUTED)
+
+    def _afficher_barre_chargement(self):
+        """Affiche la barre seulement si la génération dure trop longtemps."""
+        self._chargement_jaquette_apres = None
+        if not getattr(self, "_generation_jaquette_active", False):
+            return
+        if self._barre_chargement_visible:
+            return
+        try:
+            self.cadre_chargement.pack(fill="x", before=self.cadre_cartes,
+                                       padx=6, pady=(4, 2))
+            self.barre_chargement.start(12)
+            self._barre_chargement_visible = True
+        except tk.TclError:
+            pass
+
+    def _arret_barre_chargement(self):
+        """Annule le délai et masque la barre sans toucher aux cartes."""
+        if self._chargement_jaquette_apres is not None:
+            try:
+                self.root.after_cancel(self._chargement_jaquette_apres)
+            except (tk.TclError, ValueError):
+                pass
+            self._chargement_jaquette_apres = None
+        if not self._barre_chargement_visible:
+            return
+        try:
+            self.barre_chargement.stop()
+            self.cadre_chargement.pack_forget()
+        except tk.TclError:
+            pass
+        self._barre_chargement_visible = False
 
     # --- donnees -------------------------------------------------------
     def config_actuelle(self) -> dict:
@@ -884,7 +923,10 @@ appuyez sur Ctrl+P.</p>
         if getattr(self, "_generation_jaquette_active", False):
             self._statut("La génération de maquettes est déjà en cours…")
             return
+        self._arret_barre_chargement()
         self._generation_jaquette_active = True
+        self._chargement_jaquette_apres = self.root.after(
+            DELAI_BARRE_JAQUETTE_MS, self._afficher_barre_chargement)
         self._statut(f"Génération de 6 maquettes pour « {nom} »…")
         self.root.update_idletasks()
         resultat: dict = {}
@@ -900,6 +942,7 @@ appuyez sur Ctrl+P.</p>
         def surveiller():
             """Relit le résultat du thread sans appeler Tk depuis celui-ci."""
             if "propositions" in resultat:
+                self._arret_barre_chargement()
                 self._generation_jaquette_active = False
                 propositions = resultat["propositions"]
                 if not propositions:
@@ -917,6 +960,7 @@ appuyez sur Ctrl+P.</p>
                     self._statut(erreurs.complet(exc, f"Jaquette de « {nom} »"),
                                  erreur=True)
             elif "erreur" in resultat:
+                self._arret_barre_chargement()
                 self._generation_jaquette_active = False
                 journaliser_volet(f"Generation '{nom}' : {resultat['erreur']}")
                 self._statut(erreurs.complet(resultat["erreur"],
