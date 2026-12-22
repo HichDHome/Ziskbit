@@ -12,6 +12,7 @@ import importlib.util
 import json
 import math
 import os
+import re
 import subprocess
 import statistics
 import sys
@@ -166,6 +167,41 @@ LIBELLES_COURTS = {
 VUE_CONTROLEUR = "Mappings du contrôleur"
 
 
+def _rangee_repliable(frame, espace=8, dessous=4):
+    """Range des widgets sans débordement, avec des colonnes de largeur égale.
+
+    Le helper général d'interface utilise les largeurs demandées par colonne ;
+    avec des boutons de textes différents, cela déborde sur petit écran. Ici,
+    la largeur de cellule est recalculée à partir de la largeur réelle du frame.
+    """
+    widgets = []
+
+    def relayer(_event=None):
+        largeur = frame.winfo_width()
+        if largeur < 40 or not widgets:
+            return
+        cellule = max(1, max(w.winfo_reqwidth() for w in widgets))
+        colonnes = min(len(widgets), max(1, int(largeur / (cellule + espace))))
+        for colonne in range(32):
+            frame.grid_columnconfigure(colonne, minsize=0, weight=0)
+        for colonne in range(colonnes):
+            frame.grid_columnconfigure(colonne, minsize=cellule)
+        for indice, widget in enumerate(widgets):
+            widget.grid(row=indice // colonnes, column=indice % colonnes,
+                        sticky="w", padx=(0, espace), pady=(0, dessous))
+
+    frame.bind("<Configure>", relayer)
+
+    def ajouter(widget):
+        widgets.append(widget)
+        try:
+            frame.after_idle(relayer)
+        except Exception:
+            pass
+
+    return ajouter
+
+
 class EtatPartage:
     """État commun aux deux fenêtres (une par contrôleur physique).
 
@@ -212,17 +248,77 @@ class EtatPartage:
         except Exception:
             return {}
 
-    def sauvegarder_geometrie(self, fen):
-        """Mémorise la position et la taille du volet avant de le fermer,
-        pour les retrouver à la réouverture."""
+    def sauvegarder_geometrie_cle(self, cle, fenetre):
+        """Mémorise la géométrie d'une fenêtre sous une clé stable."""
         try:
             geometries = self.geometries_sauvegardees()
-            geometries[fen.identifiant] = fen.fenetre.winfo_geometry()
+            geometries[cle] = fenetre.winfo_geometry()
             FICHIER_GEOMETRIE.write_text(
                 json.dumps(geometries, ensure_ascii=False, indent=2),
                 encoding="utf-8")
         except Exception:
             pass
+
+    def sauvegarder_geometrie(self, fen):
+        """Mémorise la position et la taille du volet avant de le fermer,
+        pour les retrouver à la réouverture."""
+        self.sauvegarder_geometrie_cle(fen.identifiant, fen.fenetre)
+
+    def geometrie_adaptee(self, fenetre, geo, minsize=(240, 120)):
+        """Bornes une géométrie enregistrée à l'écran courant."""
+        try:
+            correspondance = re.match(r"^(\d+)x(\d+)(.*)$", geo)
+            if not correspondance:
+                return geo
+            ecran_w = fenetre.winfo_screenwidth()
+            ecran_h = fenetre.winfo_screenheight()
+            largeur = max(minsize[0], min(
+                int(correspondance.group(1)), max(minsize[0], ecran_w - 20)))
+            hauteur = max(minsize[1], min(
+                int(correspondance.group(2)), max(minsize[1], ecran_h - 60)))
+            suffixe = correspondance.group(3)
+            position = re.match(r"^([+-]\d+)([+-]\d+)$", suffixe)
+            if position:
+                x = int(position.group(1))
+                y = int(position.group(2))
+                x = max(0, min(x, max(0, ecran_w - largeur - 10)))
+                y = max(0, min(y, max(0, ecran_h - hauteur - 10)))
+                suffixe = f"{x:+d}{y:+d}"
+            return f"{largeur}x{hauteur}{suffixe}"
+        except Exception:
+            return geo
+
+    def geometry_volets(self, fenetre, cle, largeur, hauteur, minsize=(360, 360)):
+        """Restaure une géométrie et la sauvegarde à la fermeture.
+
+        Les fenêtres secondaires utilisent le même fichier que les volets
+        principaux, avec des clés préfixées pour ne pas les confondre.
+        """
+        fenetre.minsize(*minsize)
+        geometries = self.geometries_sauvegardees()
+        geo = geometries.get(cle)
+        restaure = bool(geo)
+        if geo:
+            try:
+                fenetre.geometry(self.geometrie_adaptee(fenetre, geo, minsize))
+            except Exception:
+                restaure = False
+                geo = None
+        if not geo:
+            defaut = self.geometrie_adaptee(
+                fenetre, f"{int(largeur)}x{int(hauteur)}", minsize)
+            fenetre.geometry(defaut)
+
+        def memoriser(_event=None):
+            try:
+                # Pendant <Destroy>, winfo_exists() vaut déjà 0 alors que
+                # winfo_geometry() donne encore la dernière géométrie.
+                self.sauvegarder_geometrie_cle(cle, fenetre)
+            except Exception:
+                pass
+
+        fenetre.bind("<Destroy>", memoriser, add="+")
+        return restaure
 
     def fermer_volet(self, fen):
         """Ferme UN SEUL volet (le sien et ses Paramètres), sans toucher
@@ -319,7 +415,7 @@ class VoletMidi:
         # doit toujours pouvoir atteindre sa cible, sinon le gestionnaire de
         # fenêtres la borne et la correction boucle sur elle-même.
         _ratio = max(0.5, float(self.layout.get("aspect_ratio", 3.0)))
-        root.minsize(360, int(360 / _ratio) + 110)
+        root.minsize(240, max(120, int(240 / _ratio)))
         _iconer(root, "ziskbit-midi.ico", "Ziskbit.MIDI")
 
         # Bandeau Windows supprimé : seule la photo du matériel apparaît.
@@ -355,11 +451,17 @@ class VoletMidi:
         self.fenetre_parametres = tk.Toplevel(root)
         self.fenetre_parametres.title(f"Ziskbit · MIDI — Paramètres — {nom}")
         self.fenetre_parametres.configure(bg=BG)
-        self.fenetre_parametres.minsize(560, 480)
         self.fenetre_parametres.withdraw()
         _iconer(self.fenetre_parametres, "ziskbit-midi.ico", "Ziskbit.MIDI")
-        self.fenetre_parametres.protocol(
-            "WM_DELETE_WINDOW", self.fenetre_parametres.withdraw)
+        self._cle_geometrie_parametres = f"parametres:{identifiant_appareil}"
+        self._parametres_geometrie_restauree = self.partage.geometry_volets(
+            self.fenetre_parametres, self._cle_geometrie_parametres,
+            860, 1260, minsize=(360, 480))
+        def masquer_parametres():
+            self.partage.sauvegarder_geometrie_cle(
+                self._cle_geometrie_parametres, self.fenetre_parametres)
+            self.fenetre_parametres.withdraw()
+        self.fenetre_parametres.protocol("WM_DELETE_WINDOW", masquer_parametres)
         self._construire_parametres(interface.volet_defilant(self.fenetre_parametres))
         # Construits masqués, les RoundedPanel restent à leur hauteur de
         # création : au premier mapage (et à chaque réouverture), on
@@ -391,19 +493,23 @@ class VoletMidi:
         self.fenetre_parametres.after_idle(ajuste)
 
     def ouvrir_parametres(self):
-        """Affiche (et positionne) la fenêtre Paramètres à côté du volet."""
+        """Affiche la fenêtre Paramètres sans écraser sa géométrie restaurée."""
         fen = self.fenetre_parametres
-        if fen.state() == "withdrawn" or not fen.winfo_ismapped():
-            h = min(1260, fen.winfo_screenheight() - 90)
-            fen.geometry(f"860x{h}")
-            try:
-                x = self.root.winfo_x() + self.root.winfo_width() + 20
-                y = max(10, self.root.winfo_y())
-                ecran_w = fen.winfo_screenwidth()
-                x = max(5, min(x, ecran_w - 880))
-                fen.geometry(f"860x{h}+{x}+{y}")
-            except Exception:
-                pass
+        if ((fen.state() == "withdrawn" or not fen.winfo_ismapped())
+                and not getattr(fen, "_geo_affichee", False)):
+            if not self._parametres_geometrie_restauree:
+                h = max(480, min(1260, fen.winfo_screenheight() - 90))
+                largeur = max(360, min(860, fen.winfo_screenwidth() - 40))
+                fen.geometry(f"{largeur}x{h}")
+                try:
+                    x = self.root.winfo_x() + self.root.winfo_width() + 20
+                    y = max(10, self.root.winfo_y())
+                    ecran_w = fen.winfo_screenwidth()
+                    x = max(5, min(x, ecran_w - largeur - 20))
+                    fen.geometry(f"{largeur}x{h}+{x}+{y}")
+                except Exception:
+                    pass
+            fen._geo_affichee = True
         fen.deiconify()
         fen.lift()
         self._raffraichir_panneaux_parametres()
@@ -496,7 +602,7 @@ class VoletMidi:
         interface.texte_fluide(self.statut)
         boutons = tk.Frame(c, bg=PANEL)
         boutons.pack(anchor="w", fill="x")
-        ajouter_bouton = interface.rangee_fluide(boutons)
+        ajouter_bouton = _rangee_repliable(boutons)
         self.bouton_service = PillButton(boutons, "Arrêter le service", self._basculer_service, "quiet")
         ajouter_bouton(self.bouton_service)
         self.bouton_actualiser = PillButton(boutons, "Actualiser le matériel", self._actualiser_materiel, "quiet")
@@ -524,23 +630,25 @@ class VoletMidi:
                                 bg=PANEL, fg=MUTED, font=("Segoe UI", 8))
         note_profils.pack(anchor="w", pady=(6, 0))
         interface.texte_fluide(note_profils)
+        # Libellé au-dessus du champ : le combobox prend toute la largeur
+        # disponible au lieu d'imposer sa largeur de 36 caractères.
         ligne_sortie = tk.Frame(c, bg=PANEL)
-        ligne_sortie.pack(anchor="w", pady=(8, 0))
+        ligne_sortie.pack(fill="x", pady=(8, 0))
         tk.Label(ligne_sortie, text="Sortie MIDI (FL Studio, DAW…) :", bg=PANEL, fg=TEXT,
-                 font=("Segoe UI Semibold", 10)).pack(side="left", padx=(0, 8))
-        self.combo_sortie = ttk.Combobox(ligne_sortie, state="readonly", width=36)
-        self.combo_sortie.pack(side="left")
+                 font=("Segoe UI Semibold", 10)).pack(anchor="w", pady=(0, 2))
+        self.combo_sortie = ttk.Combobox(ligne_sortie, state="readonly", width=12)
+        self.combo_sortie.pack(fill="x", expand=True)
         self.combo_sortie.bind("<<ComboboxSelected>>", self._choisir_sortie)
         note_sortie = tk.Label(c, text="Choisis un port loopMIDI : le DAW reçoit tout en parallèle des mappings Ziskbit.",
                                bg=PANEL, fg=MUTED, font=("Segoe UI", 8))
         note_sortie.pack(anchor="w", pady=(4, 0))
         interface.texte_fluide(note_sortie)
         ligne_port = tk.Frame(c, bg=PANEL)
-        ligne_port.pack(anchor="w", pady=(8, 0))
+        ligne_port.pack(fill="x", pady=(8, 0))
         tk.Label(ligne_port, text="Port MIDI de ce contrôleur :", bg=PANEL, fg=TEXT,
-                 font=("Segoe UI Semibold", 10)).pack(side="left", padx=(0, 8))
-        self.combo_port = ttk.Combobox(ligne_port, state="readonly", width=36)
-        self.combo_port.pack(side="left")
+                 font=("Segoe UI Semibold", 10)).pack(anchor="w", pady=(0, 2))
+        self.combo_port = ttk.Combobox(ligne_port, state="readonly", width=12)
+        self.combo_port.pack(fill="x", expand=True)
         self.combo_port.bind("<<ComboboxSelected>>", self._choisir_port_appareil)
         note_port = tk.Label(c, text="Laisse « automatique », sauf si le contrôleur arrive sur un port inattendu.",
                              bg=PANEL, fg=MUTED, font=("Segoe UI", 8))
@@ -1338,12 +1446,12 @@ class VoletMidi:
         self.label_vue.pack(side="right")
 
         ligne_vue = tk.Frame(c, bg=PANEL)
-        ligne_vue.pack(anchor="w", pady=(4, 2))
+        ligne_vue.pack(fill="x", pady=(4, 2))
         tk.Label(ligne_vue, text="Mappings affichés :", bg=PANEL, fg=TEXT,
-                 font=("Segoe UI Semibold", 9)).pack(side="left", padx=(0, 6))
+                 font=("Segoe UI Semibold", 9)).pack(anchor="w", pady=(0, 2))
         self.vue_var = tk.StringVar()
-        self.combo_vue = ttk.Combobox(ligne_vue, textvariable=self.vue_var, state="readonly", width=32)
-        self.combo_vue.pack(side="left")
+        self.combo_vue = ttk.Combobox(ligne_vue, textvariable=self.vue_var, state="readonly", width=12)
+        self.combo_vue.pack(fill="x", expand=True)
         self.combo_vue.bind("<<ComboboxSelected>>", lambda _e: self._maj_tout())
         note_vues = tk.Label(c, text="Les mappings du contrôleur restent actifs ; un profil ne joue que lorsque l'application correspondante est au premier plan.",
                              bg=PANEL, fg=MUTED, font=("Segoe UI", 8))
@@ -1357,7 +1465,7 @@ class VoletMidi:
         tk.Label(grille, text="Action", bg=PANEL, fg=MUTED,
                  font=("Segoe UI", 9)).grid(row=0, column=0, sticky="w", pady=2)
         self.action_var = tk.StringVar()
-        self.combo_action = ttk.Combobox(grille, textvariable=self.action_var, state="readonly",
+        self.combo_action = ttk.Combobox(grille, textvariable=self.action_var, state="readonly", width=12,
                                          values=[libelle for libelle, _t, _c in ACTIONS_VOLET])
         self.action_var.set(ACTIONS_VOLET[-1][0])
         self.combo_action.grid(row=0, column=1, sticky="we", padx=8, pady=2)
@@ -1369,13 +1477,13 @@ class VoletMidi:
         ligne_cible = tk.Frame(grille, bg=PANEL)
         ligne_cible.grid(row=1, column=1, sticky="we", padx=8, pady=2)
         ligne_cible.columnconfigure(0, weight=1)
-        self.champ_cible = ttk.Entry(ligne_cible)
+        self.champ_cible = ttk.Entry(ligne_cible, width=12)
         self.champ_cible.grid(row=0, column=0, sticky="we")
         self.champ_cible.bind("<FocusIn>", lambda _e: self._retire_placeholder(self.champ_cible))
         # Liste en direct (scènes / sources OBS) : même emplacement que le
         # champ texte, l'un ou l'autre visible selon l'action. Editable :
         # on peut aussi taper le nom à la main si OBS est fermé.
-        self.champ_cible_liste = ttk.Combobox(ligne_cible)
+        self.champ_cible_liste = ttk.Combobox(ligne_cible, width=12)
         self.champ_cible_liste.grid(row=0, column=0, sticky="we")
         self.champ_cible_liste.grid_remove()
         self.bouton_rafraichir = PillButton(ligne_cible, "↻", self._rafraichir_liste, "quiet",
@@ -1394,7 +1502,7 @@ class VoletMidi:
         ligne_lampes.grid(row=2, column=1, sticky="we", padx=8, pady=2)
         ligne_lampes.columnconfigure(0, weight=1)
         self.lampes_var = tk.StringVar(value="Toutes les lampes")
-        self.champ_lampes = ttk.Entry(ligne_lampes, textvariable=self.lampes_var, state="readonly")
+        self.champ_lampes = ttk.Entry(ligne_lampes, textvariable=self.lampes_var, state="readonly", width=12)
         self.champ_lampes.grid(row=0, column=0, sticky="we")
         self.bouton_choisir_lampes = PillButton(ligne_lampes, "Choisir…", self._choisir_lampes,
                                                 "quiet", height=30)
@@ -1409,7 +1517,7 @@ class VoletMidi:
         ligne_detail = tk.Frame(grille, bg=PANEL)
         ligne_detail.grid(row=3, column=1, sticky="we", padx=8, pady=2)
         ligne_detail.columnconfigure(0, weight=1)
-        self.champ_args = ttk.Entry(ligne_detail)
+        self.champ_args = ttk.Entry(ligne_detail, width=12)
         self.champ_args.grid(row=0, column=0, sticky="we")
         self.champ_args.bind("<FocusIn>", lambda _e: self._retire_placeholder(self.champ_args))
         self.bouton_suggestions = PillButton(ligne_detail, "Suggestions…", self._choisir_suggestions, "quiet", height=30)
@@ -1445,11 +1553,12 @@ class VoletMidi:
         tk.Label(options, text="Couleur du contrôle", bg=PANEL, fg=MUTED,
                  font=("Segoe UI", 9)).grid(row=2, column=0, sticky="w", pady=2)
         ligne_couleur = tk.Frame(options, bg=PANEL)
-        ligne_couleur.grid(row=2, column=1, sticky="w", padx=8, pady=2)
+        ligne_couleur.grid(row=2, column=1, sticky="we", padx=8, pady=2)
+        ajouter_couleur = _rangee_repliable(ligne_couleur)
         self.apercu_couleur = tk.Label(ligne_couleur, text="       ", bg="#cdd3e3", relief="groove", bd=1)
-        self.apercu_couleur.pack(side="left")
-        PillButton(ligne_couleur, "Choisir...", self._choisir_couleur, "quiet", height=30).pack(side="left", padx=(8, 0))
-        PillButton(ligne_couleur, "Retirer", self._retirer_couleur, "quiet", height=30).pack(side="left", padx=(8, 0))
+        ajouter_couleur(self.apercu_couleur)
+        ajouter_couleur(PillButton(ligne_couleur, "Choisir...", self._choisir_couleur, "quiet", height=30))
+        ajouter_couleur(PillButton(ligne_couleur, "Retirer", self._retirer_couleur, "quiet", height=30))
 
         self.var_mappe = tk.BooleanVar(value=True)
         ttk.Checkbutton(options, text="Action active (mappée)",
@@ -1458,27 +1567,29 @@ class VoletMidi:
         tk.Label(options, text="Pastille", bg=PANEL, fg=MUTED,
                  font=("Segoe UI", 9)).grid(row=5, column=0, sticky="w", pady=2)
         ligne_pastille = tk.Frame(options, bg=PANEL)
-        ligne_pastille.grid(row=5, column=1, sticky="w", padx=8, pady=2)
+        ligne_pastille.grid(row=5, column=1, sticky="we", padx=8, pady=2)
+        ajouter_pastille = _rangee_repliable(ligne_pastille)
         self.picto_var = tk.StringVar(value=CHOIX_PASTILLE[0][0])
         self.combo_pastille = ttk.Combobox(ligne_pastille, textvariable=self.picto_var,
-                                           state="readonly", width=26,
+                                           state="readonly", width=12,
                                            values=[lib for lib, _e in CHOIX_PASTILLE])
-        self.combo_pastille.pack(side="left")
-        tk.Label(ligne_pastille, text="icône de la vignette affichée à l'écran",
-                 bg=PANEL, fg=MUTED, font=("Segoe UI", 8)).pack(side="left", padx=(8, 0))
+        ajouter_pastille(self.combo_pastille)
+        ajouter_pastille(tk.Label(ligne_pastille, text="icône de la vignette affichée à l'écran",
+                                  bg=PANEL, fg=MUTED, font=("Segoe UI", 8)))
 
         tk.Label(options, text="Connexion OBS", bg=PANEL, fg=MUTED,
                  font=("Segoe UI", 9)).grid(row=4, column=0, sticky="w", pady=2)
         ligne_obs = tk.Frame(options, bg=PANEL)
         ligne_obs.grid(row=4, column=1, sticky="we", padx=8, pady=2)
-        tk.Label(ligne_obs, text="Serveur", bg=PANEL, fg=MUTED, font=("Segoe UI", 8)).pack(side="left")
-        self.champ_obs_serveur = ttk.Entry(ligne_obs, width=18)
+        ajouter_obs = _rangee_repliable(ligne_obs)
+        ajouter_obs(tk.Label(ligne_obs, text="Serveur", bg=PANEL, fg=MUTED, font=("Segoe UI", 8)))
+        self.champ_obs_serveur = ttk.Entry(ligne_obs, width=12)
         self.champ_obs_serveur.insert(0, "127.0.0.1:4455")
-        self.champ_obs_serveur.pack(side="left", padx=(4, 10))
-        tk.Label(ligne_obs, text="Mot de passe", bg=PANEL, fg=MUTED, font=("Segoe UI", 8)).pack(side="left")
-        self.champ_obs_mdp = ttk.Entry(ligne_obs, width=16, show="•")
-        self.champ_obs_mdp.pack(side="left", padx=(4, 10))
-        PillButton(ligne_obs, "Tester OBS", self._tester_obs, "quiet", height=28).pack(side="left")
+        ajouter_obs(self.champ_obs_serveur)
+        ajouter_obs(tk.Label(ligne_obs, text="Mot de passe", bg=PANEL, fg=MUTED, font=("Segoe UI", 8)))
+        self.champ_obs_mdp = ttk.Entry(ligne_obs, width=10, show="•")
+        ajouter_obs(self.champ_obs_mdp)
+        ajouter_obs(PillButton(ligne_obs, "Tester OBS", self._tester_obs, "quiet", height=28))
         self.widgets_obs = [options.grid_slaves(row=4, column=0)[0], ligne_obs]
         cfg_obs = midi_nexus.obs_config()
         self.champ_obs_serveur.delete(0, "end")
@@ -1489,11 +1600,12 @@ class VoletMidi:
             widget.grid_remove()
 
         boutons = tk.Frame(c, bg=PANEL)
-        boutons.pack(anchor="w", pady=(4, 0))
+        boutons.pack(fill="x", pady=(4, 0))
         self.cadre_boutons = boutons
-        PillButton(boutons, "Tester", self._tester, "accent").pack(side="left", padx=(0, 8))
-        PillButton(boutons, "Enregistrer", self._enregistrer, "vert").pack(side="left", padx=(0, 8))
-        PillButton(boutons, "Effacer le mapping", self._effacer, "danger").pack(side="left")
+        ajouter_boutons = _rangee_repliable(boutons)
+        ajouter_boutons(PillButton(boutons, "Tester", self._tester, "accent"))
+        ajouter_boutons(PillButton(boutons, "Enregistrer", self._enregistrer, "vert"))
+        ajouter_boutons(PillButton(boutons, "Effacer le mapping", self._effacer, "danger"))
         self.options_visibles = False
         self._maj_champs_type()
 
@@ -1512,7 +1624,7 @@ class VoletMidi:
         c = panneau.content
         tk.Label(c, text="Journal en direct", bg=PANEL, fg=TEXT,
                  font=("Segoe UI Semibold", 11)).pack(anchor="w")
-        self.zone_journal = tk.Text(c, height=7, bg="#f6f8fc", fg=TEXT, relief="flat",
+        self.zone_journal = tk.Text(c, width=1, height=7, bg="#f6f8fc", fg=TEXT, relief="flat",
                                     font=("Consolas", 8), state="disabled", wrap="word")
         self.zone_journal.pack(fill="x", pady=(6, 0))
 
@@ -1621,47 +1733,54 @@ class VoletMidi:
         fenetre.title("Knobs — fiabilité")
         fenetre.configure(bg=PANEL)
         fenetre.transient(self.root)
-        fenetre.resizable(False, False)
+        self.partage.geometry_volets(
+            fenetre, f"gigue:{self.identifiant}", 560, 560, minsize=(360, 360))
+        parent = interface.volet_defilant(fenetre, fond=PANEL)
 
-        tk.Label(fenetre, text="Encodeurs qui se déclenchent tout seuls",
+        tk.Label(parent, text="Encodeurs qui se déclenchent tout seuls",
                  bg=PANEL, fg=TEXT, font=("Segoe UI Semibold", 12)).pack(
             anchor="w", padx=16, pady=(14, 2))
-        tk.Label(fenetre, text="Un knob usé envoie des valeurs parasites sans être touché. "
-                               "Des seuils plus raides = moins de déclenchements intempestifs, "
-                               "mais il faut tourner un peu plus franchement. Appliqué en ~1 s, "
-                               "sans redémarrage.",
-                 bg=PANEL, fg=MUTED, font=("Segoe UI", 8), wraplength=420,
-                 justify="left").pack(anchor="w", padx=16)
+        note = tk.Label(parent, text="Un knob usé envoie des valeurs parasites sans être touché. "
+                                      "Des seuils plus raides = moins de déclenchements intempestifs, "
+                                      "mais il faut tourner un peu plus franchement. Appliqué en ~1 s, "
+                                      "sans redémarrage.",
+                        bg=PANEL, fg=MUTED, font=("Segoe UI", 8), justify="left")
+        note.pack(anchor="w", padx=16)
+        interface.texte_fluide(note, marge=32)
 
         def rangee_curseur(texte, cle, de, a, fmt):
-            rangee = tk.Frame(fenetre, bg=PANEL)
-            rangee.pack(anchor="w", padx=16, pady=(8, 0), fill="x")
+            rangee = tk.Frame(parent, bg=PANEL)
+            rangee.pack(fill="x", padx=16, pady=(8, 0))
+            rangee.columnconfigure(0, weight=1)
             tk.Label(rangee, text=texte, bg=PANEL, fg=TEXT,
-                     font=("Segoe UI Semibold", 9), width=26, anchor="w").pack(side="left")
+                     font=("Segoe UI Semibold", 9), anchor="w").grid(
+                row=0, column=0, columnspan=2, sticky="we")
             var = tk.IntVar(value=int(cfg.get(cle, 10)))
             etiquette = tk.Label(rangee, text=fmt(var.get()), bg=PANEL, fg=TEXT,
                                  font=("Segoe UI", 9), width=5)
-            curseur = ttk.Scale(rangee, from_=de, to=a, variable=var, length=180,
+            curseur = ttk.Scale(rangee, from_=de, to=a, variable=var, length=120,
                                 command=lambda _v: etiquette.config(text=fmt(var.get())))
-            curseur.pack(side="left")
-            etiquette.pack(side="left", padx=(8, 0))
+            curseur.grid(row=1, column=0, sticky="we", pady=(4, 0))
+            etiquette.grid(row=1, column=1, sticky="e", padx=(8, 0), pady=(4, 0))
             return var
 
         var_seuil = rangee_curseur("Zone morte (gigue)", "seuil", 2, 30,
                                    lambda v: str(int(float(v))))
-        tk.Label(fenetre, text="Écart minimal accepté quand le knob est manipulé (10 = normal).",
-                 bg=PANEL, fg=MUTED, font=("Segoe UI", 8), wraplength=420,
-                 justify="left").pack(anchor="w", padx=16)
+        note = tk.Label(parent, text="Écart minimal accepté quand le knob est manipulé (10 = normal).",
+                        bg=PANEL, fg=MUTED, font=("Segoe UI", 8), justify="left")
+        note.pack(anchor="w", padx=16)
+        interface.texte_fluide(note, marge=32)
         var_reveil = rangee_curseur("Réveil (knob au repos)", "reveil", 8, 60,
                                     lambda v: str(int(float(v))))
-        tk.Label(fenetre, text="Écart minimal après 4 s sans mouvement (24 = normal). "
-                               "Un parasite isolé est de toute façon ignoré.",
-                 bg=PANEL, fg=MUTED, font=("Segoe UI", 8), wraplength=420,
-                 justify="left").pack(anchor="w", padx=16)
+        note = tk.Label(parent, text="Écart minimal après 4 s sans mouvement (24 = normal). "
+                                      "Un parasite isolé est de toute façon ignoré.",
+                        bg=PANEL, fg=MUTED, font=("Segoe UI", 8), justify="left")
+        note.pack(anchor="w", padx=16)
+        interface.texte_fluide(note, marge=32)
 
         var_antiretour = tk.BooleanVar(value=bool(cfg.get("antiretour", True)))
-        ttk.Checkbutton(fenetre, text="Anti-retour (un aller-retour instantané A→B→A est ignoré)",
-                        variable=var_antiretour).pack(anchor="w", padx=16, pady=(10, 0))
+        ttk.Checkbutton(parent, text="Anti-retour (un aller-retour instantané A→B→A est ignoré)",
+                        variable=var_antiretour).pack(fill="x", padx=16, pady=(10, 0))
 
         def enregistrer():
             try:
@@ -1676,9 +1795,10 @@ class VoletMidi:
             self.statut.config(text="Fiabilité des knobs enregistrée — appliqué en ~1 s.", fg=TEAL)
             fenetre.destroy()
 
-        boutons = tk.Frame(fenetre, bg=PANEL)
-        boutons.pack(anchor="w", padx=16, pady=(14, 16))
-        PillButton(boutons, "Enregistrer", enregistrer, "vert").pack(side="left")
+        boutons = tk.Frame(parent, bg=PANEL)
+        boutons.pack(fill="x", padx=16, pady=(14, 16))
+        ajouter_bouton = _rangee_repliable(boutons)
+        ajouter_bouton(PillButton(boutons, "Enregistrer", enregistrer, "vert"))
 
     def _fenetre_pastilles(self):
         """Réglages des pastilles (surcouche) : activation, thème, échelle."""
@@ -1689,25 +1809,29 @@ class VoletMidi:
         fenetre.title("Pastilles — réglages")
         fenetre.configure(bg=PANEL)
         fenetre.transient(self.root)
-        fenetre.resizable(False, False)
+        self.partage.geometry_volets(
+            fenetre, f"pastilles:{self.identifiant}", 560, 520, minsize=(360, 360))
+        parent = interface.volet_defilant(fenetre, fond=PANEL)
 
-        tk.Label(fenetre, text="Pastilles d'action", bg=PANEL, fg=TEXT,
+        tk.Label(parent, text="Pastilles d'action", bg=PANEL, fg=TEXT,
                  font=("Segoe UI Semibold", 12)).pack(anchor="w", padx=16, pady=(14, 2))
-        tk.Label(fenetre, text="La pastille apparaît brièvement en bas de l'écran quand un "
-                               "contrôle mappé agit : picto, nom, et pourcentage animé.",
-                 bg=PANEL, fg=MUTED, font=("Segoe UI", 8), wraplength=420,
-                 justify="left").pack(anchor="w", padx=16)
+        note = tk.Label(parent, text="La pastille apparaît brièvement en bas de l'écran quand un "
+                                      "contrôle mappé agit : picto, nom, et pourcentage animé.",
+                        bg=PANEL, fg=MUTED, font=("Segoe UI", 8), justify="left")
+        note.pack(anchor="w", padx=16)
+        interface.texte_fluide(note, marge=32)
 
         var_actif = tk.BooleanVar(value=bool(cfg.get("actif", True)))
-        ttk.Checkbutton(fenetre, text="Afficher les pastilles",
-                        variable=var_actif).pack(anchor="w", padx=16, pady=(8, 4))
+        ttk.Checkbutton(parent, text="Afficher les pastilles",
+                        variable=var_actif).pack(fill="x", padx=16, pady=(8, 4))
 
-        tk.Label(fenetre, text="Thème", bg=PANEL, fg=TEXT,
+        tk.Label(parent, text="Thème", bg=PANEL, fg=TEXT,
                  font=("Segoe UI Semibold", 9)).pack(anchor="w", padx=16, pady=(6, 0))
         var_theme = tk.StringVar(value=cfg.get("theme", "Nuit") if cfg.get("theme") in themes
                                  else (themes[0] if themes else "Nuit"))
-        rangee_theme = tk.Frame(fenetre, bg=PANEL)
-        rangee_theme.pack(anchor="w", padx=16, pady=(2, 0))
+        rangee_theme = tk.Frame(parent, bg=PANEL)
+        rangee_theme.pack(fill="x", padx=16, pady=(2, 0))
+        ajouter_theme = _rangee_repliable(rangee_theme)
         apercu = tk.Frame(rangee_theme, bg=PANEL)
 
         def maj_apercu(_e=None):
@@ -1725,22 +1849,23 @@ class VoletMidi:
             exemple.pack(side="left", padx=(10, 0), ipadx=6, ipady=4)
 
         combo_theme = ttk.Combobox(rangee_theme, textvariable=var_theme,
-                                   state="readonly", values=themes, width=14)
-        combo_theme.pack(side="left")
+                                   state="readonly", values=themes, width=12)
         combo_theme.bind("<<ComboboxSelected>>", maj_apercu)
-        apercu.pack(side="left", padx=(10, 0))
+        ajouter_theme(combo_theme)
+        ajouter_theme(apercu)
         maj_apercu()
 
-        tk.Label(fenetre, text="Taille", bg=PANEL, fg=TEXT,
+        tk.Label(parent, text="Taille", bg=PANEL, fg=TEXT,
                  font=("Segoe UI Semibold", 9)).pack(anchor="w", padx=16, pady=(10, 0))
-        rangee_echelle = tk.Frame(fenetre, bg=PANEL)
-        rangee_echelle.pack(anchor="w", padx=16, pady=(2, 0))
+        rangee_echelle = tk.Frame(parent, bg=PANEL)
+        rangee_echelle.pack(fill="x", padx=16, pady=(2, 0))
+        ajouter_echelle = _rangee_repliable(rangee_echelle)
         var_echelle = tk.DoubleVar(value=float(cfg.get("echelle", 1.0)))
         etiquette_echelle = tk.Label(rangee_echelle, text="%d %%" % round(var_echelle.get() * 100),
                                      bg=PANEL, fg=TEXT, font=("Segoe UI", 9), width=6)
-        curseur = ttk.Scale(rangee_echelle, from_=0.5, to=2.0, variable=var_echelle, length=220)
-        curseur.pack(side="left")
-        etiquette_echelle.pack(side="left", padx=(10, 0))
+        curseur = ttk.Scale(rangee_echelle, from_=0.5, to=2.0, variable=var_echelle, length=160)
+        ajouter_echelle(curseur)
+        ajouter_echelle(etiquette_echelle)
 
         def maj_etiquette(_e=None):
             etiquette_echelle.config(text="%d %%" % round(var_echelle.get() * 100))
@@ -1759,10 +1884,11 @@ class VoletMidi:
             self.statut.config(text="Pastilles enregistrées — appliqué en ~1 s, sans redémarrage.", fg=TEAL)
             fenetre.destroy()
 
-        boutons = tk.Frame(fenetre, bg=PANEL)
-        boutons.pack(anchor="w", padx=16, pady=(14, 16))
-        PillButton(boutons, "Tester", midi_nexus.surcouche_tester, "quiet").pack(side="left", padx=(0, 8))
-        PillButton(boutons, "Enregistrer", enregistrer, "vert").pack(side="left")
+        boutons = tk.Frame(parent, bg=PANEL)
+        boutons.pack(fill="x", padx=16, pady=(14, 16))
+        ajouter_bouton = _rangee_repliable(boutons)
+        ajouter_bouton(PillButton(boutons, "Tester", midi_nexus.surcouche_tester, "quiet"))
+        ajouter_bouton(PillButton(boutons, "Enregistrer", enregistrer, "vert"))
 
     def _ouvrir_guide(self):
         """Ouvre la notice d'utilisation (GUIDE-VOLET-MIDI) dans le navigateur."""
@@ -2339,14 +2465,16 @@ class VoletMidi:
         # sur un petit écran ou lorsque deux volets MIDI sont côte à côte.
         largeur = max(240, min(760, self.root.winfo_screenwidth() - 48))
         hauteur = max(200, min(600, self.root.winfo_screenheight() - 120))
-        fenetre.geometry(f"{largeur}x{hauteur}")
-        fenetre.minsize(240, 200)
+        self.partage.geometry_volets(
+            fenetre, f"liste:{titre}", largeur, hauteur, minsize=(240, 200))
         consigne = ("Sélectionne un ou plusieurs éléments (clic = coche/décoche), puis Valider :"
                     if multiple else
                     "Double-clic sur l'élément à assigner :")
-        tk.Label(fenetre, text=consigne,
-                 bg=PANEL, fg=TEXT, font=("Segoe UI", 9)).pack(anchor="w", padx=12, pady=(10, 4))
-        liste = tk.Listbox(fenetre, width=40, height=min(20, max(6, len(items))),
+        etiquette_consigne = tk.Label(fenetre, text=consigne,
+                                      bg=PANEL, fg=TEXT, font=("Segoe UI", 9), justify="left")
+        etiquette_consigne.pack(fill="x", padx=12, pady=(10, 4))
+        interface.texte_fluide(etiquette_consigne, marge=24)
+        liste = tk.Listbox(fenetre, width=20, height=min(20, max(6, len(items))),
                            activestyle="dotbox", font=("Segoe UI", 9),
                            selectmode="multiple" if multiple else "browse",
                            exportselection=False)
@@ -2377,9 +2505,9 @@ class VoletMidi:
         if multiple:
             boutons = tk.Frame(fenetre, bg=PANEL)
             boutons.pack(fill="x", padx=12, pady=(0, 10))
-            PillButton(boutons, "Valider", valider, "vert").pack(side="left")
-            PillButton(boutons, "Annuler",
-                       fenetre.destroy, "quiet").pack(side="left", padx=(8, 0))
+            ajouter_bouton = _rangee_repliable(boutons)
+            ajouter_bouton(PillButton(boutons, "Valider", valider, "vert"))
+            ajouter_bouton(PillButton(boutons, "Annuler", fenetre.destroy, "quiet"))
         liste.bind("<Double-Button-1>", valider)
         liste.bind("<Return>", valider)
 
@@ -2602,17 +2730,32 @@ class VoletMidi:
         fenetre.title(f"Couleur de {self.controle_actif}")
         fenetre.configure(bg=PANEL)
         fenetre.transient(self.root)
-        fenetre.resizable(False, False)
-        tk.Label(fenetre, text="Couleur du matériel (pads RVB) :", bg=PANEL, fg=TEXT,
-                 font=("Segoe UI Semibold", 9)).pack(anchor="w", padx=14, pady=(12, 4))
-        grille = tk.Frame(fenetre, bg=PANEL)
-        grille.pack(padx=14)
-        for indice, couleur in enumerate(PALETTE_MATERIEL):
-            ligne, colonne = divmod(indice, 6)
+        self.partage.geometry_volets(
+            fenetre, f"couleur:{self.identifiant}:{self.controle_actif}",
+            420, 360, minsize=(300, 240))
+        parent = interface.volet_defilant(fenetre, fond=PANEL)
+        tk.Label(parent, text="Couleur du matériel (pads RVB) :", bg=PANEL, fg=TEXT,
+                 font=("Segoe UI Semibold", 9)).pack(fill="x", padx=14, pady=(12, 4))
+        grille = tk.Frame(parent, bg=PANEL)
+        grille.pack(fill="x", padx=14)
+        boutons_couleurs = []
+        for couleur in PALETTE_MATERIEL:
             bouton = tk.Button(grille, bg=couleur, width=4, relief="groove", bd=1,
                                cursor="hand2", activebackground=couleur,
                                command=lambda c=couleur: (self._appliquer_couleur(c), fenetre.destroy()))
-            bouton.grid(row=ligne, column=colonne, padx=3, pady=3)
+            boutons_couleurs.append(bouton)
+
+        def adapter_grille(_event=None):
+            largeur = grille.winfo_width()
+            colonnes = 6 if largeur >= 420 else (4 if largeur >= 300 else 3)
+            for indice, bouton in enumerate(boutons_couleurs):
+                bouton.grid(row=indice // colonnes, column=indice % colonnes,
+                            sticky="we", padx=3, pady=3)
+            for colonne in range(6):
+                grille.columnconfigure(colonne, weight=1 if colonne < colonnes else 0)
+
+        grille.bind("<Configure>", adapter_grille)
+        adapter_grille()
 
         def personnalisee():
             from tkinter import colorchooser
@@ -2623,10 +2766,11 @@ class VoletMidi:
                 self._appliquer_couleur(choix[1])
             fenetre.destroy()
 
-        ligne_boutons = tk.Frame(fenetre, bg=PANEL)
-        ligne_boutons.pack(anchor="w", padx=14, pady=(6, 12))
-        PillButton(ligne_boutons, "Personnalisée...", personnalisee, "quiet", height=30).pack(side="left")
-        PillButton(ligne_boutons, "Annuler", fenetre.destroy, "quiet", height=30).pack(side="left", padx=(8, 0))
+        ligne_boutons = tk.Frame(parent, bg=PANEL)
+        ligne_boutons.pack(fill="x", padx=14, pady=(6, 12))
+        ajouter_bouton = _rangee_repliable(ligne_boutons)
+        ajouter_bouton(PillButton(ligne_boutons, "Personnalisée...", personnalisee, "quiet", height=30))
+        ajouter_bouton(PillButton(ligne_boutons, "Annuler", fenetre.destroy, "quiet", height=30))
 
     def _appliquer_couleur(self, couleur: str):
         self._dict_couleurs()[self.controle_actif] = couleur
@@ -2856,8 +3000,29 @@ def _placer_volets(root, partage):
         # Largeur maximale : la photo remplit toute la hauteur disponible
         # (les paramètres sont dans la fenêtre séparée, le volet reste
         # dominé par le contrôleur, comme voulu).
-        plafond = max(520, (dispo_h - chrome - h_hors - 50) * ratio)
+        plafond = max(240, (dispo_h - chrome - h_hors - 50) * ratio)
         mesures.append([fen, ratio, h_hors, plafond, 0, chrome])
+
+    # Sur un écran vertical, deux contrôleurs côte à côte deviendraient trop
+    # étroits. On les empile alors, en réduisant leur largeur si la hauteur
+    # disponible le demande.
+    somme_ratios = sum(m[1] for m in mesures) or 1.0
+    plus_petite_largeur = min(dispo_w * m[1] / somme_ratios for m in mesures)
+    if n > 1 and plus_petite_largeur < 240:
+        largeur_verticale = max(240, min(860, ecran_w - 20))
+        hauteur_photo_totale = sum(largeur_verticale / m[1] for m in mesures)
+        chrome_total = sum(m[5] for m in mesures)
+        hauteur_disponible = max(120, dispo_h - (n - 1) * ecart - chrome_total)
+        if hauteur_photo_totale > hauteur_disponible:
+            facteur = hauteur_disponible / hauteur_photo_totale
+            largeur_verticale = max(240, int(largeur_verticale * facteur))
+        y = 10
+        for m in mesures:
+            fen, ratio, _h_hors, _plafond, _largeur, chrome = m
+            hauteur = int(min(dispo_h, largeur_verticale / ratio + chrome))
+            fen.fenetre.geometry("%dx%d+10+%d" % (largeur_verticale, hauteur, y))
+            y += hauteur + ecart
+        return
 
     # Répartition au prorata des ratios, bornée par le plafond de chacun ;
     # le surplus non consommé est redistribué (2 passes suffisent).
@@ -2885,7 +3050,7 @@ def _placer_volets(root, partage):
         root.update_idletasks()
         for m in mesures:
             m[2] = m[0].hauteur_hors_photo()
-            m[3] = max(520, (dispo_h - m[5] - m[2] - 50) * m[1])
+            m[3] = max(240, (dispo_h - m[5] - m[2] - 50) * m[1])
             if m[4] > m[3]:
                 surplus = m[4] - m[3]
                 m[4] = m[3]
@@ -2898,7 +3063,7 @@ def _placer_volets(root, partage):
     x = 10
     for m in mesures:
         fen, ratio, h_hors, _plafond, largeur, chrome = m
-        largeur = int(max(520, largeur))
+        largeur = int(max(240, largeur))
         # La fenêtre = la photo (largeur / ratio) + barre de titre, sans
         # marge : la photo touche le bord bas de la fenêtre.
         hauteur = int(min(dispo_h, largeur / ratio + chrome))
@@ -2937,7 +3102,8 @@ def main():
             continue
         fen._geo_restaure = True
         try:
-            fen.fenetre.geometry(geo)
+            fen.fenetre.geometry(partage.geometrie_adaptee(
+                fen.fenetre, geo, (240, 120)))
         except Exception:
             fen._geo_restaure = False
             continue
