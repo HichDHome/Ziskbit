@@ -36,6 +36,8 @@ import urllib.request
 from datetime import datetime, timedelta
 from pathlib import Path
 
+import nfc_contexte
+
 try:
     import winreg
 except ImportError:
@@ -814,7 +816,8 @@ def _decouper_nom(nom: str, max_car: int = 24):
     return [nom[:max_car - 1] + "…"]
 
 
-def _finaliser_couverture(toile, nom_action: str, type_action: str, accent):
+def _finaliser_couverture(toile, nom_action: str, type_action: str, accent,
+                          categorie: str | None = None):
     """Ajoute la marque, le type et le nom commun à toutes les couvertures."""
     from PIL import Image, ImageDraw
     calque = Image.new("RGBA", toile.size, (0, 0, 0, 0))
@@ -825,7 +828,10 @@ def _finaliser_couverture(toile, nom_action: str, type_action: str, accent):
     dessin.text((60, 49), "ZISKBIT", font=_police(20), fill=(255, 255, 255, 220))
     libelles = {"steam": "JEU STEAM", "xbox": "XBOX / STORE",
                 "url": "LIEN WEB", "script": "PROGRAMME", "exe": "PROGRAMME"}
-    libelle = libelles.get(type_action, "ACTION")
+    libelles_contexte = {"cours": "COURS", "photos": "PHOTOS",
+                         "lumiere": "LUMIÈRE", "ecrans": "ÉCRANS",
+                         "musique": "MUSIQUE", "plex": "PLEX"}
+    libelle = libelles_contexte.get(categorie) or libelles.get(type_action, "ACTION")
     police_type = _police(20)
     boite = dessin.textbbox((0, 0), libelle, font=police_type)
     dessin.text((558 - (boite[2] - boite[0]), 49), libelle,
@@ -841,6 +847,67 @@ def _finaliser_couverture(toile, nom_action: str, type_action: str, accent):
         y += 52
     dessin.line((250, 840, 350, 840), fill=tuple(accent) + (180,), width=3)
     return Image.alpha_composite(toile, calque).convert("RGB")
+
+
+def _dessiner_symbole(dessin, categorie: str, cx: float, cy: float,
+                      taille: float, couleur) -> bool:
+    """Dessine un picto vectoriel pour les catégories contextuelles."""
+    if categorie not in nfc_contexte.CATEGORIES_SPECIFIQUES:
+        return False
+    t = taille
+    epaisseur = max(3, int(t * .035))
+    if categorie == "cours":
+        points = [(cx - t * .48, cy - t * .08), (cx, cy - t * .36),
+                  (cx + t * .48, cy - t * .08), (cx, cy + t * .20)]
+        dessin.line(points + [points[0]], fill=couleur, width=epaisseur, joint="curve")
+        dessin.line((cx - t * .25, cy + t * .05, cx - t * .25, cy + t * .30,
+                     cx + t * .25, cy + t * .30, cx + t * .25, cy + t * .05),
+                    fill=couleur, width=epaisseur)
+        dessin.line((cx + t * .48, cy - t * .08, cx + t * .48, cy + t * .25),
+                    fill=couleur, width=epaisseur)
+    elif categorie == "photos":
+        dessin.rounded_rectangle((cx - t * .46, cy - t * .28, cx + t * .46, cy + t * .32),
+                                 radius=t * .08, outline=couleur, width=epaisseur)
+        dessin.ellipse((cx - t * .22, cy - t * .16, cx + t * .22, cy + t * .28),
+                       outline=couleur, width=epaisseur)
+        dessin.rounded_rectangle((cx - t * .20, cy - t * .40, cx + t * .10, cy - t * .28),
+                                 radius=t * .03, outline=couleur, width=epaisseur)
+        dessin.ellipse((cx + t * .28, cy - t * .18, cx + t * .36, cy - t * .10),
+                       fill=couleur)
+    elif categorie == "lumiere":
+        dessin.ellipse((cx - t * .28, cy - t * .42, cx + t * .28, cy + t * .14),
+                       outline=couleur, width=epaisseur)
+        dessin.line((cx - t * .14, cy + t * .14, cx - t * .14, cy + t * .32,
+                     cx + t * .14, cy + t * .32, cx + t * .14, cy + t * .14),
+                    fill=couleur, width=epaisseur)
+        dessin.line((cx - t * .12, cy + t * .40, cx + t * .12, cy + t * .40),
+                    fill=couleur, width=epaisseur)
+        for x1, y1, x2, y2 in ((-.42, -.42, -.55, -.55), (.42, -.42, .55, -.55),
+                               (-.48, 0, -.62, 0), (.48, 0, .62, 0)):
+            dessin.line((cx + x1 * t, cy + y1 * t, cx + x2 * t, cy + y2 * t),
+                        fill=couleur, width=epaisseur)
+    elif categorie == "ecrans":
+        dessin.rounded_rectangle((cx - t * .46, cy - t * .34, cx + t * .46, cy + t * .20),
+                                 radius=t * .04, outline=couleur, width=epaisseur)
+        dessin.line((cx, cy + t * .20, cx, cy + t * .38), fill=couleur, width=epaisseur)
+        dessin.line((cx - t * .22, cy + t * .38, cx + t * .22, cy + t * .38),
+                    fill=couleur, width=epaisseur)
+    elif categorie == "musique":
+        dessin.ellipse((cx - t * .38, cy + t * .12, cx - t * .10, cy + t * .36),
+                       outline=couleur, width=epaisseur)
+        dessin.ellipse((cx + t * .10, cy + t * .02, cx + t * .38, cy + t * .26),
+                       outline=couleur, width=epaisseur)
+        dessin.line((cx - t * .10, cy + t * .24, cx - t * .10, cy - t * .30,
+                     cx + t * .38, cy - t * .40, cx + t * .38, cy + t * .14),
+                    fill=couleur, width=epaisseur)
+        dessin.line((cx - t * .10, cy - t * .12, cx + t * .38, cy - t * .22),
+                    fill=couleur, width=epaisseur)
+    elif categorie == "plex":
+        dessin.rounded_rectangle((cx - t * .46, cy - t * .34, cx + t * .46, cy + t * .34),
+                                 radius=t * .10, outline=couleur, width=epaisseur)
+        dessin.polygon([(cx - t * .12, cy - t * .20), (cx + t * .26, cy),
+                        (cx - t * .12, cy + t * .20)], fill=couleur)
+    return True
 
 
 def _composer_picto(donnees: bytes, nom_action: str = "",
@@ -967,50 +1034,55 @@ def _image_trop_sombre(donnees: bytes) -> bool:
         return False
 
 
-def _couverture_lettre(nom_action: str, type_action: str = "programme") -> bytes:
-    """Couverture 600x900 : ambient, monogramme et tuile en verre.
+def _couverture_lettre(nom_action: str, type_action: str = "programme",
+                       categorie: str | None = None) -> bytes:
+    """Couverture 600x900 : ambient, picto contextuel ou monogramme.
 
-    Le même nom donne toujours le même visuel. Pour les noms composés,
-    les initiales des deux premiers mots forment un monogramme lisible.
+    Le même nom donne toujours le même visuel. Les catégories détectées
+    ont un pictogramme dessiné ; les autres gardent un monogramme.
     """
     from PIL import Image, ImageDraw, ImageFilter
     nom = str(nom_action or "").strip().replace("-", " ").replace("_", " ")
+    categorie = categorie or nfc_contexte.categorie_action(nom, {"type": type_action})
     cle = (nom or "?").lower().encode("utf-8")
     accent, accent_secondaire = _PALETTE_COUVERTURES[
         int(hashlib.sha256(cle).hexdigest(), 16) % len(_PALETTE_COUVERTURES)]
     toile = _fond_couverture(accent, accent_secondaire)
-    mots = [mot for mot in nom.split() if mot]
-    if len(mots) >= 2:
-        monogramme = (mots[0][0] + mots[1][0]).upper()
-    else:
-        monogramme = (nom[:1] or "?").upper()
-    taille = 250 if len(monogramme) > 1 else 280
-    police = _police(taille)
-    dessin_temp = ImageDraw.Draw(Image.new("RGBA", (1, 1)))
-    while True:
-        boite = dessin_temp.textbbox((0, 0), monogramme, font=police)
-        if (boite[2] - boite[0] <= 280 and boite[3] - boite[1] <= 300) or taille <= 140:
-            break
-        taille -= 10
+    if categorie not in nfc_contexte.CATEGORIES_SPECIFIQUES:
+        mots = [mot for mot in nom.split() if mot]
+        if len(mots) >= 2:
+            monogramme = (mots[0][0] + mots[1][0]).upper()
+        else:
+            monogramme = (nom[:1] or "?").upper()
+        taille = 250 if len(monogramme) > 1 else 280
         police = _police(taille)
-    x = 300 - (boite[2] - boite[0]) / 2 - boite[0]
-    y = 375 - (boite[3] - boite[1]) / 2 - boite[1]
-    # Halo du monogramme, puis tuile translucide et lettrage net.
-    lueur = Image.new("RGBA", toile.size, (0, 0, 0, 0))
-    ImageDraw.Draw(lueur).text((x, y), monogramme, font=police,
-                               fill=tuple(accent) + (150,))
-    lueur = lueur.filter(ImageFilter.GaussianBlur(18))
-    toile = Image.alpha_composite(toile, lueur)
+        dessin_temp = ImageDraw.Draw(Image.new("RGBA", (1, 1)))
+        while True:
+            boite = dessin_temp.textbbox((0, 0), monogramme, font=police)
+            if (boite[2] - boite[0] <= 280 and boite[3] - boite[1] <= 300) or taille <= 140:
+                break
+            taille -= 10
+            police = _police(taille)
+        x = 300 - (boite[2] - boite[0]) / 2 - boite[0]
+        y = 375 - (boite[3] - boite[1]) / 2 - boite[1]
+        # Halo du monogramme, puis tuile translucide et lettrage net.
+        lueur = Image.new("RGBA", toile.size, (0, 0, 0, 0))
+        ImageDraw.Draw(lueur).text((x, y), monogramme, font=police,
+                                   fill=tuple(accent) + (150,))
+        lueur = lueur.filter(ImageFilter.GaussianBlur(18))
+        toile = Image.alpha_composite(toile, lueur)
     calque = Image.new("RGBA", toile.size, (0, 0, 0, 0))
     dessin = ImageDraw.Draw(calque)
     dessin.rounded_rectangle((142, 202, 458, 548), radius=42,
                              fill=(255, 255, 255, 28),
                              outline=(255, 255, 255, 70), width=2)
     dessin.line((176, 203, 424, 203), fill=(255, 255, 255, 95), width=1)
-    dessin.text((x + 3, y + 4), monogramme, font=police, fill=(0, 0, 0, 55))
-    dessin.text((x, y), monogramme, font=police, fill=(255, 255, 255, 255))
+    if not _dessiner_symbole(dessin, categorie, 300, 375, 220,
+                             (255, 255, 255, 245)):
+        dessin.text((x + 3, y + 4), monogramme, font=police, fill=(0, 0, 0, 55))
+        dessin.text((x, y), monogramme, font=police, fill=(255, 255, 255, 255))
     toile = Image.alpha_composite(toile, calque)
-    toile = _finaliser_couverture(toile, nom, type_action, accent)
+    toile = _finaliser_couverture(toile, nom, type_action, accent, categorie)
     sortie = io.BytesIO()
     toile.save(sortie, "PNG")
     return sortie.getvalue()
@@ -1018,11 +1090,7 @@ def _couverture_lettre(nom_action: str, type_action: str = "programme") -> bytes
 
 def _titre_action(nom_action: str, action: dict | None = None) -> str:
     """Nom lisible pour une couverture, sans changer l'identifiant technique."""
-    if isinstance(action, dict):
-        nom_complet = str(action.get("name") or "").strip()
-        if nom_complet:
-            return " ".join(nom_complet.split())
-    return " ".join(str(nom_action or "").replace("-", " ").replace("_", " ").split())
+    return nfc_contexte.titre_action(nom_action, action)
 
 
 def jaquette_action(nom_action: str, action: dict, timeout: int = 8) -> Path | None:
@@ -1038,6 +1106,7 @@ def jaquette_action(nom_action: str, action: dict, timeout: int = 8) -> Path | N
     """
     type_action = str((action or {}).get("type", "script")).lower()
     titre = _titre_action(nom_action, action)
+    categorie = nfc_contexte.categorie_action(nom_action, action)
     titre_recherche = titre.replace("-", " ").replace("_", " ")
     if type_action == "steam":
         chemin = telecharger_jaquette(
@@ -1064,23 +1133,30 @@ def jaquette_action(nom_action: str, action: dict, timeout: int = 8) -> Path | N
             if donnees and not _image_trop_sombre(donnees):
                 picto = _composer_picto(donnees, titre, "url")
             if picto is None:
-                picto = _couverture_lettre(titre, "url")
+                picto = _couverture_lettre(titre, "url", categorie)
             return enregistrer_jaquette(nom_action, picto)
     else:
-        chemin_exe = _premier_exe(action.get("run") if isinstance(action, dict) else None)
         picto = None
-        if chemin_exe and not _exe_generique(chemin_exe):
-            icone = _icone_exe(chemin_exe, taille=256)
-            if icone and not _image_trop_sombre(icone):
-                picto = _composer_picto(icone, titre, type_action)
+        if categorie in nfc_contexte.CATEGORIES_SPECIFIQUES:
+            # Le contexte est plus parlant qu'une icône d'interpréteur
+            # ou qu'une icône de navigateur générique.
+            picto = _couverture_lettre(titre, type_action, categorie)
+        else:
+            chemin_exe = _premier_exe(
+                action.get("run") if isinstance(action, dict) else None)
+            if chemin_exe and not _exe_generique(chemin_exe):
+                icone = _icone_exe(chemin_exe, taille=256)
+                if icone and not _image_trop_sombre(icone):
+                    picto = _composer_picto(icone, titre, type_action)
         if picto is None:
             # Script lancant un interpreteur, exe sans icone ou echec
             # d'extraction : couverture generee.
-            picto = _couverture_lettre(titre, type_action)
+            picto = _couverture_lettre(titre, type_action, categorie)
         return enregistrer_jaquette(nom_action, picto)
     # Jeu ou lien Playnite introuvable : mieux vaut une couverture
     # generee qu'une page du telephone sans image.
-    return enregistrer_jaquette(nom_action, _couverture_lettre(titre, type_action))
+    return enregistrer_jaquette(
+        nom_action, _couverture_lettre(titre, type_action, categorie))
 
 
 if __name__ == "__main__":

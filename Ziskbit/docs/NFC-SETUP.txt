@@ -190,7 +190,10 @@ montre l'image de l'action EN GRAND (184x276 pixels) et un bouton
     - Supprimer la jaquette.
 Les titres affiches sont lisibles et sans tirets (ex. "counter strike 2") ;
 les identifiants techniques avec tirets restent utilises dans les URLs,
-dossiers et tags NFC.
+dossiers et tags NFC. Le contexte de l'action (nom, script, URL) permet
+de reconnaitre Cours, Photos, Lumiere, Ecrans, Musique et Plex : leurs
+couvertures generees ont un pictogramme vectoriel et un libelle propres,
+au lieu d'une initiale generic.
 Si l'icone d'un programme sort vide ou toute noire (vieilles icones
 sans canal alpha), elle est reconstruite depuis le masque monochrome
 de l'icone : le picto reste lisible. Pour regenerer les pictos des
