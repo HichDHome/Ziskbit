@@ -6,15 +6,17 @@ import ctypes
 import ipaddress
 import math
 import queue
+import re
 import threading
 import time
 import tkinter as tk
 from pathlib import Path
-from tkinter import messagebox, ttk
+from tkinter import messagebox, simpledialog, ttk
 from concurrent.futures import ThreadPoolExecutor
 
 import button_actions
 import erreurs
+import gateway_status
 import geometrie_volets
 import interface
 import lampe as core
@@ -33,22 +35,268 @@ FADE_STEPS = 10
 FADE_FLOOR = 10
 
 
+def _preparer_volet(fenetre, cle, largeur, hauteur, minimum=(340, 240),
+                    identifiant="Ziskbit.Lighting"):
+    """Prépare une fenêtre redimensionnable, adaptative et mémorisée.
+
+    La géométrie enregistrée est restaurée, puis bornée à l'écran courant :
+    une ancienne fenêtre large ne peut donc pas déborder sur un petit écran.
+    """
+    if not fenetre.title().startswith("Ziskbit"):
+        fenetre.title("Ziskbit · " + fenetre.title())
+    ui_commun._iconer(fenetre, "ziskbit-lightbulb.ico", identifiant)
+    try:
+        max_largeur = max(320, fenetre.winfo_screenwidth() - 32)
+        max_hauteur = max(240, fenetre.winfo_screenheight() - 80)
+    except Exception:
+        max_largeur, max_hauteur = 1920, 1080
+    min_largeur = max(240, min(minimum[0], max_largeur))
+    min_hauteur = max(180, min(minimum[1], max_hauteur))
+    largeur = max(min_largeur, min(largeur, max_largeur))
+    hauteur = max(min_hauteur, min(hauteur, max_hauteur))
+    fenetre.geometry("{}x{}".format(largeur, hauteur))
+    fenetre.minsize(min_largeur, min_hauteur)
+    restaure = geometrie_volets.restaurer(fenetre, cle)
+    if restaure:
+        # Borner immédiatement une ancienne géométrie trop grande, avant le
+        # premier mappage de la fenêtre sur le nouvel écran.
+        sauvegarde = geometrie_volets.lire().get(cle, "")
+        correspondance = re.match(r"^(\d+)x(\d+)", str(sauvegarde))
+        if correspondance:
+            ancienne_largeur, ancienne_hauteur = map(int, correspondance.groups())
+            if ancienne_largeur > max_largeur or ancienne_hauteur > max_hauteur:
+                fenetre.geometry("{}x{}".format(
+                    min(ancienne_largeur, max_largeur),
+                    min(ancienne_hauteur, max_hauteur)))
+
+    def contraindre_ecran(_event=None):
+        if not fenetre.winfo_exists():
+            return
+        try:
+            correspondance = re.match(r"^(\d+)x(\d+)", fenetre.winfo_geometry())
+            if not correspondance:
+                return
+            courant_largeur, courant_hauteur = map(int, correspondance.groups())
+            if courant_largeur > max_largeur or courant_hauteur > max_hauteur:
+                fenetre.geometry("{}x{}".format(
+                    min(courant_largeur, max_largeur),
+                    min(courant_hauteur, max_hauteur)))
+        except Exception:
+            pass
+
+    fenetre.after_idle(contraindre_ecran)
+    fenetre.after(80, contraindre_ecran)
+    geometrie_volets.brancher_fermeture(fenetre, cle)
+
+    def sauvegarder_fermeture(event):
+        if event.widget is fenetre:
+            geometrie_volets.sauvegarder(fenetre, cle)
+
+    fenetre.bind("<Destroy>", sauvegarder_fermeture, add="+")
+
+
+def _rangee_fluide(frame, espace=8, dessous=4):
+    """Replie les enfants d'une rangée sans perdre leurs callbacks.
+
+    Les widgets sont d'abord retirés du gestionnaire pack, puis placés en
+    grille. Les entries et choix déjà extensibles conservent leur étirement.
+    Les enfants ajoutés plus tard (listes reconstruites) sont pris en charge
+    automatiquement au prochain redimensionnement.
+    """
+    widgets = []
+    extensibles = {}
+
+    def relayer(_event=None):
+        if not frame.winfo_exists():
+            return
+        for enfant in frame.winfo_children():
+            if enfant not in widgets:
+                widgets.append(enfant)
+                info = enfant.pack_info() if enfant.winfo_manager() == "pack" else enfant.grid_info()
+                extensibles[enfant] = bool(
+                    info.get("expand") and info.get("fill") in ("x", "both"))
+                enfant.pack_forget()
+                enfant.grid_forget()
+        widgets[:] = [enfant for enfant in widgets if enfant.winfo_exists()]
+        largeur = frame.winfo_width()
+        if largeur < 40:
+            return
+        ligne = colonne = curseur = 0
+        hauteurs = {}
+        places = []
+        for enfant in widgets:
+            if isinstance(enfant, tk.Label) and enfant.winfo_reqwidth() > largeur:
+                try:
+                    enfant.configure(wraplength=max(80, largeur - 4))
+                except Exception:
+                    pass
+            largeur_choix = enfant.winfo_reqwidth()
+            if curseur and curseur + largeur_choix - espace > largeur:
+                ligne += 1
+                colonne = 0
+                curseur = 0
+            etirer = extensibles.get(enfant, False)
+            enfant.grid(row=ligne, column=colonne,
+                        sticky="ew" if etirer else "w",
+                        padx=(0, espace), pady=(0, dessous))
+            if etirer:
+                frame.grid_columnconfigure(colonne, weight=1)
+            hauteurs[ligne] = max(hauteurs.get(ligne, 0),
+                                  enfant.winfo_reqheight() + dessous)
+            places.append((enfant, ligne, colonne))
+            curseur += largeur_choix + espace
+            colonne += 1
+        for indice in range(max((col for _w, _l, col in places), default=-1) + 1):
+            if not any(col == indice and extensibles.get(w) for w, _l, col in places):
+                frame.grid_columnconfigure(indice, weight=0)
+        frame.configure(height=max(1, sum(hauteurs.values())))
+
+    if frame.winfo_manager() == "grid":
+        frame.grid_propagate(False)
+    else:
+        frame.pack_propagate(False)
+    frame.bind("<Configure>", relayer, add="+")
+    frame.after_idle(relayer)
+    return relayer
+
+
+def _grille_responsive(frame, seuil=420):
+    """Passe un formulaire label/champ en une colonne sur petit écran."""
+    originales = {
+        enfant: dict(enfant.grid_info())
+        for enfant in frame.winfo_children() if enfant.winfo_manager() == "grid"
+    }
+    etat = {"compact": None}
+
+    def adapter(_event=None):
+        if not frame.winfo_exists() or not originales:
+            return
+        largeur = frame.winfo_width()
+        if largeur < 40:
+            return
+        compact = largeur < seuil
+        if etat["compact"] == compact:
+            return
+        etat["compact"] = compact
+        for enfant in originales:
+            enfant.grid_forget()
+        if not compact:
+            for enfant, info in originales.items():
+                enfant.grid(**info)
+            frame.columnconfigure(0, weight=0)
+            frame.columnconfigure(1, weight=1)
+            return
+        rangee = 0
+        lignes = sorted({info.get("row", 0) for info in originales.values()})
+        for ancienne_rangee in lignes:
+            enfants = sorted(
+                (enfant for enfant, info in originales.items()
+                 if info.get("row", 0) == ancienne_rangee),
+                key=lambda enfant: originales[enfant].get("column", 0))
+            if (len(enfants) == 2 and
+                    enfants[0].winfo_class() in ("Label", "TLabel")):
+                libelle, champ = enfants
+                libelle.grid(row=rangee, column=0, columnspan=2,
+                             sticky="ew", pady=(4, 0))
+                champ.grid(row=rangee + 1, column=0, columnspan=2,
+                           sticky="ew", padx=0, pady=(0, 4))
+                rangee += 2
+            else:
+                for enfant in enfants:
+                    enfant.grid(row=rangee, column=0, columnspan=2,
+                                sticky="ew", pady=3)
+                    rangee += 1
+        frame.columnconfigure(0, weight=1)
+        frame.columnconfigure(1, weight=0)
+        for enfant in originales:
+            if enfant.winfo_class() in ("Label", "TLabel"):
+                try:
+                    enfant.configure(wraplength=max(80, largeur - 8))
+                except Exception:
+                    pass
+
+    frame.bind("<Configure>", adapter, add="+")
+    frame.after_idle(adapter)
+    return adapter
+
+
+def normaliser_etages(config):
+    """Normalise les étages sans modifier la configuration jusqu'à sauvegarde.
+
+    Les anciennes configurations n'ont que ``rooms`` : elles sont placées dans
+    un groupe « Sans étage » pour ne perdre aucune attribution existante.
+    """
+    rooms = sorted({"Salon"} | {str(room).strip() for room in (config.get("rooms") or []) if str(room).strip()})
+    result = []
+    raw = config.get("etages")
+    if isinstance(raw, list):
+        for entry in raw:
+            if isinstance(entry, str):
+                nom, pieces = entry.strip(), []
+            elif isinstance(entry, dict):
+                nom = str(entry.get("nom") or entry.get("name") or "").strip()
+                pieces = entry.get("pieces") or []
+            else:
+                continue
+            if not nom:
+                continue
+            clean_pieces = []
+            for piece in pieces:
+                piece = str(piece).strip()
+                if piece and piece not in clean_pieces:
+                    clean_pieces.append(piece)
+            existing = next((floor for floor in result if floor["nom"].casefold() == nom.casefold()), None)
+            if existing is not None:
+                for piece in clean_pieces:
+                    if piece not in existing["pieces"]:
+                        existing["pieces"].append(piece)
+            else:
+                result.append({"nom": nom, "pieces": clean_pieces})
+    seen_pieces = set()
+    for floor in result:
+        unique_pieces = []
+        for piece in floor["pieces"]:
+            if piece not in seen_pieces:
+                seen_pieces.add(piece)
+                unique_pieces.append(piece)
+            if piece not in rooms:
+                rooms.append(piece)
+        floor["pieces"] = unique_pieces
+    assigned = {piece for floor in result for piece in floor["pieces"]}
+    missing = [room for room in rooms if room not in assigned]
+    if missing:
+        target = next((floor for floor in result if floor["nom"].casefold() == "sans étage"), None)
+        if target is None:
+            target = {"nom": "Sans étage", "pieces": []}
+            result.append(target)
+        for room in missing:
+            if room not in target["pieces"]:
+                target["pieces"].append(room)
+    if not result:
+        result.append({"nom": "Sans étage", "pieces": list(rooms)})
+    return result, sorted(rooms)
+
+
 class LightController:
     def __init__(self):
         self.root = tk.Tk()
         # Donne à Windows une identité et une icône propres dans la barre des tâches.
         ui_commun._iconer(self.root, "ziskbit-lightbulb.ico", "Ziskbit.Lighting")
         self.root.title("Ziskbit · Éclairage")
-        self.root.geometry("1120x880")
-        self.root.minsize(560, 420)
         self.root.configure(bg=BG)
         self._enable_aero_backdrop()
         self.root.protocol("WM_DELETE_WINDOW", self.root.destroy)
+        _preparer_volet(self.root, "eclairage", 1120, 880,
+                        minimum=(560, 420))
 
         self.events = queue.Queue()
+        self.gateway_status_var = tk.StringVar(value="Passerelle : vérification…")
+        self.gateway_monitor = None
         self.pool = ThreadPoolExecutor(max_workers=4)
         self.protocol_lock = threading.Lock()
         self._scan_en_cours = False
+        self._conversion_en_cours = None
+        self._conversion_bouton_en_cours = None
         self.protocols = core.load_protocols()
         self.items = []
         self.cards = {}
@@ -57,7 +305,7 @@ class LightController:
         self.ui_config = self._load_ui_config()
         self.button_transition_var = tk.DoubleVar(value=button_actions.duree_valide(
             self.ui_config.get("button_transition_seconds", 4.0)))
-        self.current_room = tk.StringVar(value="Toutes les pièces")
+        self.current_room = tk.StringVar(value="Bureau")
         self.linked = tk.BooleanVar(value=False)
         self.ambilight = None
         self.ambilight_module = None
@@ -75,14 +323,17 @@ class LightController:
 
         self._style()
         self._build()
+        self.gateway_monitor = gateway_status.GatewayStatusMonitor(
+            on_result=lambda resultat: self.events.put(("gateway_status", -1, resultat)))
+        self.gateway_monitor.demarrer()
         self.root.bind("<Configure>", self._on_root_resize)
         self.root.after(120, self._drain_events)
         self.root.after(160, self._adapt_layout)
         self.root.after(400, self.refresh_all)
         self.root.after(1500, self._demarrer_button_monitor)
-        geometrie_volets.restaurer(self.root, "eclairage")
-        geometrie_volets.brancher_fermeture(self.root, "eclairage")
         self.root.mainloop()
+        if self.gateway_monitor is not None:
+            self.gateway_monitor.arreter()
         if self.button_monitor is not None:
             self.button_monitor.arreter()
         self.pool.shutdown(wait=False, cancel_futures=True)
@@ -180,6 +431,8 @@ class LightController:
         for row in rows:
             if not isinstance(row, dict):
                 continue
+            if row.get("ziskbit_gateway") or row.get("category") == "wg2":
+                continue
             name, ip = str(row.get("name", "")).strip(), str(row.get("ip", "")).strip()
             if not name or not row.get("id") or not row.get("key"):
                 continue
@@ -200,7 +453,8 @@ class LightController:
         """
         devices = core.cloud_devices(categories)
         return [{"name": d["name"], "device_id": d["id"],
-                 "type": "cloud", "category": d["category"]} for d in devices]
+                 "type": "cloud", "category": d["category"],
+                 "zigbee": bool(d.get("zigbee"))} for d in devices]
 
     def _room_changed(self, *_):
         self._render_cards()
@@ -231,50 +485,124 @@ class LightController:
 
     def _add_room(self):
         dialog = tk.Toplevel(self.root)
-        dialog.title("Gérer les pièces")
+        dialog.title("Organisation des lumières")
         dialog.configure(bg=BG)
         dialog.transient(self.root)
         dialog.grab_set()
-        dialog.geometry("560x700")
-        dialog.minsize(480, 560)
-        box = tk.Frame(dialog, bg=PANEL, padx=22, pady=18, highlightthickness=1, highlightbackground=LINE)
-        box.pack(fill="both", expand=True, padx=14, pady=14)
-        tk.Label(box, text="Gérer les pièces", bg=PANEL, fg=TEXT, font=("Segoe UI Semibold", 18)).pack(anchor="w")
-        tk.Label(box, text="Renomme une pièce et choisis les lampes qui y apparaissent.", bg=PANEL, fg=MUTED,
-                 font=("Segoe UI", 9)).pack(anchor="w", pady=(3, 14))
+        _preparer_volet(dialog, "eclairage.organisation", 800, 720,
+                        minimum=(360, 420))
+        contenu = interface.volet_defilant(dialog, fond=PANEL)
+        box = tk.Frame(contenu, bg=PANEL, padx=20, pady=16, highlightthickness=1, highlightbackground=LINE)
+        box.pack(fill="x", padx=12, pady=12)
+        tk.Label(box, text="Organisation des lumières", bg=PANEL, fg=TEXT,
+                 font=("Segoe UI Semibold", 18)).pack(anchor="w")
+        tk.Label(box, text="Crée des étages, range les pièces et attribue les lampes.",
+                 bg=PANEL, fg=MUTED, font=("Segoe UI", 9)).pack(anchor="w", pady=(3, 10))
 
-        rooms = sorted(set(["Salon"] + self.ui_config.get("rooms", [])))
-        new_choice = "＋ Nouvelle pièce"
-        start = self.current_room.get()
-        if start not in rooms:
-            start = rooms[0]
-        room_var, name_var = tk.StringVar(value=start), tk.StringVar(value=start)
-        row = tk.Frame(box, bg=PANEL)
-        row.pack(fill="x")
-        tk.Label(row, text="Pièce", bg=PANEL, fg=MUTED, font=("Segoe UI", 9)).pack(side="left", padx=(0, 9))
-        room_combo = ttk.Combobox(row, textvariable=room_var, values=rooms + [new_choice], state="readonly", width=23)
-        room_combo.pack(side="left")
+        etages, rooms = normaliser_etages(self.ui_config)
+        room_var = tk.StringVar()
+        content = tk.Frame(box, bg=PANEL)
+        content.pack(fill="both", expand=True)
+        content.columnconfigure(0, weight=0)
+        content.columnconfigure(1, weight=1)
+        floors_panel = tk.Frame(content, bg=PANEL, width=220)
+        floors_panel.grid(row=0, column=0, sticky="ns", padx=(0, 14))
+        tk.Label(floors_panel, text="ÉTAGES", bg=PANEL, fg=ACCENT,
+                 font=("Consolas", 8, "bold")).pack(anchor="w")
+        floor_list = tk.Listbox(floors_panel, height=7, exportselection=False,
+                                activestyle="none", font=("Segoe UI", 10))
+        floor_scroll = ttk.Scrollbar(floors_panel, orient="vertical", command=floor_list.yview)
+        floor_list.configure(yscrollcommand=floor_scroll.set)
+        floor_scroll.pack(side="right", fill="y", pady=(4, 8))
+        floor_list.pack(side="left", fill="both", expand=True, pady=(4, 8))
+        floor_actions = tk.Frame(floors_panel, bg=PANEL)
+        floor_actions.pack(fill="x")
+        tk.Button(floor_actions, text="+ Étage", command=lambda: add_floor(),
+                  bg="#e9ebff", relief="flat", padx=8, pady=5).pack(fill="x", pady=2)
+        tk.Button(floor_actions, text="Renommer", command=lambda: rename_floor(),
+                  bg=PANEL, relief="flat", padx=8, pady=5).pack(fill="x", pady=2)
+        tk.Button(floor_actions, text="Supprimer", command=lambda: delete_floor(),
+                  bg="#f7e8eb", fg=DANGER, relief="flat", padx=8, pady=5).pack(fill="x", pady=2)
 
-        name_row = tk.Frame(box, bg=PANEL)
-        name_row.pack(fill="x", pady=(10, 13))
-        tk.Label(name_row, text="Nom", bg=PANEL, fg=MUTED, font=("Segoe UI", 9)).pack(side="left", padx=(0, 17))
-        entry = ttk.Entry(name_row, textvariable=name_var)
-        entry.pack(side="left", fill="x", expand=True)
+        rooms_panel = tk.Frame(content, bg=PANEL)
+        rooms_panel.grid(row=0, column=1, sticky="nsew")
+        tk.Label(rooms_panel, text="PIÈCES DE L’ÉTAGE SÉLECTIONNÉ", bg=PANEL, fg=ACCENT,
+                 font=("Consolas", 8, "bold")).pack(anchor="w")
+        room_list = tk.Listbox(rooms_panel, height=7, exportselection=False,
+                               selectmode="multiple", activestyle="none", font=("Segoe UI", 10))
+        room_scroll = ttk.Scrollbar(rooms_panel, orient="vertical", command=room_list.yview)
+        room_list.configure(yscrollcommand=room_scroll.set)
+        room_scroll.pack(side="right", fill="y", pady=(4, 8))
+        room_list.pack(side="left", fill="both", expand=True, pady=(4, 8))
+        room_actions = tk.Frame(rooms_panel, bg=PANEL)
+        room_actions.pack(fill="x")
+        tk.Button(room_actions, text="+ Pièce", command=lambda: add_room(),
+                  bg="#e9ebff", relief="flat", padx=8, pady=5).pack(side="left", padx=(0, 5))
+        tk.Button(room_actions, text="Renommer", command=lambda: rename_room(),
+                  bg=PANEL, relief="flat", padx=8, pady=5).pack(side="left", padx=5)
+        tk.Button(room_actions, text="Déplacer", command=lambda: move_room(),
+                  bg=PANEL, relief="flat", padx=8, pady=5).pack(side="left", padx=5)
+        tk.Button(room_actions, text="Supprimer", command=lambda: delete_room(),
+                  bg="#f7e8eb", fg=DANGER, relief="flat", padx=8, pady=5).pack(side="left", padx=5)
+        _rangee_fluide(room_actions)
 
-        lamp_list = tk.Frame(box, bg=PANEL)
-        lamp_list.pack(fill="both", expand=True)
-        tk.Label(lamp_list, text="LAMPES DE CETTE PIÈCE", bg=PANEL, fg=ACCENT,
-                 font=("Consolas", 8, "bold")).pack(anchor="w", pady=(2, 6))
-        assigned_frame = tk.Frame(lamp_list, bg=PANEL)
-        assigned_frame.pack(fill="x")
-        tk.Label(lamp_list, text="APPAREILS CONFIGURÉS À AJOUTER", bg=PANEL, fg=ACCENT,
-                 font=("Consolas", 8, "bold")).pack(anchor="w", pady=(13, 6))
-        available_frame = tk.Frame(lamp_list, bg=PANEL)
-        available_frame.pack(fill="both", expand=True)
+        etat_organisation = {"compact": None}
+        def adapter_organisation(_event=None):
+            if not content.winfo_exists():
+                return
+            compact = dialog.winfo_width() < 650
+            if etat_organisation["compact"] == compact:
+                return
+            etat_organisation["compact"] = compact
+            if compact:
+                floors_panel.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 10))
+                rooms_panel.grid(row=1, column=0, columnspan=2, sticky="ew")
+                floors_panel.configure(width=max(200, dialog.winfo_width() - 48))
+                content.columnconfigure(0, weight=1)
+                content.columnconfigure(1, weight=0)
+            else:
+                floors_panel.grid(row=0, column=0, columnspan=1, sticky="ns", padx=(0, 14), pady=0)
+                rooms_panel.grid(row=0, column=1, columnspan=1, sticky="nsew", padx=0, pady=0)
+                floors_panel.configure(width=220)
+                content.columnconfigure(0, weight=0)
+                content.columnconfigure(1, weight=1)
+        dialog.bind("<Configure>", adapter_organisation, add="+")
+        dialog.after_idle(adapter_organisation)
 
         active_keys = {self._lamp_key(item["lamp"]) for item in self.items}
         candidates = [lamp for lamp in self._device_inventory() if self._lamp_key(lamp) not in active_keys]
         assigned_vars, available_vars, name_vars = {}, {}, {}
+        lamp_section = tk.Frame(box, bg=PANEL)
+        lamp_section.pack(fill="both", expand=True, pady=(12, 0))
+        tk.Label(lamp_section, text="LAMPES DE LA PIÈCE SÉLECTIONNÉE", bg=PANEL, fg=ACCENT,
+                 font=("Consolas", 8, "bold")).pack(anchor="w", pady=(0, 5))
+        assigned_frame = tk.Frame(lamp_section, bg=PANEL)
+        assigned_frame.pack(fill="x")
+        tk.Label(lamp_section, text="APPAREILS CONFIGURÉS À AJOUTER", bg=PANEL, fg=ACCENT,
+                 font=("Consolas", 8, "bold")).pack(anchor="w", pady=(10, 5))
+        available_frame = tk.Frame(lamp_section, bg=PANEL)
+        available_frame.pack(fill="both", expand=True)
+
+        def persist():
+            room_names = {"Salon"}
+            for floor in etages:
+                floor["pieces"] = list(dict.fromkeys(
+                    str(piece).strip() for piece in floor["pieces"] if str(piece).strip()))
+                room_names.update(floor["pieces"])
+            self.ui_config["etages"] = etages
+            self.ui_config["rooms"] = sorted(room_names)
+            self._save_ui_config()
+
+        def selected_floor_name():
+            selection = floor_list.curselection()
+            return floor_list.get(selection[0]) if selection else None
+
+        def selected_room_name():
+            selection = room_list.curselection()
+            return room_list.get(selection[0]) if selection else None
+
+        def selected_room_names():
+            return [room_list.get(index) for index in room_list.curselection()]
 
         def render_assignments(*_):
             for child in assigned_frame.winfo_children() + available_frame.winfo_children():
@@ -283,10 +611,13 @@ class LightController:
             available_vars.clear()
             name_vars.clear()
             selected = room_var.get()
+            if not selected:
+                tk.Label(assigned_frame, text="Sélectionne une pièce pour attribuer ses lampes.",
+                         bg=PANEL, fg=MUTED, font=("Segoe UI", 9)).pack(anchor="w")
+                return
             for index, item in enumerate(self.items):
                 key = self._lamp_key(item["lamp"])
-                checked = selected != new_choice and self._room_for(index) == selected
-                var = tk.BooleanVar(value=checked)
+                var = tk.BooleanVar(value=self._room_for(index) == selected)
                 assigned_vars[key] = var
                 lamp_row = tk.Frame(assigned_frame, bg=PANEL)
                 lamp_row.pack(fill="x", pady=2)
@@ -296,9 +627,10 @@ class LightController:
                 display = tk.StringVar(value=self._lamp_display_name(item["lamp"]))
                 name_vars[key] = display
                 ttk.Entry(lamp_row, textvariable=display).pack(side="left", fill="x", expand=True)
+                _rangee_fluide(lamp_row)
             if not candidates:
-                tk.Label(available_frame, text="Aucun autre appareil dans devices.json.", bg=PANEL, fg=MUTED,
-                         font=("Segoe UI", 9)).pack(anchor="w")
+                tk.Label(available_frame, text="Aucun autre appareil dans devices.json.",
+                         bg=PANEL, fg=MUTED, font=("Segoe UI", 9)).pack(anchor="w")
             for lamp in candidates:
                 key = self._lamp_key(lamp)
                 var = tk.BooleanVar(value=False)
@@ -306,66 +638,258 @@ class LightController:
                 lamp_row = tk.Frame(available_frame, bg=PANEL)
                 lamp_row.pack(fill="x", pady=2)
                 ttk.Checkbutton(lamp_row, variable=var).pack(side="left")
-                tk.Label(lamp_row, text=lamp["ip"], bg=PANEL, fg=MUTED,
+                tk.Label(lamp_row, text=lamp.get("ip", lamp["name"]), bg=PANEL, fg=MUTED,
                          font=("Consolas", 8), width=15, anchor="w").pack(side="left", padx=(2, 6))
                 display = tk.StringVar(value=self._lamp_display_name(lamp))
                 name_vars[key] = display
                 ttk.Entry(lamp_row, textvariable=display).pack(side="left", fill="x", expand=True)
+                _rangee_fluide(lamp_row)
 
-        def select_room(_event=None):
-            selected = room_var.get()
-            name_var.set("" if selected == new_choice else selected)
+        def render_rooms(select=None):
+            previous = selected_room_name()
+            floor_nom = selected_floor_name()
+            room_list.delete(0, "end")
+            pieces = []
+            if floor_nom:
+                floor = next((item for item in etages if item["nom"] == floor_nom), None)
+                pieces = list(floor["pieces"]) if floor else []
+            for piece in pieces:
+                room_list.insert("end", piece)
+            target = select or (previous if previous in pieces else (pieces[0] if pieces else None))
+            if target:
+                index = pieces.index(target)
+                room_list.selection_clear(0, "end")
+                room_list.selection_set(index)
+                room_list.activate(index)
+            room_var.set(target or "")
             render_assignments()
 
-        def new_room():
-            room_var.set(new_choice)
-            name_var.set("")
-            render_assignments()
+        def render_floors(select=None):
+            previous = selected_floor_name()
+            floor_list.delete(0, "end")
+            for floor in etages:
+                floor_list.insert("end", floor["nom"])
+            target = select or previous or (etages[0]["nom"] if etages else None)
+            if target:
+                names = [floor["nom"] for floor in etages]
+                if target in names:
+                    index = names.index(target)
+                    floor_list.selection_set(index)
+                    floor_list.activate(index)
+            render_rooms()
 
-        room_combo.bind("<<ComboboxSelected>>", select_room)
-        ttk.Button(box, text="+ Nouvelle pièce", command=new_room).pack(anchor="w", pady=(10, 0))
-        render_assignments()
-
-        def delete_room():
-            selected = room_var.get()
-            if selected == new_choice or selected == "Salon":
-                messagebox.showinfo("Pièces", "La pièce Salon ne peut pas être supprimée.", parent=dialog)
+        def add_floor():
+            nom = simpledialog.askstring("Nouvel étage", "Nom de l’étage :", parent=dialog)
+            if nom is None:
                 return
-            if not messagebox.askyesno("Supprimer la pièce", "Déplacer ses lampes vers Salon et supprimer « {} » ?".format(selected), parent=dialog):
+            nom = nom.strip()
+            if not nom:
+                messagebox.showinfo("Étage", "Saisis un nom d’étage.", parent=dialog)
                 return
-            self.ui_config["rooms"] = [room for room in rooms if room != selected]
-            mapping = self.ui_config.setdefault("rooms_by_lamp", {})
-            for key, value in list(mapping.items()):
-                if value == selected:
-                    mapping[key] = "Salon"
-            rooms[:] = [room for room in rooms if room != selected]
-            self._save_ui_config()
-            room_combo.configure(values=rooms + [new_choice])
-            room_var.set("Salon")
-            name_var.set("Salon")
-            self._refresh_room_menu("Salon")
-            render_assignments()
+            if any(floor["nom"].casefold() == nom.casefold() for floor in etages):
+                messagebox.showinfo("Étage", "Cet étage existe déjà.", parent=dialog)
+                return
+            etages.append({"nom": nom, "pieces": []})
+            persist()
+            render_floors(nom)
+            self._refresh_room_menu()
 
-        def save():
-            old_room = room_var.get()
-            target = name_var.get().strip()
-            if not target:
+        def rename_floor():
+            old = selected_floor_name()
+            if not old:
+                return
+            nom = simpledialog.askstring("Renommer l’étage", "Nouveau nom :", initialvalue=old, parent=dialog)
+            if nom is None:
+                return
+            nom = nom.strip()
+            if not nom:
+                messagebox.showinfo("Étage", "Saisis un nom d’étage.", parent=dialog)
+                return
+            if nom != old and any(floor["nom"].casefold() == nom.casefold() for floor in etages):
+                messagebox.showinfo("Étage", "Cet étage existe déjà.", parent=dialog)
+                return
+            for floor in etages:
+                if floor["nom"] == old:
+                    floor["nom"] = nom
+            persist()
+            render_floors(nom)
+            self._refresh_room_menu()
+
+        def delete_floor():
+            old = selected_floor_name()
+            if not old:
+                return
+            if not messagebox.askyesno("Supprimer l’étage",
+                    "Déplacer ses pièces vers un autre étage et supprimer « {} » ?".format(old), parent=dialog):
+                return
+            floor = next(item for item in etages if item["nom"] == old)
+            target = next((item for item in etages if item is not floor), None)
+            if target is None:
+                target = {"nom": "Sans étage", "pieces": []}
+                etages.append(target)
+            for piece in floor["pieces"]:
+                if piece not in target["pieces"]:
+                    target["pieces"].append(piece)
+            etages.remove(floor)
+            persist()
+            render_floors(target["nom"])
+            self._refresh_room_menu()
+
+        def add_room():
+            floor_nom = selected_floor_name()
+            if not floor_nom:
+                messagebox.showinfo("Pièce", "Sélectionne ou crée d’abord un étage.", parent=dialog)
+                return
+            nom = simpledialog.askstring("Nouvelle pièce", "Nom de la pièce :", parent=dialog)
+            if nom is None:
+                return
+            nom = nom.strip()
+            if not nom:
                 messagebox.showinfo("Pièce", "Saisis un nom de pièce.", parent=dialog)
                 return
-            if old_room == new_choice and target in rooms:
+            if nom in rooms:
                 messagebox.showinfo("Pièce", "Cette pièce existe déjà.", parent=dialog)
                 return
-            if old_room != new_choice and target != old_room and target in rooms:
+            floor = next(item for item in etages if item["nom"] == floor_nom)
+            floor["pieces"].append(nom)
+            rooms.append(nom)
+            persist()
+            render_rooms(nom)
+            self._refresh_room_menu(nom)
+
+        def rename_room():
+            if len(room_list.curselection()) != 1:
+                messagebox.showinfo("Pièce", "Sélectionne une seule pièce à renommer.", parent=dialog)
+                return
+            old = selected_room_name()
+            if not old:
+                return
+            nom = simpledialog.askstring("Renommer la pièce", "Nouveau nom :", initialvalue=old, parent=dialog)
+            if nom is None:
+                return
+            nom = nom.strip()
+            if not nom:
+                messagebox.showinfo("Pièce", "Saisis un nom de pièce.", parent=dialog)
+                return
+            if nom != old and nom in rooms:
                 messagebox.showinfo("Pièce", "Une pièce porte déjà ce nom.", parent=dialog)
                 return
-            if old_room == new_choice:
-                rooms.append(target)
-            elif target != old_room:
-                rooms[rooms.index(old_room)] = target
+            for floor in etages:
+                floor["pieces"] = [nom if piece == old else piece for piece in floor["pieces"]]
+            rooms[:] = [nom if room == old else room for room in rooms]
+            mapping = self.ui_config.setdefault("rooms_by_lamp", {})
+            for key, value in list(mapping.items()):
+                if value == old:
+                    mapping[key] = nom
+            targets = self.ui_config.setdefault("button_targets", {})
+            for key, value in list(targets.items()):
+                if value == old:
+                    targets[key] = nom
+            persist()
+            render_rooms(nom)
+            self._refresh_room_menu(nom)
+
+        def choisir_etage_destination():
+            chooser = tk.Toplevel(dialog)
+            chooser.title("Déplacer les pièces")
+            chooser.configure(bg=BG)
+            chooser.transient(dialog)
+            chooser.grab_set()
+            _preparer_volet(chooser, "eclairage.deplacement-pieces", 340, 280,
+                            minimum=(300, 220))
+            choix_box = tk.Frame(chooser, bg=PANEL, padx=18, pady=16)
+            choix_box.pack(fill="both", expand=True)
+            tk.Label(choix_box, text="Choisis l’étage de destination :", bg=PANEL, fg=TEXT,
+                     font=("Segoe UI", 10)).pack(anchor="w")
+            choices = tk.Listbox(choix_box, height=6, exportselection=False,
+                                 activestyle="none", font=("Segoe UI", 10))
+            choices_scroll = ttk.Scrollbar(choix_box, orient="vertical", command=choices.yview)
+            choices.configure(yscrollcommand=choices_scroll.set)
+            for floor in etages:
+                choices.insert("end", floor["nom"])
+            if etages:
+                choices.selection_set(0)
+            choices_scroll.pack(side="right", fill="y", pady=(8, 10))
+            choices.pack(side="left", fill="both", expand=True, pady=(8, 10))
+            resultat = {"nom": None}
+
+            def valider():
+                selection = choices.curselection()
+                if not selection:
+                    return
+                resultat["nom"] = choices.get(selection[0])
+                chooser.destroy()
+
+            tk.Button(choix_box, text="Annuler", command=chooser.destroy, bg=PANEL,
+                      relief="flat", padx=10, pady=6).pack(side="right", padx=(8, 0))
+            tk.Button(choix_box, text="Déplacer", command=valider, bg="#e9ebff",
+                      relief="flat", padx=10, pady=6).pack(side="right")
+            choices.bind("<Double-Button-1>", lambda _: valider())
+            chooser.wait_window()
+            return resultat["nom"]
+
+        def move_room():
+            pieces = selected_room_names()
+            if not pieces:
+                messagebox.showinfo("Pièces", "Sélectionne une ou plusieurs pièces à déplacer.", parent=dialog)
+                return
+            current_floor = selected_floor_name()
+            nom = choisir_etage_destination()
+            if not nom:
+                return
+            target = next((floor for floor in etages if floor["nom"].casefold() == nom.casefold()), None)
+            if target is None:
+                messagebox.showinfo("Pièces", "Cet étage n’existe pas.", parent=dialog)
+                return
+            if target["nom"] == current_floor:
+                messagebox.showinfo("Pièces", "Les pièces sont déjà dans cet étage.", parent=dialog)
+                return
+            for floor in etages:
+                floor["pieces"] = [piece for piece in floor["pieces"] if piece not in pieces]
+            for piece in pieces:
+                if piece not in target["pieces"]:
+                    target["pieces"].append(piece)
+            persist()
+            render_floors(target["nom"])
+            self._refresh_room_menu()
+
+        def delete_room():
+            if len(room_list.curselection()) != 1:
+                messagebox.showinfo("Pièce", "Sélectionne une seule pièce à supprimer.", parent=dialog)
+                return
+            old = selected_room_name()
+            if not old:
+                return
+            if old == "Salon":
+                messagebox.showinfo("Pièces", "La pièce Salon ne peut pas être supprimée.", parent=dialog)
+                return
+            if not messagebox.askyesno("Supprimer la pièce",
+                    "Déplacer ses lampes vers Salon et supprimer « {} » ?".format(old), parent=dialog):
+                return
+            for floor in etages:
+                floor["pieces"] = [piece for piece in floor["pieces"] if piece != old]
+            rooms[:] = [room for room in rooms if room != old]
+            mapping = self.ui_config.setdefault("rooms_by_lamp", {})
+            for key, value in list(mapping.items()):
+                if value == old:
+                    mapping[key] = "Salon"
+            targets = self.ui_config.setdefault("button_targets", {})
+            for key, value in list(targets.items()):
+                if value == old:
+                    targets[key] = "Salon"
+            persist()
+            render_rooms()
+            self._refresh_room_menu("Salon")
+
+        def save_lampes():
+            target = room_var.get()
+            if not target:
+                messagebox.showinfo("Pièce", "Sélectionne une pièce.", parent=dialog)
+                return
             mapping = self.ui_config.setdefault("rooms_by_lamp", {})
             display_names = self.ui_config.setdefault("lamp_names", {})
             for key, var in name_vars.items():
-                if key in active_keys or key in available_vars and available_vars[key].get():
+                if key in active_keys or (key in available_vars and available_vars[key].get()):
                     display_name = var.get().strip()
                     if not display_name:
                         messagebox.showinfo("Nom de lampe", "Chaque lampe doit avoir un nom.", parent=dialog)
@@ -376,7 +900,7 @@ class LightController:
                 var = assigned_vars.get(key)
                 if var and var.get():
                     mapping[key] = target
-                elif old_room != new_choice and self._room_for(index) == old_room:
+                elif self._room_for(index) == target:
                     mapping[key] = "Salon"
             enabled = set(self.ui_config.get("enabled_lamps", []))
             for lamp in candidates:
@@ -391,19 +915,25 @@ class LightController:
                             device = core.new_device(lamp, proto["version"], proto["dev_type"])
                         except Exception:
                             device = None
-                    self.items.append({"lamp": lamp, "device": device, "lock": threading.RLock(), "brightness": 70, "temperature": 50})
+                    self.items.append({"lamp": lamp, "device": device, "lock": threading.RLock(),
+                                       "brightness": 70, "temperature": 50})
                     mapping[key] = target
             self.ui_config["enabled_lamps"] = sorted(enabled)
-            self.ui_config["rooms"] = sorted(set(rooms + ["Salon"]))
-            self._save_ui_config()
+            persist()
             self._refresh_room_menu(target)
             dialog.destroy()
 
+        floor_list.bind("<<ListboxSelect>>", lambda _: render_rooms())
+        room_list.bind("<<ListboxSelect>>", lambda _: (room_var.set(selected_room_name() or ""), render_assignments()))
+        render_floors()
         actions = tk.Frame(box, bg=PANEL)
         actions.pack(fill="x", pady=(12, 0))
-        tk.Button(actions, text="Supprimer la pièce", command=delete_room, bg="#f7e8eb", fg=DANGER,
-                  relief="flat", padx=10, pady=7, cursor="hand2").pack(side="left")
-        PillButton(actions, "Enregistrer", save, variant="accent", width=118).pack(side="right")
+        tk.Label(actions, text="Les étages et les pièces sont enregistrés immédiatement.",
+                 bg=PANEL, fg=MUTED, font=("Segoe UI", 8)).pack(side="left")
+        tk.Button(actions, text="Annuler", command=dialog.destroy, bg=PANEL,
+                  relief="flat", padx=10, pady=7).pack(side="right", padx=(8, 0))
+        PillButton(actions, "Enregistrer les lampes", save_lampes, variant="accent", width=170).pack(side="right")
+        _rangee_fluide(actions)
 
     def _refresh_room_menu(self, selected=None):
         rooms = set(["Salon"] + self.ui_config.get("rooms", []) + [self._room_for(i) for i in range(len(self.items))])
@@ -457,6 +987,13 @@ class LightController:
             # Le cloud peut être indisponible : les lampes locales restent utilisables.
             cloud_candidates = []
             core.write_log("Inventaire cloud : {}".format(exc))
+        cloud_by_id = {str(d.get("device_id", "")): d for d in cloud_candidates}
+        for lamp in lamps:
+            if lamp.get("type") == "cloud":
+                candidate = cloud_by_id.get(str(lamp.get("device_id", "")))
+                if candidate is not None:
+                    lamp["category"] = candidate.get("category", "")
+                    lamp["zigbee"] = bool(candidate.get("zigbee"))
         candidates = self._device_inventory() + cloud_candidates
         for candidate in candidates:
             key = self._lamp_key(candidate)
@@ -501,6 +1038,8 @@ class LightController:
     @staticmethod
     def _type_lumiere_lisible(lamp):
         """Type lisible pour la liste, sans exposer d'identifiant technique."""
+        if lamp.get("type") == "cloud" and lamp.get("gateway"):
+            return "Tuya local + cloud"
         return {
             "cloud": "Cloud Tuya",
             "openrgb": "OpenRGB",
@@ -515,10 +1054,11 @@ class LightController:
         ui_commun._iconer(fenetre, "ziskbit-lightbulb.ico", "Ziskbit.Lighting")
         fenetre.transient(parent or self.root)
         fenetre.grab_set()
-        fenetre.geometry("440x190")
-        fenetre.minsize(360, 170)
-        box = tk.Frame(fenetre, bg=PANEL, padx=18, pady=18)
-        box.pack(fill="both", expand=True)
+        _preparer_volet(fenetre, "eclairage.renommer-lumiere", 440, 190,
+                        minimum=(320, 170))
+        contenu = interface.volet_defilant(fenetre, fond=PANEL)
+        box = tk.Frame(contenu, bg=PANEL, padx=18, pady=18)
+        box.pack(fill="x")
         tk.Label(box, text="Nouveau nom affiché", bg=PANEL, fg=MUTED,
                  font=("Segoe UI", 9)).pack(anchor="w")
         nom_var = tk.StringVar(value=self._lamp_display_name(lamp))
@@ -559,10 +1099,15 @@ class LightController:
         ui_commun._iconer(fenetre, "ziskbit-lightbulb.ico", "Ziskbit.Lighting")
         fenetre.transient(parent or self.root)
         fenetre.grab_set()
-        fenetre.geometry("540x460" if est_openrgb else "460x240")
-        fenetre.minsize(400, 220)
-        box = tk.Frame(fenetre, bg=PANEL, padx=18, pady=18)
-        box.pack(fill="both", expand=True)
+        est_cloud = lamp.get("type") == "cloud"
+        est_convertible = est_cloud and bool(lamp.get("zigbee")) and not lamp.get("gateway")
+        hauteur = 460 if est_openrgb else (320 if est_convertible else 240)
+        _preparer_volet(fenetre, "eclairage.modifier-lumiere",
+                        540 if est_openrgb else 500, hauteur,
+                        minimum=(340, 220))
+        contenu = interface.volet_defilant(fenetre, fond=PANEL)
+        box = tk.Frame(contenu, bg=PANEL, padx=18, pady=18)
+        box.pack(fill="x")
         grille = tk.Frame(box, bg=PANEL)
         grille.pack(fill="x")
         grille.columnconfigure(1, weight=1)
@@ -609,6 +1154,14 @@ class LightController:
                     row=rangee, column=1, sticky="ew", padx=(10, 0), pady=4)
                 champs[nom_champ] = var
 
+        if est_convertible:
+            PillButton(
+                box, "Passer en local via la passerelle (on/off)",
+                lambda: self._convertir_en_local(
+                    lamp, parent=fenetre, callback=callback, fenetre=fenetre),
+                variant="quiet").pack(fill="x", pady=(10, 0))
+
+        _grille_responsive(grille)
         actions = tk.Frame(box, bg=PANEL)
         actions.pack(fill="x", pady=(16, 0))
 
@@ -683,8 +1236,8 @@ class LightController:
         dialog.configure(bg=BG)
         dialog.transient(self.root)
         dialog.grab_set()
-        dialog.geometry("620x720")
-        dialog.minsize(520, 480)
+        _preparer_volet(dialog, "eclairage.ajout-lumiere", 620, 720,
+                        minimum=(360, 420))
         contenu = interface.volet_defilant(dialog, fond=PANEL)
         box = tk.Frame(contenu, bg=PANEL, padx=22, pady=18,
                        highlightthickness=1, highlightbackground=LINE)
@@ -756,6 +1309,7 @@ class LightController:
                            height=28).pack(side="left", padx=(6, 0))
                 PillButton(boutons, "Supprimer", supprimer, variant="danger",
                            height=28).pack(side="left", padx=(6, 0))
+                _rangee_fluide(boutons)
 
         rafraichir_configurees()
 
@@ -775,6 +1329,7 @@ class LightController:
                         variable=type_var, command=lambda: bascule_section()).pack(side="left", padx=(0, 18))
         ttk.Radiobutton(ligne_type, text="Cloud Tuya (Wi-Fi / Zigbee)", value="cloud",
                         variable=type_var, command=lambda: bascule_section()).pack(side="left")
+        _rangee_fluide(ligne_type)
 
         # ---- Section OpenRGB -------------------------------------------------
         section_rgb = tk.Frame(box, bg=PANEL)
@@ -801,9 +1356,12 @@ class LightController:
         tk.Label(champ_rgb, text="LED", bg=PANEL, fg=MUTED, font=("Segoe UI", 9)).grid(row=4, column=0, sticky="w", pady=3)
         leds_var = tk.StringVar()
         ttk.Entry(champ_rgb, textvariable=leds_var, width=8).grid(row=4, column=1, sticky="w", pady=3, padx=(12, 0))
-        tk.Label(section_rgb, text="LED : nombre de LED à forcer quand OpenRGB affiche 0 LED sur la zone (header ARGB, ventilateur…). Laisse vide sinon.",
-                 bg=PANEL, fg=MUTED, font=("Segoe UI", 8), wraplength=520, justify="left").pack(anchor="w", pady=(4, 0))
+        note_leds = tk.Label(section_rgb, text="LED : nombre de LED à forcer quand OpenRGB affiche 0 LED sur la zone (header ARGB, ventilateur…). Laisse vide sinon.",
+                             bg=PANEL, fg=MUTED, font=("Segoe UI", 8), justify="left")
+        note_leds.pack(anchor="w", pady=(4, 0))
+        interface.texte_fluide(note_leds, marge=20)
         champ_rgb.columnconfigure(1, weight=1)
+        _grille_responsive(champ_rgb)
 
         appareils_presents = []
 
@@ -850,9 +1408,12 @@ class LightController:
             tuya_var = None
             tk.Label(section_tuya, text="Tous les appareils de devices.json sont déjà affichés dans le volet.",
                      bg=PANEL, fg=MUTED, font=("Segoe UI", 9)).pack(anchor="w", pady=(10, 0))
-        tk.Label(section_tuya, text="L'appareil doit figurer dans %USERPROFILE%\\tuya\\devices.json (assistant tinytuya).",
-                 bg=PANEL, fg=MUTED, font=("Segoe UI", 8), wraplength=520, justify="left").pack(anchor="w", pady=(4, 0))
+        note_tuya = tk.Label(section_tuya, text="L'appareil doit figurer dans %USERPROFILE%\\tuya\\devices.json (assistant tinytuya).",
+                             bg=PANEL, fg=MUTED, font=("Segoe UI", 8), justify="left")
+        note_tuya.pack(anchor="w", pady=(4, 0))
+        interface.texte_fluide(note_tuya, marge=20)
         champ_tuya.columnconfigure(1, weight=1)
+        _grille_responsive(champ_tuya)
 
         # ---- Section Cloud --------------------------------------------------
         section_cloud = tk.Frame(box, bg=PANEL)
@@ -862,8 +1423,9 @@ class LightController:
                  bg=PANEL, fg=TEXT, font=("Segoe UI Semibold", 10)).pack(anchor="w", pady=(12, 3))
         cloud_message_label = tk.Label(section_cloud, textvariable=cloud_message,
                                        bg=PANEL, fg=MUTED, font=("Segoe UI", 9),
-                                       wraplength=540, justify="left")
+                                       justify="left")
         cloud_message_label.pack(anchor="w")
+        interface.texte_fluide(cloud_message_label, marge=20)
         liste_cloud = tk.Frame(section_cloud, bg=PANEL)
         liste_cloud.pack(fill="both", expand=True, pady=(7, 0))
         cloud_list = tk.Listbox(liste_cloud, selectmode=tk.EXTENDED, height=7,
@@ -908,9 +1470,10 @@ class LightController:
 
         ttk.Button(section_cloud, text="↻  Recharger la liste cloud",
                    command=charger_cloud).pack(anchor="w", pady=(7, 0))
-        tk.Label(section_cloud, text="Les clés API restent dans tinytuya.json ; elles ne sont jamais affichées ni enregistrées dans le volet.",
-                 bg=PANEL, fg=MUTED, font=("Segoe UI", 8), wraplength=540,
-                 justify="left").pack(anchor="w", pady=(4, 0))
+        note_cloud = tk.Label(section_cloud, text="Les clés API restent dans tinytuya.json ; elles ne sont jamais affichées ni enregistrées dans le volet.",
+                              bg=PANEL, fg=MUTED, font=("Segoe UI", 8), justify="left")
+        note_cloud.pack(anchor="w", pady=(4, 0))
+        interface.texte_fluide(note_cloud, marge=20)
         charger_cloud()
 
         # ---- Commun : pièce + enregistrement ---------------------------------
@@ -969,7 +1532,9 @@ class LightController:
                     if not any(e.get("type") == "cloud" and e.get("device_id") == lamp["device_id"]
                                for e in entrees):
                         entrees.append({"name": lamp["name"], "type": "cloud",
-                                        "device_id": lamp["device_id"]})
+                                        "device_id": lamp["device_id"],
+                                        "category": lamp.get("category", ""),
+                                        "zigbee": bool(lamp.get("zigbee"))})
                     cle = self._lamp_key(lamp)
                     self.ui_config.setdefault("rooms_by_lamp", {})[cle] = piece
                     self.ui_config.setdefault("lamp_names", {})[cle] = lamp["name"]
@@ -1009,6 +1574,7 @@ class LightController:
         actions.pack(fill="x", pady=(16, 0))
         PillButton(actions, "Ajouter", enregistrer, variant="accent", width=110).pack(side="right")
         PillButton(actions, "Annuler", dialog.destroy, variant="quiet", width=96).pack(side="right", padx=(0, 8))
+        _rangee_fluide(actions)
 
         def bascule_section():
             section_rgb.pack_forget()
@@ -1022,6 +1588,72 @@ class LightController:
                 section_tuya.pack(fill="x", before=ligne_piece)
         bascule_section()
 
+    def _convertir_en_local(self, lamp, parent=None, callback=None, fenetre=None):
+        """Convertit l'on/off cloud en local après une validation en lecture."""
+        if getattr(self, "_conversion_en_cours", None):
+            self.status_var.set("Une conversion de lumière est déjà en cours…")
+            return
+        nom = self._lamp_display_name(lamp)
+        if not messagebox.askyesno(
+                "Passer en local via la passerelle",
+                "Passer « {} » en local via la passerelle ?\n\n"
+                "L'on/off sera piloté en local ; les autres fonctions resteront "
+                "sur le cloud. Un test de lecture sera effectué avant "
+                "l'enregistrement.".format(nom), parent=parent or self.root):
+            return
+        cle = self._lamp_key(lamp)
+        self._conversion_en_cours = cle
+        self.status_var.set("Validation locale de « {} »…".format(nom))
+
+        def run():
+            try:
+                core.convertir_lumiere_en_local(lamp)
+            except Exception as exc:
+                # Ne jamais afficher une exception contenant des identifiants Tuya.
+                core.write_log("Conversion locale impossible (%s)" % type(exc).__name__)
+                message = (
+                    "La conversion locale a échoué. Vérifie que la passerelle est "
+                    "allumée, sur le même réseau et visible dans la table ARP.")
+                self.events.put(("gateway_conversion_error", cle, (nom, message)))
+            else:
+                self.events.put(("gateway_conversion", cle, (nom, callback, fenetre)))
+
+        self.pool.submit(run)
+
+    def _convertir_bouton_en_local(self, bouton, parent=None):
+        """Convertit la surveillance d'un bouton Zigbee en local avec repli cloud."""
+        if self._conversion_bouton_en_cours:
+            self.status_var.set("Une conversion de bouton est déjà en cours…")
+            return
+        if bouton.get("gateway") or not bouton.get("zigbee"):
+            return
+        nom = bouton.get("name", "Interrupteur")
+        if not messagebox.askyesno(
+                "Passer le bouton en local",
+                "Passer « {} » en surveillance locale via la passerelle ?\n\n"
+                "Les événements seront reçus en local ; le cloud restera "
+                "en repli en cas de déconnexion.".format(nom), parent=parent or self.root):
+            return
+        device_id = str(bouton.get("device_id", ""))
+        self._conversion_bouton_en_cours = device_id
+        self.status_var.set("Validation locale de « {} »…".format(nom))
+
+        def run():
+            try:
+                info = tuya_buttons.convertir_bouton_en_local(bouton)
+            except Exception as exc:
+                core.write_log("Conversion locale du bouton impossible (%s)" % type(exc).__name__)
+                message = (
+                    "La conversion locale a échoué. Vérifie que la passerelle est "
+                    "allumée et visible dans la table ARP, et que le bouton est "
+                    "éveillé sur le même réseau.")
+                self.events.put(("button_gateway_conversion_error", device_id, (nom, message)))
+            else:
+                self.events.put(("button_gateway_conversion", device_id,
+                                 (bouton, info, parent)))
+
+        self.pool.submit(run)
+
     def _gerer_boutons(self):
         """Configure les interrupteurs avec une liste et un formulaire unique."""
         dialog = tk.Toplevel(self.root)
@@ -1030,8 +1662,8 @@ class LightController:
         ui_commun._iconer(dialog, "ziskbit-lightbulb.ico", "Ziskbit.Buttons")
         dialog.transient(self.root)
         dialog.grab_set()
-        dialog.geometry("960x680")
-        dialog.minsize(700, 480)
+        _preparer_volet(dialog, "eclairage.interrupteurs", 960, 680,
+                        minimum=(360, 420), identifiant="Ziskbit.Buttons")
         outer = tk.Frame(dialog, bg=BG)
         outer.pack(fill="both", expand=True)
         entete = tk.Frame(outer, bg=BG, padx=20, pady=14)
@@ -1040,10 +1672,11 @@ class LightController:
                  font=("Segoe UI Semibold", 18)).pack(anchor="w")
         explication = tk.Label(
             entete, text="Sélectionne un interrupteur à gauche, puis règle son activation, sa pièce et ses trois gestes. "
-                         "Auto déduit la pièce du nom ; tu peux aussi choisir une pièce.",
+                         "Auto déduit la pièce du nom ; tu peux aussi choisir une pièce. "
+                         "La bascule douce va de 10 à 100 % : montée 2,5 s, descente selon le réglage des transitions.",
             bg=BG, fg=MUTED, font=("Segoe UI", 9), justify="left")
         explication.pack(anchor="w", pady=(3, 0))
-        interface.texte_fluide(explication)
+        interface.texte_fluide(explication, marge=48)
 
         try:
             boutons = self._cloud_button_inventory()
@@ -1071,6 +1704,7 @@ class LightController:
             config_bouton = configured_actions.get(device_id, {})
             for event, _event_label in button_actions.EVENT_DEFINITIONS:
                 courant = config_bouton.get(event, button_actions.DEFAULT_ACTIONS[event])
+                courant = button_actions.normaliser_action(courant)
                 action_variables[device_id][event] = tk.StringVar(
                     value=button_actions.label_action(courant))
 
@@ -1128,23 +1762,57 @@ class LightController:
         PillButton(actions, "Enregistrer", sauvegarder, variant="accent", width=118).pack(side="right")
         PillButton(actions, "Annuler", dialog.destroy, variant="quiet", width=96).pack(
             side="right", padx=(0, 8))
+        _rangee_fluide(actions)
 
         corps = tk.Frame(outer, bg=BG)
         corps.pack(fill="both", expand=True)
         if bouton_erreur is not None:
-            tk.Label(corps, text="Impossible de charger les interrupteurs : {}".format(
-                         erreurs.court(bouton_erreur)), bg=BG, fg=DANGER,
-                     font=("Segoe UI", 9), wraplength=700).pack(anchor="w", padx=20, pady=10)
+            message_erreur = tk.Label(corps, text="Impossible de charger les interrupteurs : {}".format(
+                                          erreurs.court(bouton_erreur)), bg=BG, fg=DANGER,
+                                      font=("Segoe UI", 9), justify="left")
+            message_erreur.pack(anchor="w", padx=20, pady=10)
+            interface.texte_fluide(message_erreur, marge=40)
         elif not boutons:
             tk.Label(corps, text="Aucun interrupteur détecté sur le cloud Tuya.",
                      bg=BG, fg=MUTED, font=("Segoe UI", 9)).pack(anchor="w", padx=20, pady=10)
         else:
-            paned = ttk.Panedwindow(corps, orient="horizontal")
+            paned = tk.Frame(corps, bg=BG)
             paned.pack(fill="both", expand=True, padx=20, pady=(0, 12))
             liste_cadre = tk.Frame(paned, bg=PANEL, highlightthickness=1, highlightbackground=LINE)
             detail_cadre = tk.Frame(paned, bg=PANEL, highlightthickness=1, highlightbackground=LINE)
-            paned.add(liste_cadre, weight=1)
-            paned.add(detail_cadre, weight=3)
+            liste_cadre.grid(row=0, column=0, sticky="nsew")
+            detail_cadre.grid(row=0, column=1, sticky="nsew")
+            paned.columnconfigure(0, weight=1)
+            paned.columnconfigure(1, weight=3)
+            paned.rowconfigure(0, weight=1)
+            etat_paned = {"vertical": None}
+            def adapter_paned(_event=None):
+                if not paned.winfo_exists():
+                    return
+                vertical = dialog.winfo_width() < 650
+                if etat_paned["vertical"] == vertical:
+                    return
+                etat_paned["vertical"] = vertical
+                if vertical:
+                    liste_cadre.grid(row=0, column=0, columnspan=2,
+                                     sticky="ew", pady=(0, 8))
+                    detail_cadre.grid(row=1, column=0, columnspan=2,
+                                      sticky="nsew")
+                    paned.columnconfigure(0, weight=1)
+                    paned.columnconfigure(1, weight=0)
+                    paned.rowconfigure(0, weight=0)
+                    paned.rowconfigure(1, weight=1)
+                else:
+                    liste_cadre.grid(row=0, column=0, columnspan=1,
+                                     sticky="nsew", pady=0)
+                    detail_cadre.grid(row=0, column=1, columnspan=1,
+                                      sticky="nsew", pady=0)
+                    paned.columnconfigure(0, weight=1)
+                    paned.columnconfigure(1, weight=3)
+                    paned.rowconfigure(0, weight=1)
+                    paned.rowconfigure(1, weight=0)
+            dialog.bind("<Configure>", adapter_paned, add="+")
+            dialog.after_idle(adapter_paned)
 
             tk.Label(liste_cadre, text="INTERRUPTEURS", bg=PANEL, fg=ACCENT,
                      font=("Consolas", 8, "bold")).pack(anchor="w", padx=14, pady=(14, 2))
@@ -1174,19 +1842,29 @@ class LightController:
                 detail, text="Désactivé = aucune surveillance pour cet interrupteur.",
                 bg=PANEL, fg=MUTED, font=("Segoe UI", 8), justify="left")
             note_activation.pack(anchor="w", padx=18, pady=(0, 14))
-            interface.texte_fluide(note_activation)
+            interface.texte_fluide(note_activation, marge=44)
+
+            selection_courante = {"bouton": boutons[0]}
+
+            def convertir_selection():
+                self._convertir_bouton_en_local(selection_courante["bouton"], dialog)
+
+            conversion_bouton = PillButton(
+                detail, "Passer en local via la passerelle", convertir_selection,
+                variant="quiet", height=28)
+            conversion_bouton.pack(anchor="w", padx=18, pady=(0, 8))
 
             tk.Label(detail, text="PIÈCE CIBLE", bg=PANEL, fg=ACCENT,
                      font=("Consolas", 8, "bold")).pack(anchor="w", padx=18, pady=(0, 4))
             room_combo = ttk.Combobox(
                 detail, textvariable=target_variables[premier], state="readonly",
-                values=["Auto"] + rooms, width=30)
+                values=["Auto"] + rooms, width=20)
             room_combo.pack(fill="x", padx=18, pady=(0, 4))
             note_piece = tk.Label(
                 detail, text="Auto utilise la pièce déduite du nom de l’interrupteur.",
                 bg=PANEL, fg=MUTED, font=("Segoe UI", 8), justify="left")
             note_piece.pack(anchor="w", padx=18, pady=(0, 14))
-            interface.texte_fluide(note_piece)
+            interface.texte_fluide(note_piece, marge=44)
 
             tk.Label(detail, text="ACTIONS ASSOCIÉES", bg=PANEL, fg=ACCENT,
                      font=("Consolas", 8, "bold")).pack(anchor="w", padx=18, pady=(0, 4))
@@ -1196,7 +1874,7 @@ class LightController:
                          font=("Segoe UI", 9)).pack(anchor="w", padx=18, pady=(10, 2))
                 combo = ttk.Combobox(
                     detail, textvariable=action_variables[premier][event], state="readonly",
-                    values=list(actions_par_libelle), width=32)
+                    values=list(actions_par_libelle), width=22)
                 combo.pack(fill="x", padx=18, pady=(0, 4))
                 action_combos[event] = combo
 
@@ -1205,7 +1883,18 @@ class LightController:
                 if not selection:
                     return
                 b = boutons[selection[0]]
+                selection_courante["bouton"] = b
                 device_id = b["device_id"]
+                if b.get("gateway"):
+                    conversion_bouton.command = None
+                    conversion_bouton.set_text("Local configuré")
+                    conversion_bouton.pack(anchor="w", padx=18, pady=(0, 8))
+                elif not b.get("zigbee"):
+                    conversion_bouton.pack_forget()
+                else:
+                    conversion_bouton.command = convertir_selection
+                    conversion_bouton.set_text("Passer en local via la passerelle")
+                    conversion_bouton.pack(anchor="w", padx=18, pady=(0, 8))
                 nom_selection.set(b["name"])
                 case_active.configure(variable=variables[device_id])
                 room_combo.configure(textvariable=target_variables[device_id])
@@ -1303,7 +1992,9 @@ class LightController:
         hero_body = hero.content
         top = tk.Frame(hero_body, bg=PANEL)
         top.pack(fill="x")
-        emblem = tk.Canvas(top, width=76, height=76, bg=PANEL, highlightthickness=0, bd=0)
+        identity = tk.Frame(top, bg=PANEL)
+        identity.pack(fill="x")
+        emblem = tk.Canvas(identity, width=76, height=76, bg=PANEL, highlightthickness=0, bd=0)
         emblem.pack(side="left", padx=(0, 17))
         emblem.create_oval(5, 5, 71, 71, fill="#f0edff", outline="")
         emblem.create_oval(12, 12, 64, 64, fill="#e2f2ff", outline="")
@@ -1312,19 +2003,20 @@ class LightController:
         emblem.create_polygon(32, 40, 44, 40, 42, 48, 34, 48, fill="#fff2bd", outline="")
         emblem.create_line(35, 51, 41, 51, fill="#fff2bd", width=2)
         emblem.create_line(36, 54, 40, 54, fill="#fff2bd", width=2)
-        title_block = tk.Frame(top, bg=PANEL)
+        title_block = tk.Frame(identity, bg=PANEL)
         title_block.pack(side="left", fill="x", expand=True)
         tk.Label(title_block, text="Lumières", bg=PANEL, fg=TEXT, font=("Segoe UI Semibold", 34)).pack(anchor="w", pady=(1, 0))
         self.count_label = tk.Label(title_block, text="{} lampe(s) configurée(s)".format(len(self.items)),
                                     bg=PANEL, fg=MUTED, font=("Segoe UI", 10))
         self.count_label.pack(anchor="w", pady=(1, 0))
         tools = tk.Frame(top, bg=PANEL)
-        tools.pack(side="right", anchor="n", padx=(12, 0))
+        tools.pack(fill="x", pady=(8, 0))
         PillButton(tools, "＋  Lumière", self._ajouter_lumiere, variant="accent", width=124).pack(anchor="e", pady=(0, 8))
         PillButton(tools, "⌕  Rechercher", self._scan_network, variant="quiet", width=124).pack(anchor="e", pady=(0, 8))
         PillButton(tools, "↻  Actualiser", self.refresh_all, variant="quiet", width=124).pack(anchor="e")
         self.palette_button = PillButton(tools, "◉  Palette", self._open_palette, variant="accent", width=124)
         PillButton(tools, "⌨  Interrupteurs", self._gerer_boutons, variant="quiet", width=124).pack(anchor="e", pady=(8, 0))
+        _rangee_fluide(tools)
 
         action_panel = RoundedPanel(hero_body, fill="#252f4c", pad=11, radius=17, shadow=False)
         action_panel.pack(fill="x", pady=(20, 0))
@@ -1334,6 +2026,7 @@ class LightController:
                  font=("Consolas", 8, "bold")).pack(side="left", padx=(1, 12))
         PillButton(action_row, "✦  Allumer", lambda: self.apply_all("on"), variant="accent", width=112).pack(side="left", padx=(0, 8))
         PillButton(action_row, "Éteindre", lambda: self.apply_all("off"), variant="quiet", width=104).pack(side="left")
+        _rangee_fluide(action_row)
 
         presets = RoundedPanel(outer, fill="#fafaff", pad=13, radius=22, shadow=False)
         presets.pack(fill="x", pady=(0, 14))
@@ -1343,6 +2036,7 @@ class LightController:
         PillButton(preset_body, "☀  Travail", lambda: self.apply_all("travail"), variant="retro", width=108).pack(side="left", padx=(0, 7))
         PillButton(preset_body, "◉  Normal", lambda: self.apply_all("normal"), variant="quiet", width=108).pack(side="left", padx=(0, 7))
         PillButton(preset_body, "☾  Pause", lambda: self.apply_all("pause"), variant="quiet", width=102).pack(side="left")
+        _rangee_fluide(preset_body)
 
         self._build_ambilight(outer)
 
@@ -1366,10 +2060,21 @@ class LightController:
         self.room_menu = ttk.Combobox(rooms, textvariable=self.current_room, state="readonly", width=20)
         self.room_menu.pack(side="left")
         self.room_menu.bind("<<ComboboxSelected>>", self._room_changed)
-        PillButton(rooms, "Gérer les pièces", self._add_room, variant="quiet", width=138, height=34).pack(side="left", padx=(9, 0))
+        PillButton(rooms, "Étages & pièces", self._add_room, variant="quiet", width=138, height=34).pack(side="left", padx=(9, 0))
         linked = tk.Frame(rooms, bg="#e9ebff", padx=9, pady=4)
         linked.pack(side="right")
         ttk.Checkbutton(linked, text="Lier cette pièce", variable=self.linked, style="Link.TCheckbutton").pack()
+        _rangee_fluide(rooms)
+
+        gateway_row = tk.Frame(outer, bg=BG)
+        gateway_row.pack(fill="x", pady=(0, 4))
+        tk.Label(gateway_row, text="PASSERELLE TUYA", bg=BG, fg=MUTED,
+                 font=("Consolas", 8, "bold")).pack(side="left", padx=(2, 10))
+        self.gateway_status_label = tk.Label(
+            gateway_row, textvariable=self.gateway_status_var, bg=BG, fg=MUTED,
+            font=("Segoe UI", 9))
+        self.gateway_status_label.pack(side="right")
+        _rangee_fluide(gateway_row)
 
         self.status_var = tk.StringVar(value="Chargement des lampes…")
         status = tk.Frame(outer, bg=BG)
@@ -1377,6 +2082,7 @@ class LightController:
         tk.Label(status, text="●", bg=BG, fg=PIXEL, font=("Consolas", 10, "bold")).pack(side="left", padx=(2, 6))
         tk.Label(status, textvariable=self.status_var, bg=BG, fg=MUTED, font=("Segoe UI", 9)).pack(side="left")
         tk.Label(status, text="TUYA  ·  RÉSEAU LOCAL", bg=BG, fg="#8c98ab", font=("Consolas", 8)).pack(side="right")
+        _rangee_fluide(status)
 
         cards = ttk.Frame(outer)
         cards.pack(fill="both", expand=True)
@@ -1412,16 +2118,19 @@ class LightController:
         panneau.pack(fill="x", pady=(0, 14))
         corps = panneau.content
 
-        tk.Label(corps, text="AMBILIGHT", bg="#f4f7ff", fg=MUTED,
+        entete = tk.Frame(corps, bg="#f4f7ff")
+        entete.pack(fill="x")
+        tk.Label(entete, text="AMBILIGHT", bg="#f4f7ff", fg=MUTED,
                  font=("Consolas", 8, "bold")).pack(side="left", padx=(1, 13))
-        self.ambilight_bouton = PillButton(corps, "▶  Ambilight", self._basculer_ambilight,
+        self.ambilight_bouton = PillButton(entete, "▶  Ambilight", self._basculer_ambilight,
                                            variant="accent", width=118, height=34)
         self.ambilight_bouton.pack(side="left")
-        PillButton(corps, "⚙  Réglages", self._reglages_ambilight, variant="quiet",
+        PillButton(entete, "⚙  Réglages", self._reglages_ambilight, variant="quiet",
                    width=104, height=34).pack(side="left", padx=(8, 0))
+        _rangee_fluide(entete)
 
         placements_ligne = tk.Frame(corps, bg="#f4f7ff")
-        placements_ligne.pack(side="left", padx=(16, 0))
+        placements_ligne.pack(fill="x", pady=(8, 0))
         config = self._ambilight_config()
         for item in self.items:
             nom = item["lamp"]["name"]
@@ -1437,6 +2146,8 @@ class LightController:
             menu.pack(side="left")
             menu.bind("<<ComboboxSelected>>", lambda _e, n=nom, v=var: self._ambilight_placement_change(n, v))
             self.ambilight_placeurs[nom] = var
+            _rangee_fluide(cadre)
+        _rangee_fluide(placements_ligne)
 
         # choix de l'écran analysé (1 = principal)
         nb = 1
@@ -1452,17 +2163,20 @@ class LightController:
             self.ambilight_ecrans[ecran_sauve - 1] if 1 <= ecran_sauve <= len(self.ambilight_ecrans)
             else self.ambilight_ecrans[0])
         ligne_ecran = tk.Frame(corps, bg="#f4f7ff")
-        ligne_ecran.pack(side="left", padx=(16, 0))
+        ligne_ecran.pack(fill="x", pady=(8, 0))
         tk.Label(ligne_ecran, text="Écran :", bg="#f4f7ff", fg=MUTED,
                  font=("Segoe UI", 8)).pack(side="left", padx=(0, 4))
         menu_ecran = ttk.Combobox(ligne_ecran, textvariable=self.ambilight_ecran_var,
                                   state="readonly", width=15, values=self.ambilight_ecrans)
         menu_ecran.pack(side="left")
         menu_ecran.bind("<<ComboboxSelected>>", self._ambilight_ecran_change)
+        _rangee_fluide(ligne_ecran)
 
         self.ambilight_statut = tk.Label(corps, text="Les lampes suivent les couleurs de l'écran.",
-                                         bg="#f4f7ff", fg=MUTED, font=("Segoe UI", 8))
-        self.ambilight_statut.pack(side="right", padx=(12, 1))
+                                         bg="#f4f7ff", fg=MUTED, font=("Segoe UI", 8),
+                                         justify="left")
+        self.ambilight_statut.pack(anchor="w", pady=(8, 0))
+        interface.texte_fluide(self.ambilight_statut, marge=20)
         self.root.after(600, self._ambilight_surveiller)
 
     def _ambilight_config(self):
@@ -1518,8 +2232,8 @@ class LightController:
         dialog.configure(bg=BG)
         dialog.transient(self.root)
         dialog.grab_set()
-        dialog.geometry("520x430")
-        dialog.minsize(480, 400)
+        _preparer_volet(dialog, "eclairage.ambilight", 520, 430,
+                        minimum=(340, 300))
         box = tk.Frame(dialog, bg=PANEL, padx=22, pady=18, highlightthickness=1, highlightbackground=LINE)
         box.pack(fill="both", expand=True, padx=14, pady=14)
         tk.Label(box, text="Réglages ambilight", bg=PANEL, fg=TEXT,
@@ -1651,12 +2365,10 @@ class LightController:
                       pady=(0, 12))
         if compact:
             self.outer.configure(padding=(18, 12))
-            self.palette_button.pack(anchor="e", pady=(8, 0))
             self.color_section.pack_forget()
             self.footer.pack_forget()
         else:
             self.outer.configure(padding=(30, 25))
-            self.palette_button.pack_forget()
             self.footer.pack(fill="x", pady=(10, 0))
             self.color_section.pack(fill="x", pady=(2, 0), before=self.footer)
 
@@ -1668,9 +2380,10 @@ class LightController:
         self.palette_window.title("Ziskbit · Palette couleur")
         self.palette_window.configure(bg=BG)
         self.palette_window.transient(self.root)
-        self.palette_window.geometry("680x330")
-        self.palette_window.minsize(620, 320)
-        self._build_color_wheel(self.palette_window, popup=True)
+        _preparer_volet(self.palette_window, "eclairage.palette", 680, 330,
+                        minimum=(340, 260))
+        palette_contenu = interface.volet_defilant(self.palette_window, fond=BG)
+        self._build_color_wheel(palette_contenu, popup=True)
 
     def _ensure_device(self, item):
         if item["device"] is not None:
@@ -1727,18 +2440,27 @@ class LightController:
         """Refuse une transition si l'appareil ne l'expose pas réellement."""
         device = self._ensure_device(item)
         label = "luminosité" if fonction == "brightness" else "couleur"
-        if item["lamp"].get("type") == "cloud":
+        est_cloud = item["lamp"].get("type") == "cloud"
+        est_hybride = bool(item["lamp"].get("gateway"))
+        if est_cloud or est_hybride:
             try:
-                codes = device.capabilities()
+                if hasattr(device, "supports"):
+                    supporte = device.supports(fonction)
+                else:
+                    codes = device.capabilities()
+                    if fonction == "brightness":
+                        supporte = "bright_value_v2" in codes
+                    else:
+                        # Certains sous-appareils Zigbee acceptent colour_data_v2
+                        # groupé avec work_mode sans le déclarer dans getdps.
+                        supporte = "colour_data_v2" in codes or "work_mode" in codes
             except Exception as exc:
-                raise RuntimeError("Impossible de lire les capacités de cette ampoule cloud.") from exc
-            if fonction == "brightness":
-                supporte = "bright_value_v2" in codes
-            else:
-                # Certains sous-appareils Zigbee acceptent colour_data_v2
-                # groupé avec work_mode sans le déclarer dans getdps.
-                supporte = "colour_data_v2" in codes or "work_mode" in codes
+                raise RuntimeError("Impossible de lire les capacités de cette ampoule.") from exc
             if not supporte:
+                if est_hybride:
+                    raise RuntimeError(
+                        "Le cloud Tuya est utilisé pour la {} de cette ampoule ; "
+                        "le contrôle local ne l'expose pas encore.".format(label))
                 raise RuntimeError(
                     "Cette ampoule Zigbee n’expose pas la {} via le cloud Tuya. "
                     "Une commande locale de la passerelle est nécessaire.".format(label))
@@ -1769,6 +2491,62 @@ class LightController:
             else:
                 device.turn_on()
             return self._read_state(item)
+        elif command == "night_mode":
+            self._verifier_capacite(item, "brightness")
+            if item["lamp"].get("type") == "cloud" and "temp_value_v2" not in device.capabilities():
+                raise RuntimeError("Cette ampoule ne prend pas en charge le blanc chaud.")
+            niveau = button_actions.mode_nuit(device)
+            item["brightness"] = niveau
+            item["temperature"] = button_actions.NUIT_TEMPERATURE
+            item["night_mode"] = True
+            return {"on": True, "mode": "white", "brightness": niveau,
+                    "temperature": button_actions.NUIT_TEMPERATURE}
+        elif command == "day_night_toggle":
+            self._verifier_capacite(item, "brightness")
+            if item["lamp"].get("type") == "cloud" and "temp_value_v2" not in device.capabilities():
+                raise RuntimeError("Cette ampoule ne prend pas en charge le blanc chaud.")
+            est_nuit = item.get("night_mode")
+            if est_nuit is None:
+                est_nuit = (item.get("brightness", 70) <= 15 and
+                            item.get("temperature", 50) >= 80)
+            niveau, temperature = button_actions.mode_jour_nuit(device, est_nuit)
+            item["brightness"] = niveau
+            item["temperature"] = temperature
+            item["night_mode"] = not est_nuit
+            return {"on": True, "mode": "white", "brightness": niveau,
+                    "temperature": temperature}
+        elif command == "transition_brightness_toggle_slow":
+            self._verifier_capacite(item, "brightness")
+            etat = self._read_state(item)
+            courant = etat["brightness"] if etat["on"] else button_actions.NIVEAU_MIN
+            niveau = button_actions.bascule_luminosite_lente(device, courant)
+            item["brightness"] = niveau
+            etat["on"] = True
+            etat["brightness"] = niveau
+            return etat
+        elif command == "transition_brightness_toggle_direct":
+            self._verifier_capacite(item, "brightness")
+            etat = self._read_state(item)
+            courant = etat["brightness"] if etat["on"] else button_actions.NIVEAU_MIN
+            niveau = button_actions.bascule_luminosite_directe(device, courant)
+            item["brightness"] = niveau
+            etat["on"] = True
+            etat["brightness"] = niveau
+            return etat
+        elif command == "transition_brightness_toggle":
+            self._verifier_capacite(item, "brightness")
+            etapes = 6 if item["lamp"].get("type") == "cloud" else 24
+            etat = self._read_state(item)
+            # Une lampe éteinte est traitée comme une lampe basse : elle
+            # repart vers 100 % au lieu de rester éteinte.
+            courant = etat["brightness"] if etat["on"] else button_actions.NIVEAU_MIN
+            niveau = button_actions.bascule_luminosite(
+                device, courant, duree_montee=button_actions.DUREE_MONTEE,
+                duree_descente=args[0] if args else None, etapes=etapes)
+            resultat = self._read_state(item)
+            item["brightness"] = niveau
+            resultat["brightness"] = niveau
+            return resultat
         elif command == "transition_brightness":
             self._verifier_capacite(item, "brightness")
             etapes = 6 if item["lamp"].get("type") == "cloud" else 24
@@ -1911,14 +2689,17 @@ class LightController:
         details.pack(side="left", fill="both", expand=True, padx=(24, 0))
         tk.Label(details, text="SPECTRUM  /  01", bg=PANEL, fg=ACCENT, font=("Consolas", 8, "bold")).pack(anchor="w", pady=(6, 5))
         tk.Label(details, text="Couleur", bg=PANEL, fg=TEXT, font=("Segoe UI Semibold", 18)).pack(anchor="w", pady=(0, 7))
-        tk.Label(details, text="Clique ou fais glisser dans la roue. La couleur est appliquée au relâchement.", bg=PANEL, fg=MUTED, font=("Segoe UI", 9), wraplength=550, justify="left").pack(anchor="w")
+        description = tk.Label(details, text="Clique ou fais glisser dans la roue. La couleur est appliquée au relâchement.", bg=PANEL, fg=MUTED, font=("Segoe UI", 9), justify="left")
+        description.pack(anchor="w")
+        interface.texte_fluide(description, marge=20)
         target_row = tk.Frame(details, bg=PANEL)
         target_row.pack(anchor="w", fill="x", pady=(14, 8))
         tk.Label(target_row, text="Appliquer à", bg=PANEL, fg=MUTED, font=("Segoe UI", 9)).pack(side="left", padx=(0, 10))
         choices = ["Toutes les lampes", "Cette pièce"] + [self._lamp_display_name(item["lamp"]) for item in self.items]
         self.color_target = tk.StringVar(value=choices[0])
-        self.color_menu = ttk.Combobox(target_row, textvariable=self.color_target, values=choices, state="readonly", width=34)
+        self.color_menu = ttk.Combobox(target_row, textvariable=self.color_target, values=choices, state="readonly", width=20)
         self.color_menu.pack(side="left")
+        _rangee_fluide(target_row)
         preview_row = tk.Frame(details, bg=PANEL)
         preview_row.pack(anchor="w", pady=(6, 0))
         self.color_preview = tk.Canvas(preview_row, width=34, height=34, bg=PANEL, highlightthickness=0)
@@ -1927,6 +2708,28 @@ class LightController:
         self.color_hex = tk.StringVar(value="#FF552D")
         tk.Label(preview_row, textvariable=self.color_hex, bg=PANEL, fg=TEXT, font=("Consolas", 11)).pack(side="left")
         tk.Label(details, text="Ajuste ensuite la luminosité avec le curseur de chaque lampe.", bg=PANEL, fg=MUTED, font=("Segoe UI", 9)).pack(anchor="w", pady=(8, 0))
+        if popup:
+            etat_palette = {"compact": None}
+            def adapter_palette(_event=None):
+                if not content.winfo_exists():
+                    return
+                largeur = content.winfo_width()
+                if largeur < 40:
+                    return
+                compact = largeur < 620
+                if etat_palette["compact"] == compact:
+                    return
+                etat_palette["compact"] = compact
+                wheel.pack_forget()
+                details.pack_forget()
+                if compact:
+                    wheel.pack(side="top", anchor="center", pady=(0, 8))
+                    details.pack(side="top", fill="both", expand=True, padx=0)
+                else:
+                    wheel.pack(side="left")
+                    details.pack(side="left", fill="both", expand=True, padx=(24, 0))
+            content.bind("<Configure>", adapter_palette, add="+")
+            content.after_idle(adapter_palette)
         self._update_wheel_preview()
         return section
 
@@ -1999,8 +2802,10 @@ class LightController:
     def _cloud_button_inventory(self):
         """Liste les interrupteurs Tuya cloud (category « wxkg »)."""
         devices = core.cloud_devices(("wxkg",))
-        return [{"name": d["name"], "device_id": d["id"], "type": "wxkg"}
-                for d in devices]
+        boutons = [{"name": d["name"], "device_id": d["id"], "type": "wxkg",
+                    "zigbee": bool(d.get("zigbee"))} for d in devices]
+        return tuya_buttons.enrichir_inventaire(
+            boutons, self.ui_config.get("button_gateways", {}))
 
     def _charger_boutons_configures(self):
         """Boutons actives dans la config UI (cle = device_id)."""
@@ -2030,7 +2835,7 @@ class LightController:
             self.button_monitor = None
         if not boutons:
             return
-        self.button_monitor = tuya_buttons.ButtonMonitor(
+        self.button_monitor = tuya_buttons.HybridButtonMonitor(
             boutons,
             on_event=lambda nom, did, action: self.events.put(("button", nom, (did, action))),
             on_error=lambda msg: self.events.put(("button_error", -1, msg)),
@@ -2043,6 +2848,7 @@ class LightController:
         actions = {}
         for event, _label in button_actions.EVENT_DEFINITIONS:
             valeur = config.get(event, button_actions.DEFAULT_ACTIONS[event])
+            valeur = button_actions.normaliser_action(valeur)
             actions[event] = valeur if valeur in button_actions.ACTION_LABELS else "none"
         return actions
 
@@ -2077,6 +2883,16 @@ class LightController:
         for index in indices:
             if action in ("on", "off", "toggle"):
                 self.submit(index, action)
+            elif action == "brightness_toggle":
+                self.submit(index, "transition_brightness_toggle", (duree,))
+            elif action == "brightness_toggle_direct":
+                self.submit(index, "transition_brightness_toggle_direct")
+            elif action == "night_mode":
+                self.submit(index, "night_mode")
+            elif action == "day_night_toggle":
+                self.submit(index, "day_night_toggle")
+            elif action == "brightness_toggle_slow":
+                self.submit(index, "transition_brightness_toggle_slow")
             elif action == "brightness_up":
                 self.submit(index, "transition_brightness", ("up", duree))
             elif action == "brightness_down":
@@ -2103,6 +2919,26 @@ class LightController:
             bouton = {"device_id": device_id, "name": nom}
         if bouton is not None:
             self._executer_action_bouton(bouton, action)
+
+    def _afficher_etat_passerelle(self, resultat):
+        """Affiche uniquement un état lisible, jamais de secret technique."""
+        etat = str(resultat.get("etat") or "").strip().lower()
+        libelles = {
+            gateway_status.LOCAL: "Passerelle : locale",
+            gateway_status.CLOUD: "Passerelle : cloud (repli)",
+            gateway_status.UNAVAILABLE: "Passerelle : indisponible",
+            gateway_status.NOT_CONFIGURED: "Passerelle : non configurée",
+        }
+        couleurs = {
+            gateway_status.LOCAL: "#39a997",
+            gateway_status.CLOUD: ACCENT,
+            gateway_status.UNAVAILABLE: DANGER,
+            gateway_status.NOT_CONFIGURED: MUTED,
+        }
+        if hasattr(self, "gateway_status_var"):
+            self.gateway_status_var.set(libelles.get(etat, libelles[gateway_status.UNAVAILABLE]))
+        if hasattr(self, "gateway_status_label"):
+            self.gateway_status_label.config(fg=couleurs.get(etat, MUTED))
 
     def _drain_events(self):
         try:
@@ -2134,6 +2970,60 @@ class LightController:
                 elif kind == "scan_error":
                     self.status_var.set("Recherche réseau impossible : {}".format(erreurs.court(payload)))
                     messagebox.showerror("Recherche Tuya", erreurs.court(payload), parent=self.root)
+                elif kind == "button_gateway_conversion":
+                    bouton, info, parent = payload
+                    self._conversion_bouton_en_cours = None
+                    try:
+                        self.ui_config.setdefault("button_gateways", {})[bouton["device_id"]] = info
+                        self._save_ui_config()
+                    except Exception as exc:
+                        core.write_log("Sauvegarde des passerelles de boutons impossible (%s)" % type(exc).__name__)
+                        messagebox.showerror(
+                            "Interrupteurs",
+                            "La passerelle a été validée, mais sa référence n'a pas pu être enregistrée.",
+                            parent=parent)
+                    else:
+                        bouton.update(info)
+                        self._demarrer_button_monitor()
+                        self.status_var.set("« {} » : surveillance locale avec repli cloud.".format(bouton.get("name", "Interrupteur")))
+                        messagebox.showinfo(
+                            "Interrupteurs",
+                            "La surveillance locale du bouton est configurée.\n\n"
+                            "Le cloud reste disponible en repli.",
+                            parent=parent)
+                elif kind == "button_gateway_conversion_error":
+                    nom, message = payload
+                    self._conversion_bouton_en_cours = None
+                    self.status_var.set("Conversion locale impossible pour « {} ».".format(nom))
+                    messagebox.showerror("Interrupteurs", message, parent=self.root)
+                elif kind == "gateway_conversion":
+                    nom, callback, fenetre = payload
+                    self._conversion_en_cours = None
+                    self._reconstruire_items()
+                    if callback is not None:
+                        try:
+                            callback()
+                        except Exception:
+                            pass
+                    if fenetre is not None:
+                        try:
+                            if fenetre.winfo_exists():
+                                fenetre.destroy()
+                        except tk.TclError:
+                            pass
+                    self.status_var.set("« {} » : on/off local via la passerelle.".format(nom))
+                    messagebox.showinfo(
+                        "Tuya local",
+                        "« {} » utilise maintenant l'on/off local via la passerelle.\n\n"
+                        "Les autres fonctions restent sur le cloud.".format(nom),
+                        parent=self.root)
+                elif kind == "gateway_conversion_error":
+                    nom, message = payload
+                    self._conversion_en_cours = None
+                    self.status_var.set("Conversion locale impossible pour « {} ».".format(nom))
+                    messagebox.showerror("Tuya local", message, parent=self.root)
+                elif kind == "gateway_status":
+                    self._afficher_etat_passerelle(payload)
                 elif kind == "button":
                     nom, (device_id, action) = index, payload
                     self._on_button_action(device_id, action, nom)
