@@ -169,7 +169,9 @@ Les actions qui ne sont pas des jeux ont aussi leur image :
     - Lien web : le favicon du site est compose sur la meme couverture.
 Le volet "Tags NFC et QR codes" gere tout ca : chaque tag est une
 CARTE SOMBRE dans le style du panneau de bureau (une grille qui se
-replace toute seule quand on redimensionne la fenetre). Chaque bulle
+replace toute seule quand on redimensionne la fenetre). Le fond reprend
+les halos multicolores du panneau (violet, cyan, rose, turquoise) sur un
+degrade nuit, calcules en basse resolution pour rester legers. Chaque bulle
 montre l'image de l'action EN GRAND (184x276 pixels) et un bouton
 "Jaquette" avec trois choix :
     - Generer automatiquement : jaquette Steam de l'appid (jeux),

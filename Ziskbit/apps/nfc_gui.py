@@ -10,6 +10,7 @@ doit pouvoir l'ouvrir (bouton dédié, serveur démarré au besoin).
 import importlib.util
 import geometrie_volets
 import io
+import math
 import os
 import shutil
 import socket
@@ -67,6 +68,75 @@ def titre_affichage(nom: str, action: dict | None = None) -> str:
         if nom_complet:
             return " ".join(nom_complet.split())
     return " ".join(str(nom or "").replace("-", " ").replace("_", " ").split())
+
+
+def _sprite_halo(couleur, diametre: int, seed: int = 0):
+    """Sprite RGBA texturé, repris du fondu radial du panneau de bureau."""
+    from PIL import Image
+    s = max(16, diametre // 2)
+    img = Image.new("RGBA", (s, s), (0, 0, 0, 0))
+    px = img.load()
+    r = s / 2
+    for y in range(s):
+        for x in range(s):
+            dx, dy = (x - r) / r, (y - r) / r
+            d = math.sqrt(dx * dx + dy * dy)
+            if d >= 1:
+                continue
+            base = (1 - d) ** 2
+            n = (math.sin(dx * 5 + seed) * math.cos(dy * 4 - seed)
+                 + math.sin((dx + dy) * 3 + seed * 2)) / 2
+            a = int(255 * base * (0.65 + 0.35 * (n * 0.5 + 0.5)))
+            px[x, y] = tuple(couleur) + (max(0, min(255, a)),)
+    return img.resize((diametre, diametre), Image.BICUBIC)
+
+
+def _generer_fond_halos(largeur: int, hauteur: int):
+    """Dégradé nuit + quatre halos multicolores, comme le panneau.
+
+    Le calcul est fait en quart de résolution puis agrandi : le rendu est
+    doux et le coût reste faible, même dans une fenêtre redimensionnée.
+    """
+    from PIL import Image, ImageColor
+    largeur, hauteur = max(1, largeur), max(1, hauteur)
+    c1 = ImageColor.getrgb("#10121c")
+    c2 = ImageColor.getrgb("#1a1430")
+    c3 = ImageColor.getrgb("#0f1d1a")
+    petit = Image.new("RGB", (48, 48))
+    px = petit.load()
+    for yy in range(48):
+        for xx in range(48):
+            t = (xx + yy) / 94.0
+            if t < 0.5:
+                u = t * 2
+                couleur = tuple(int(c1[k] * (1 - u) + c2[k] * u) for k in range(3))
+            else:
+                u = (t - 0.5) * 2
+                couleur = tuple(int(c2[k] * (1 - u) + c3[k] * u) for k in range(3))
+            px[xx, yy] = couleur
+    img = petit.resize((max(1, largeur // 4), max(1, hauteur // 4)),
+                       Image.BICUBIC).convert("RGBA")
+    sprites = [
+        _sprite_halo((124, 139, 255), 170, 1),   # violet
+        _sprite_halo((76, 201, 240), 190, 2),    # cyan
+        _sprite_halo((240, 114, 182), 160, 3),   # rose
+        _sprite_halo((63, 191, 143), 180, 4),    # turquoise
+    ]
+    # Positions du panneau à t=0, avec les mêmes couleurs et la même
+    # organisation : haut gauche, haut droit, bas gauche, bas droit.
+    blobs = [
+        (0, 60, 75, 95),
+        (1, largeur - 20, 60, 85),
+        (2, 130, hauteur - 80, 80),
+        (3, largeur - 90, hauteur - 35, 85),
+    ]
+    for indice, cx, cy, alpha in blobs:
+        sprite = sprites[indice]
+        sprite = sprite.copy()
+        sprite.putalpha(sprite.getchannel("A").point(lambda v: v * alpha // 255))
+        img.alpha_composite(sprite, (int(cx / 4 - sprite.width / 2),
+                                     int(cy / 4 - sprite.height / 2)))
+    return img.resize((largeur, hauteur), Image.BICUBIC).convert("RGB")
 
 # Bulles du volet : une bulle par action, jaquette grande et lisible
 # (environ 4 fois l'ancienne vignette de 44x66).
@@ -215,6 +285,21 @@ class TagsNfc:
     # --- construction -------------------------------------------------
     def _construire(self):
         parent = interface.volet_defilant(self.root, fond=BG)
+        self._canvas_halos = None
+        self._image_halos = None
+        self._id_halos = None
+        self._halos_attente = None
+        self._halos_taille = None
+        if Image is not None and ImageTk is not None:
+            # Canvas placé sous le contenu : les halos restent visibles
+            # dans les marges, sans modifier les cartes ni leur stabilité.
+            self._canvas_halos = tk.Canvas(
+                parent, bg=BG, highlightthickness=0, bd=0, takefocus=0)
+            self._canvas_halos.place(x=0, y=0, relwidth=1, relheight=1)
+            self._canvas_halos.tk.call("lower", self._canvas_halos._w)
+            self._id_halos = self._canvas_halos.create_image(
+                0, 0, anchor="nw", image="")
+            self._canvas_halos.bind("<Configure>", self._programmer_halos, add="+")
 
         entete = RoundedPanel(parent, fill=PANEL, pad=18, radius=22,
                               line=LINE, ombre=OMBRE)
@@ -257,6 +342,39 @@ class TagsNfc:
                                    anchor="w", justify="left")
         self.lbl_statut.pack(fill="x", padx=6, pady=(4, 2))
         interface.texte_fluide(self.lbl_statut, marge=24)
+        if self._canvas_halos is not None:
+            self._canvas_halos.tk.call("lower", self._canvas_halos._w)
+            self.root.after_idle(self._redessiner_halos)
+
+    def _programmer_halos(self, _event=None):
+        """Recalcule les halos après une rafale de redimensionnement."""
+        if self._canvas_halos is None:
+            return
+        if self._halos_attente is not None:
+            self.root.after_cancel(self._halos_attente)
+        self._halos_attente = self.root.after(150, self._redessiner_halos)
+
+    def _redessiner_halos(self):
+        self._halos_attente = None
+        if self._canvas_halos is None:
+            return
+        try:
+            largeur = self._canvas_halos.winfo_width()
+            hauteur = self._canvas_halos.winfo_height()
+        except tk.TclError:
+            return
+        if largeur < 20 or hauteur < 20 or (largeur, hauteur) == self._halos_taille:
+            return
+        self._halos_taille = (largeur, hauteur)
+        try:
+            image = _generer_fond_halos(largeur, hauteur)
+            photo = ImageTk.PhotoImage(image, master=self.root)
+            self._image_halos = photo       # référence anti-GC
+            self._canvas_halos.itemconfigure(self._id_halos, image=photo)
+            self._canvas_halos.tag_lower(self._id_halos)
+            self._canvas_halos.tk.call("lower", self._canvas_halos._w)
+        except Exception as exc:
+            journaliser_volet(f"Halos NFC : {exc}")
 
     def _statut(self, texte, erreur=False):
         self.lbl_statut.config(text=texte, fg=DANGER if erreur else MUTED)
