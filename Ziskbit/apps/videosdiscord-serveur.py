@@ -149,7 +149,7 @@ def creer_handler(dossier: Path):
             if cible.is_dir():
                 self._listing()
                 return
-            if not cible.is_file():
+            if not cible.is_file() or cible.suffix.lower() not in MIME:
                 self.send_error(404)
                 return
             self._fichier(cible)
@@ -159,7 +159,7 @@ def creer_handler(dossier: Path):
             if cible is None:
                 self.send_error(403)
                 return
-            if cible.is_file():
+            if cible.is_file() and cible.suffix.lower() in MIME:
                 self.send_response(200)
                 self.send_header("Content-Type", self._type(cible))
                 self.send_header("Accept-Ranges", "bytes")
