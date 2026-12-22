@@ -25,6 +25,7 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 
 import erreurs
 import interface
+import nfc_contexte
 
 try:
     from PIL import Image, ImageTk, ImageDraw, ImageColor
@@ -60,14 +61,10 @@ OMBRE = "#12141d"
 def titre_affichage(nom: str, action: dict | None = None) -> str:
     """Titre lisible pour l'interface, sans tirets techniques.
 
-    Le champ optionnel ``name`` est prioritaire (ex. FINAL FANTASY IX).
+    Le module de contexte utilise le nom fourni, les scripts et les URLs.
     Le nom technique reste inchangé pour les URLs, dossiers et tags.
     """
-    if isinstance(action, dict):
-        nom_complet = str(action.get("name") or "").strip()
-        if nom_complet:
-            return " ".join(nom_complet.split())
-    return " ".join(str(nom or "").replace("-", " ").replace("_", " ").split())
+    return nfc_contexte.titre_action(nom, action)
 
 
 def _sprite_halo(couleur, diametre: int, seed: int = 0):
@@ -526,7 +523,11 @@ class TagsNfc:
                     else "lien web", "script": "programme", "exe": "programme"}
         accents = {"steam": ACCENT, "xbox": "#9b59b6", "url": VERT,
                    "script": "#f0a35e", "exe": "#f0a35e"}
-        accent_type = accents.get(type_action, ACCENT)
+        categorie = nfc_contexte.categorie_action(nom, action)
+        accents_contexte = {"cours": ACCENT, "photos": "#4cc9f0",
+                            "lumiere": "#f0a35e", "ecrans": VERT,
+                            "musique": "#f072b6", "plex": "#e50914"}
+        accent_type = accents_contexte.get(categorie, accents.get(type_action, ACCENT))
 
         # Carte simple volontairement : pas de RoundedPanel par bulle,
         # pour conserver la stabilité du volet sur les vieilles versions Tk.
