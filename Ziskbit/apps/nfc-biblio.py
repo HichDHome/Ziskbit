@@ -980,6 +980,15 @@ def _couverture_lettre(nom_action: str, type_action: str = "programme") -> bytes
     return sortie.getvalue()
 
 
+def _titre_action(nom_action: str, action: dict | None = None) -> str:
+    """Nom lisible pour une couverture, sans changer l'identifiant technique."""
+    if isinstance(action, dict):
+        nom_complet = str(action.get("name") or "").strip()
+        if nom_complet:
+            return " ".join(nom_complet.split())
+    return " ".join(str(nom_action or "").replace("-", " ").replace("_", " ").split())
+
+
 def jaquette_action(nom_action: str, action: dict, timeout: int = 8) -> Path | None:
     """Jaquette ou pictogramme d'une action, selon son type.
 
@@ -987,28 +996,29 @@ def jaquette_action(nom_action: str, action: dict, timeout: int = 8) -> Path | N
     (appid direct, sinon recherche du nom). Programmes : icone extraite
     du fichier .exe, sauf interpreteur generique ou icone ratee. Liens
     web : favicon compose sur la meme couverture nuit. Si la source est
-    indisponible, une couverture generee prend le relais. Renvoie le
-    chemin ecrit, ou None.
+    indisponible, une couverture generee prend le relais. Le titre visible
+    utilise le champ ``name`` lorsqu'il existe, sinon le nom avec espaces.
+    Renvoie le chemin ecrit, ou None.
     """
     type_action = str((action or {}).get("type", "script")).lower()
+    titre = _titre_action(nom_action, action)
+    titre_recherche = titre.replace("-", " ").replace("_", " ")
     if type_action == "steam":
         chemin = telecharger_jaquette(
-            nom_action, nom_jeu=nom_action.replace("-", " "),
+            nom_action, nom_jeu=titre_recherche,
             appid=str(action.get("appid", "")).strip(), timeout=timeout)
         if chemin:
             return chemin
     elif type_action == "xbox":
         chemin = telecharger_jaquette(
-            nom_action,
-            nom_jeu=str(action.get("name", "")).strip() or nom_action.replace("-", " "),
-            timeout=timeout)
+            nom_action, nom_jeu=titre_recherche, timeout=timeout)
         if chemin:
             return chemin
     elif type_action == "url":
         url = str(action.get("url", ""))
         if url.startswith("playnite://"):
             chemin = telecharger_jaquette(nom_action,
-                                          nom_jeu=nom_action.replace("-", " "),
+                                          nom_jeu=titre_recherche,
                                           timeout=timeout)
             if chemin:
                 return chemin
@@ -1016,9 +1026,9 @@ def jaquette_action(nom_action: str, action: dict, timeout: int = 8) -> Path | N
             donnees = picto_depuis_favicon(url, timeout=timeout)
             picto = None
             if donnees and not _image_trop_sombre(donnees):
-                picto = _composer_picto(donnees, nom_action, "url")
+                picto = _composer_picto(donnees, titre, "url")
             if picto is None:
-                picto = _couverture_lettre(nom_action, "url")
+                picto = _couverture_lettre(titre, "url")
             return enregistrer_jaquette(nom_action, picto)
     else:
         chemin_exe = _premier_exe(action.get("run") if isinstance(action, dict) else None)
@@ -1026,15 +1036,15 @@ def jaquette_action(nom_action: str, action: dict, timeout: int = 8) -> Path | N
         if chemin_exe and not _exe_generique(chemin_exe):
             icone = _icone_exe(chemin_exe, taille=256)
             if icone and not _image_trop_sombre(icone):
-                picto = _composer_picto(icone, nom_action, type_action)
+                picto = _composer_picto(icone, titre, type_action)
         if picto is None:
             # Script lancant un interpreteur, exe sans icone ou echec
             # d'extraction : couverture generee.
-            picto = _couverture_lettre(nom_action, type_action)
+            picto = _couverture_lettre(titre, type_action)
         return enregistrer_jaquette(nom_action, picto)
     # Jeu ou lien Playnite introuvable : mieux vaut une couverture
     # generee qu'une page du telephone sans image.
-    return enregistrer_jaquette(nom_action, _couverture_lettre(nom_action, type_action))
+    return enregistrer_jaquette(nom_action, _couverture_lettre(titre, type_action))
 
 
 if __name__ == "__main__":
