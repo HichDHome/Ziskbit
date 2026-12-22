@@ -2044,7 +2044,7 @@ class SurveillanceC411:
                 data = api_get(self.base, "/surveillances")
                 self._poser_ui(lambda: self._charger(data, None))
             except Exception as exc:
-                self._poser_ui(lambda: self._charger(None, exc))
+                self._poser_ui(lambda e=exc: self._charger(None, e))
         threading.Thread(target=travail, daemon=True).start()
 
     def _charger(self, data, erreur):
@@ -2156,7 +2156,7 @@ class SurveillanceC411:
                 detail = exc.read().decode("utf-8", "replace")
                 self._poser_ui(lambda: self.statut_var.set("Refusé par le service : " + detail[:150]))
             except Exception as exc:
-                self._poser_ui(lambda: self.statut_var.set("Échec : " + erreurs.court(exc)))
+                self._poser_ui(lambda e=exc: self.statut_var.set("Échec : " + erreurs.court(e)))
         threading.Thread(target=travail, daemon=True).start()
 
     def _apres_enregistrement(self):
@@ -2172,7 +2172,7 @@ class SurveillanceC411:
                 api_post(self.base, "/surveillances", self.jeton, {"surveillances": liste})
                 self._poser_ui(self.actualiser_surveillances)
             except Exception as exc:
-                self._poser_ui(lambda: self.statut_var.set("Échec : " + erreurs.court(exc)))
+                self._poser_ui(lambda e=exc: self.statut_var.set("Échec : " + erreurs.court(e)))
         threading.Thread(target=travail, daemon=True).start()
 
     # --------------------------------------------------------------------- journal
@@ -2290,7 +2290,7 @@ class SurveillanceC411:
                 s = api_get(self.base, "/status")
                 self._poser_ui(lambda: self._afficher_etat(s, None))
             except Exception as exc:
-                self._poser_ui(lambda: self._afficher_etat(None, exc))
+                self._poser_ui(lambda e=exc: self._afficher_etat(None, e))
         threading.Thread(target=travail, daemon=True).start()
         self.root.after(3000, self.poll_etat)
 
