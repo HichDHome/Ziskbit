@@ -208,12 +208,16 @@ class TagsNfc:
         entete.pack(fill="x", padx=18, pady=(18, 10))
         tk.Label(entete.content, text="Tags NFC & QR codes",
                  font=("Segoe UI Semibold", 18), bg=PANEL, fg=TEXT).pack(anchor="w")
-        tk.Label(entete.content,
-                 text="Chaque action de nfc.json : écris-la dans un tag NFC ou imprime son QR code.",
-                 font=("Segoe UI", 10), bg=PANEL, fg=MUTED).pack(anchor="w", pady=(3, 8))
+        description = tk.Label(
+            entete.content,
+            text="Chaque action de nfc.json : écris-la dans un tag NFC ou imprime son QR code.",
+            font=("Segoe UI", 10), bg=PANEL, fg=MUTED)
+        description.pack(anchor="w", pady=(3, 8))
+        interface.texte_fluide(description, marge=32)
         self.lbl_serveur = tk.Label(entete.content, font=("Segoe UI", 10, "bold"),
                                     bg=PANEL, fg=MUTED, anchor="w")
         self.lbl_serveur.pack(fill="x")
+        interface.texte_fluide(self.lbl_serveur, marge=32)
         lignes = tk.Frame(entete.content, bg=PANEL)
         lignes.pack(fill="x", pady=(12, 0))
         ajouter_bouton = interface.rangee_fluide(lignes, espace=8, dessous=6)
@@ -228,6 +232,7 @@ class TagsNfc:
         self.carte_actions.pack(fill="x", padx=18, pady=(0, 8))
         self.cadre_cartes = tk.Frame(self.carte_actions, bg=BG)
         self.cadre_cartes.pack(fill="x")
+        self.cadre_cartes.columnconfigure(0, weight=1)
         # Disposition en bulles : recalculee quand la fenetre change de
         # largeur (debounce : un seul recalcul par rafale de Configure).
         self.cadre_cartes.bind("<Configure>", self._programmer_disposition)
@@ -238,6 +243,7 @@ class TagsNfc:
         self.lbl_statut = tk.Label(parent, font=("Segoe UI", 10), bg=BG, fg=MUTED,
                                    anchor="w", justify="left")
         self.lbl_statut.pack(fill="x", padx=6, pady=(4, 2))
+        interface.texte_fluide(self.lbl_statut, marge=24)
 
     def _statut(self, texte, erreur=False):
         self.lbl_statut.config(text=texte, fg=DANGER if erreur else MUTED)
@@ -295,10 +301,10 @@ class TagsNfc:
             largeur = self.cadre_cartes.winfo_width()
         except tk.TclError:
             return
-        if largeur < LARGEUR_BULLE:
+        if largeur < 120:
             return   # fenetre pas encore affichee : le Configure suivra
         colonnes = max(1, largeur // (LARGEUR_BULLE + 12))
-        cle = (len(self.bulles), colonnes)
+        cle = (len(self.bulles), colonnes, largeur)
         if cle == self._disposition_prevue:
             return
         self._disposition_prevue = cle
@@ -306,7 +312,73 @@ class TagsNfc:
             self.cadre_cartes.columnconfigure(colonne, weight=1)
         for i, bulle in enumerate(self.bulles):
             bulle.grid(row=i // colonnes, column=i % colonnes,
-                       padx=6, pady=6, sticky="new")
+                       padx=6, pady=6, sticky="nsew")
+        colonnes_effectives = max(1, min(colonnes, len(self.bulles)))
+        largeur_disponible = max(
+            80, (largeur - 12 * colonnes_effectives) // colonnes_effectives - 22)
+        for bulle in self.bulles:
+            info = getattr(bulle, "_nfc_info", None)
+            if info is not None:
+                info["largeur_disponible"] = largeur_disponible
+            self._programmer_adaptation_bulle(bulle)
+
+    def _programmer_adaptation_bulle(self, bulle):
+        """Programme un recalcul des images après une rafale de Configure."""
+        info = getattr(bulle, "_nfc_info", None)
+        if not info or info.get("attente") is not None:
+            return
+        try:
+            info["attente"] = self.root.after(
+                100, lambda b=bulle: self._adapter_bulle(b))
+        except tk.TclError:
+            pass
+
+    def _adapter_bulle(self, bulle):
+        """Adapte jaquette, QR et libellés à la largeur réelle de la carte."""
+        info = getattr(bulle, "_nfc_info", None)
+        if not info:
+            return
+        info["attente"] = None
+        try:
+            largeur = (info.get("largeur_disponible")
+                       or info["interieur"].winfo_width())
+        except tk.TclError:
+            return
+        if largeur < 80 or abs(largeur - info.get("largeur", 0)) < 6:
+            return
+        info["largeur"] = largeur
+        cible = max(96, min(420, largeur - 20))
+
+        if info.get("photo_label") is not None:
+            if abs(cible - info.get("largeur_jaquette", 0)) >= 6:
+                ancienne = info.get("photo_jaquette")
+                photo = self._photo_jaquette(info["nom"], largeur=cible)
+                if photo is not None:
+                    info["photo_label"].config(image=photo)
+                    info["photo_jaquette"] = photo
+                    info["largeur_jaquette"] = cible
+                    if ancienne in self.qr_images:
+                        self.qr_images.remove(ancienne)
+        elif info.get("cadre_vide") is not None:
+            info["cadre_vide"].config(width=cible)
+            for enfant in info["cadre_vide"].winfo_children():
+                if isinstance(enfant, tk.Label):
+                    enfant.config(wraplength=max(80, cible - 12))
+
+        if info.get("qr_label") is not None:
+            cible_qr = max(80, min(280, largeur - 60))
+            if abs(cible_qr - info.get("largeur_qr", 0)) >= 6:
+                ancien_qr = info.get("qr_photo")
+                qr = self._qr_photo(info["url"], largeur=cible_qr)
+                if qr is not None:
+                    info["qr_label"].config(image=qr)
+                    info["qr_photo"] = qr
+                    info["largeur_qr"] = cible_qr
+                    if ancien_qr in self.qr_images:
+                        self.qr_images.remove(ancien_qr)
+
+        if info.get("nom_label") is not None:
+            info["nom_label"].config(wraplength=max(120, largeur))
 
     def _bulle(self, nom: str, action: dict, config: dict) -> tk.Frame:
         """Une bulle = une carte nuit : jaquette, QR et actions."""
@@ -325,11 +397,15 @@ class TagsNfc:
         tk.Frame(bulle, bg=accent_type, height=3).pack(fill="x")
         interieur = tk.Frame(bulle, bg=PANEL)
         interieur.pack(fill="x", padx=10, pady=10)
+        photo_label = None
+        cadre_vide = None
+        etiquette_qr = None
 
         # Grande jaquette (ou cadre neutre tant qu'il n'y en a pas).
         photo = self._photo_jaquette(nom)
         if photo is not None:
-            tk.Label(interieur, image=photo, bg=PANEL).pack()
+            photo_label = tk.Label(interieur, image=photo, bg=PANEL)
+            photo_label.pack()
         else:
             cadre_vide = tk.Frame(interieur, bg=CHAMP, highlightthickness=1,
                                   highlightbackground=LINE, width=IMAGE_LARGEUR,
@@ -340,9 +416,11 @@ class TagsNfc:
                      font=("Segoe UI", 9), bg=CHAMP, fg=MUTED,
                      justify="center").place(relx=0.5, rely=0.5, anchor="center")
 
-        tk.Label(interieur, text=nom, font=("Segoe UI Semibold", 12),
-                 bg=PANEL, fg=TEXT, wraplength=IMAGE_LARGEUR - 6,
-                 justify="center").pack(pady=(10, 0))
+        label_nom = tk.Label(interieur, text=nom, font=("Segoe UI Semibold", 12),
+                             bg=PANEL, fg=TEXT, wraplength=IMAGE_LARGEUR - 6,
+                             justify="center")
+        label_nom.pack(pady=(10, 0))
+        interface.texte_fluide(label_nom, marge=20)
         tk.Label(interieur, text=libelles.get(type_action, type_action),
                  font=("Segoe UI", 9, "bold"), bg=PANEL, fg=accent_type).pack(pady=(2, 0))
 
@@ -384,6 +462,25 @@ class TagsNfc:
         PillButton(boutons, "Supprimer", lambda n=nom: self.supprimer(n),
                    variant="nuit_danger", width=58, height=28, police=8
                    ).grid(row=3, column=2, sticky="ew")
+        bulle._nfc_info = {
+            "nom": nom,
+            "url": url,
+            "interieur": interieur,
+            "photo_label": photo_label,
+            "photo_jaquette": photo,
+            "largeur_jaquette": IMAGE_LARGEUR if photo is not None else 0,
+            "cadre_vide": cadre_vide,
+            "nom_label": label_nom,
+            "qr_label": etiquette_qr,
+            "qr_photo": apercu,
+            "largeur_qr": IMAGE_LARGEUR if apercu is not None else 0,
+            "largeur": 0,
+            "attente": None,
+        }
+        interieur.bind(
+            "<Configure>",
+            lambda _e, b=bulle: self._programmer_adaptation_bulle(b))
+        self._programmer_adaptation_bulle(bulle)
         return bulle
 
     def imprimer_qr(self, nom: str, url: str):
@@ -439,7 +536,7 @@ appuyez sur Ctrl+P.</p>
         except Exception as exc:
             self._statut(f"Impression du QR impossible : {exc}")
 
-    def _qr_photo(self, url: str):
+    def _qr_photo(self, url: str, largeur: int = IMAGE_LARGEUR):
         if qrcode is None or ImageTk is None:
             return None
         try:
@@ -450,15 +547,15 @@ appuyez sur Ctrl+P.</p>
             qr.add_data(url)
             qr.make(fit=True)
             modules = qr.modules_count + 4        # bordure de 2 de chaque cote
-            qr.box_size = max(1, IMAGE_LARGEUR // modules)
+            qr.box_size = max(1, largeur // modules)
             image = qr.make_image(fill_color="black", back_color="white")
             # PilImage.width est le nombre de modules ; get_image() donne
             # le vrai PIL Image pour contrôler les pixels affichés.
             pil = image.get_image() if hasattr(image, "get_image") else image
-            if pil.width > IMAGE_LARGEUR:
+            if pil.width > largeur:
                 # URL tres longue : on reste dans la largeur de la bulle
-                haut = max(1, round(pil.height * IMAGE_LARGEUR / pil.width))
-                pil = pil.resize((IMAGE_LARGEUR, haut), Image.LANCZOS)
+                haut = max(1, round(pil.height * largeur / pil.width))
+                pil = pil.resize((largeur, haut), Image.LANCZOS)
             photo = ImageTk.PhotoImage(pil, master=self.root)
             self.qr_images.append(photo)
             return photo
@@ -469,7 +566,7 @@ appuyez sur Ctrl+P.</p>
     def _dossier_disquettes(self) -> Path:
         return Path(self.serveur.DOSSIER) / "disquettes"
 
-    def _photo_jaquette(self, nom: str):
+    def _photo_jaquette(self, nom: str, largeur: int = IMAGE_LARGEUR):
         """Grande jaquette de la bulle, ou None si absente."""
         chemin = self.serveur.chemin_jaquette(nom)
         if chemin is None or Image is None or ImageTk is None:
@@ -480,7 +577,10 @@ appuyez sur Ctrl+P.</p>
             # PhotoImage morte dans la bulle.
             with Image.open(io.BytesIO(chemin.read_bytes())) as image:
                 image.load()
-                image.thumbnail((IMAGE_LARGEUR, IMAGE_HAUTEUR), Image.LANCZOS)
+                ratio = image.height / max(1, image.width)
+                hauteur = max(1, round(largeur * ratio))
+                if image.size != (largeur, hauteur):
+                    image = image.resize((largeur, hauteur), Image.LANCZOS)
                 # Coins arrondis peints avec la couleur de la carte : le
                 # rendu reste fiable même sur les versions Tk sans alpha.
                 fond = ImageColor.getrgb(PANEL)
