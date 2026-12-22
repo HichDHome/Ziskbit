@@ -187,25 +187,46 @@ def _telecharger(hit: dict) -> Path | None:
             return None
 
 
-def chemin_fond(nom_action: str, categorie: str | None = None) -> Path | None:
-    """Choisit un fond stable pour une action, ou ``None`` en repli.
-
-    Le tri par identifiant et le hash du nom rendent le choix reproductible
-    même si l'ordre des résultats Pixabay change.
-    """
+def _hits_tries(nom_action: str, categorie: str | None = None,
+                variante: int | None = None) -> list[dict]:
+    """Ordonne les résultats de façon stable pour une action/variante."""
     hits = _recherche()
-    if not hits:
-        return None
     hits = sorted((h for h in hits if isinstance(h, dict)
                    and str(h.get("id") or "").isdigit()),
                   key=lambda h: int(h["id"]))
     if not hits:
-        return None
+        return []
     cle = f"{nom_action or ''}|{categorie or ''}".encode("utf-8")
     index = int(hashlib.sha256(cle).hexdigest(), 16) % len(hits)
-    ordre = hits[index:] + hits[:index]
-    for hit in ordre[:4]:
+    if variante is not None:
+        index = (index + max(0, int(variante))) % len(hits)
+    return hits[index:] + hits[:index]
+
+
+def chemin_fond(nom_action: str, categorie: str | None = None,
+                variante: int | None = None) -> Path | None:
+    """Choisit un fond stable pour une action, ou ``None`` en repli."""
+    for hit in _hits_tries(nom_action, categorie, variante)[:4]:
         chemin = _telecharger(hit)
         if chemin is not None:
             return chemin
     return None
+
+
+def propositions_fonds(nom_action: str, categorie: str | None = None,
+                       nombre: int = 6) -> list[Path]:
+    """Télécharge au plus ``nombre`` fonds distincts pour les aperçus.
+
+    La recherche n'est faite qu'une fois pour toute la série ; les variantes
+    sans photo retombent sur le fond procedural du générateur.
+    """
+    if nombre <= 0:
+        return []
+    chemins: list[Path] = []
+    for hit in _hits_tries(nom_action, categorie):
+        chemin = _telecharger(hit)
+        if chemin is not None and chemin not in chemins:
+            chemins.append(chemin)
+        if len(chemins) >= max(1, nombre):
+            break
+    return chemins

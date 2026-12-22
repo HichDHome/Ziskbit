@@ -176,15 +176,13 @@ degrade nuit, avec visibilite renforcee et canvas replacé au fond après
 chaque reconstruction ; calcul en basse resolution pour rester leger. Chaque bulle
 montre l'image de l'action EN GRAND (184x276 pixels) et un bouton
 "Jaquette" avec trois choix :
-    - Generer automatiquement : jaquette Steam de l'appid (jeux),
-      icone du programme (fichier .exe) ou favicon du site (lien web).
-      Pour un script qui lance un interpreteur (Python, wscript,
-      PowerShell...), l'icone de l'interpreteur ne dirait rien :
-      une couverture est generee a la place (ambient coloré, halos,
-      monogramme a une ou deux lettres, tuile en verre, nom et type ;
-      meme nom = meme visuel).
-      Pareil si l'icone extraite ressort illisible (quasi noire),
-      ou si la source est indisponible.
+    - Generer 6 maquettes... : cree six variantes completes a partir de
+      la jaquette Steam de l'appid (jeux), de l'icone du programme
+      (fichier .exe) ou du favicon du site (lien web). Une fenetre
+      presente les six apercus : clique sur "Choisir" pour en enregistrer
+      une, ou "Annuler" pour conserver l'image actuelle. Les variantes
+      changent de palette et, si PIXABAY_API_KEY est configuree, de fond.
+      Sans source exploitable, six couvertures generees sont proposees.
     - Choisir une image... : n'importe quelle image du PC (redimensionnee
       en 600x900 max) ;
     - Supprimer la jaquette.
@@ -211,7 +209,7 @@ Pixabay Content License (https://pixabay.com/service/terms/).
 Si l'icone d'un programme sort vide ou toute noire (vieilles icones
 sans canal alpha), elle est reconstruite depuis le masque monochrome
 de l'icone : le picto reste lisible. Pour regenerer les pictos des
-actions existantes : bouton "Jaquette" puis "Generer automatiquement".
+actions existantes : bouton "Jaquette" puis "Generer 6 maquettes...".
 L'image est conservee dans disquettes/<nom>/jaquette.png (renommage et
 suppression la suivent comme le reste). Sans Internet, la couverture
 generee prend le relais. Si le volet affiche un probleme, il est

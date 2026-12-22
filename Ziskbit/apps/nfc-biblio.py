@@ -814,10 +814,15 @@ def _fond_couverture(accent, accent_secondaire, source=None, photo=None):
     return Image.alpha_composite(toile, grille)
 
 
-def _photo_fond(nom_action: str, categorie: str | None = None):
+_PHOTO_AUTO = object()
+
+
+def _photo_fond(nom_action: str, categorie: str | None = None,
+                variante: int | None = None, chemin=_PHOTO_AUTO):
     """Ouvre le fond Pixabay choisi, ou renvoie None en repli."""
     try:
-        chemin = nfc_pixabay.chemin_fond(nom_action, categorie)
+        if chemin is _PHOTO_AUTO:
+            chemin = nfc_pixabay.chemin_fond(nom_action, categorie, variante)
     except Exception as exc:
         log(f"recherche de fond Pixabay impossible : {exc}")
         return None
@@ -948,7 +953,8 @@ def _dessiner_symbole(dessin, categorie: str, cx: float, cy: float,
 
 def _composer_picto(donnees: bytes, nom_action: str = "",
                     type_action: str = "programme",
-                    categorie: str | None = None) -> bytes | None:
+                    categorie: str | None = None, variante: int = 0,
+                    photo_chemin=_PHOTO_AUTO) -> bytes | None:
     """Icône sur une couverture nuit arrondie, lisible en petit format.
 
     La couleur dominante de l'icône colore le halo ; le fond reste sombre
@@ -974,8 +980,15 @@ def _composer_picto(donnees: bytes, nom_action: str = "",
         if max(accent) < 120:
             facteur = 120 / max(1, max(accent))
             accent = tuple(min(255, round(c * facteur)) for c in accent)
-        photo = _photo_fond(nom_action, categorie)
-        toile = _fond_couverture(accent, accent, icone, photo=photo)
+        accent_secondaire = accent
+        if variante:
+            base = int(hashlib.sha256(
+                str(nom_action or "?").lower().encode("utf-8")).hexdigest(), 16)
+            accent, accent_secondaire = _PALETTE_COUVERTURES[
+                (base + variante) % len(_PALETTE_COUVERTURES)]
+        photo = _photo_fond(nom_action, categorie, variante,
+                            chemin=photo_chemin)
+        toile = _fond_couverture(accent, accent_secondaire, icone, photo=photo)
         if max(icone.size) < 360:
             cote = min(360, max(icone.size) * 3)
             icone = icone.resize((cote, cote), Image.LANCZOS)
@@ -1075,7 +1088,8 @@ def _image_trop_sombre(donnees: bytes) -> bool:
 
 
 def _couverture_lettre(nom_action: str, type_action: str = "programme",
-                       categorie: str | None = None) -> bytes:
+                       categorie: str | None = None, variante: int = 0,
+                       photo_chemin=_PHOTO_AUTO) -> bytes:
     """Couverture 600x900 : ambient, picto contextuel ou monogramme.
 
     Le même nom donne toujours le même visuel. Les catégories détectées
@@ -1085,9 +1099,10 @@ def _couverture_lettre(nom_action: str, type_action: str = "programme",
     nom = str(nom_action or "").strip().replace("-", " ").replace("_", " ")
     categorie = categorie or nfc_contexte.categorie_action(nom, {"type": type_action})
     cle = (nom or "?").lower().encode("utf-8")
+    base = int(hashlib.sha256(cle).hexdigest(), 16)
     accent, accent_secondaire = _PALETTE_COUVERTURES[
-        int(hashlib.sha256(cle).hexdigest(), 16) % len(_PALETTE_COUVERTURES)]
-    photo = _photo_fond(nom, categorie)
+        (base + variante) % len(_PALETTE_COUVERTURES)]
+    photo = _photo_fond(nom, categorie, variante, chemin=photo_chemin)
     toile = _fond_couverture(accent, accent_secondaire, photo=photo)
     if categorie not in nfc_contexte.CATEGORIES_SPECIFIQUES:
         mots = [mot for mot in nom.split() if mot]
@@ -1129,6 +1144,72 @@ def _couverture_lettre(nom_action: str, type_action: str = "programme",
     sortie = io.BytesIO()
     toile.save(sortie, "PNG")
     return sortie.getvalue()
+
+
+def _source_pour_propositions(nom_action: str, action: dict, type_action: str,
+                              titre_recherche: str, categorie: str,
+                              timeout: int):
+    """Charge une seule fois la source commune aux six maquettes."""
+    url = str(action.get("url", ""))
+    if type_action in ("steam", "xbox") or (
+            type_action == "url" and url.startswith("playnite://")):
+        appid = str(action.get("appid", "")).strip() if type_action == "steam" else ""
+        donnees = _donnees_jaquette_steam(appid, timeout=timeout)
+        if donnees is None and titre_recherche:
+            donnees = _donnees_jaquette_steam(
+                _appid_steam_par_nom(titre_recherche, timeout=timeout),
+                timeout=timeout)
+        return donnees
+    if type_action == "url":
+        return picto_depuis_favicon(url, timeout=timeout)
+    if categorie not in nfc_contexte.CATEGORIES_SPECIFIQUES:
+        chemin_exe = _premier_exe(action.get("run"))
+        if chemin_exe and not _exe_generique(chemin_exe):
+            return _icone_exe(chemin_exe, taille=256)
+    return None
+
+
+def propositions_jaquettes(nom_action: str, action: dict, nombre: int = 6,
+                           timeout: int = 8) -> list[bytes]:
+    """Produit ``nombre`` maquettes complètes sans toucher au fichier courant.
+
+    La source (jaquette de jeu, icône ou favicon) est commune ; les fonds
+    Pixabay et les palettes changent d'une variante à l'autre. Sans source
+    exploitable, six couvertures générées sont produites quand même.
+    """
+    if nombre <= 0:
+        return []
+    action = action if isinstance(action, dict) else {}
+    type_action = str(action.get("type", "script") or "script").lower()
+    titre = _titre_action(nom_action, action)
+    categorie = nfc_contexte.categorie_action(nom_action, action)
+    titre_recherche = titre.replace("-", " ").replace("_", " ")
+    source = _source_pour_propositions(
+        nom_action, action, type_action, titre_recherche, categorie, timeout)
+    if source is not None and _image_trop_sombre(source):
+        source = None
+    try:
+        photos = nfc_pixabay.propositions_fonds(nom_action, categorie, nombre)
+    except Exception as exc:
+        log(f"propositions Pixabay impossible : {exc}")
+        photos = []
+    resultat: list[bytes] = []
+    for variante in range(nombre):
+        photo_chemin = photos[variante % len(photos)] if photos else None
+        donnees = None
+        if source is not None:
+            try:
+                donnees = _composer_picto(
+                    source, titre, type_action, categorie,
+                    variante=variante, photo_chemin=photo_chemin)
+            except Exception as exc:
+                log(f"variante {variante + 1} impossible : {exc}")
+        if donnees is None:
+            donnees = _couverture_lettre(
+                titre, type_action, categorie,
+                variante=variante, photo_chemin=photo_chemin)
+        resultat.append(donnees)
+    return resultat
 
 
 def _titre_action(nom_action: str, action: dict | None = None) -> str:
