@@ -164,22 +164,25 @@ automatiquement :
       une seule fois).
 Les actions qui ne sont pas des jeux ont aussi leur image :
     - Programme (fichier .exe, script...) : l'icone du programme est
-      extraite du fichier et posee sur une couverture nuit avec halo,
-      tuile arrondie, nom et type de l'action ;
+      extraite du fichier et posee sur une couverture nuit enrichie :
+      ambient floute de l'icone, halos, tuile en verre, monogramme,
+      nom et type de l'action ;
     - Lien web : le favicon du site est compose sur la meme couverture.
 Le volet "Tags NFC et QR codes" gere tout ca : chaque tag est une
 CARTE SOMBRE dans le style du panneau de bureau (une grille qui se
 replace toute seule quand on redimensionne la fenetre). Le fond reprend
 les halos multicolores du panneau (violet, cyan, rose, turquoise) sur un
-degrade nuit, calcules en basse resolution pour rester legers. Chaque bulle
+degrade nuit, avec visibilite renforcee et canvas replacé au fond après
+chaque reconstruction ; calcul en basse resolution pour rester leger. Chaque bulle
 montre l'image de l'action EN GRAND (184x276 pixels) et un bouton
 "Jaquette" avec trois choix :
     - Generer automatiquement : jaquette Steam de l'appid (jeux),
       icone du programme (fichier .exe) ou favicon du site (lien web).
       Pour un script qui lance un interpreteur (Python, wscript,
       PowerShell...), l'icone de l'interpreteur ne dirait rien :
-      une couverture est generee a la place (fond nuit, halo coloré,
-      grande lettre initiale, nom et type ; meme nom = meme visuel).
+      une couverture est generee a la place (ambient coloré, halos,
+      monogramme a une ou deux lettres, tuile en verre, nom et type ;
+      meme nom = meme visuel).
       Pareil si l'icone extraite ressort illisible (quasi noire),
       ou si la source est indisponible.
     - Choisir une image... : n'importe quelle image du PC (redimensionnee

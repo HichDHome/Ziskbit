@@ -125,10 +125,10 @@ def _generer_fond_halos(largeur: int, hauteur: int):
     # Positions du panneau à t=0, avec les mêmes couleurs et la même
     # organisation : haut gauche, haut droit, bas gauche, bas droit.
     blobs = [
-        (0, 60, 75, 95),
-        (1, largeur - 20, 60, 85),
-        (2, 130, hauteur - 80, 80),
-        (3, largeur - 90, hauteur - 35, 85),
+        (0, 60, 75, 120),
+        (1, largeur - 20, 60, 110),
+        (2, 130, hauteur - 80, 105),
+        (3, largeur - 90, hauteur - 35, 110),
     ]
     for indice, cx, cy, alpha in blobs:
         sprite = sprites[indice]
@@ -366,6 +366,9 @@ class TagsNfc:
         if largeur < 20 or hauteur < 20 or (largeur, hauteur) == self._halos_taille:
             return
         self._halos_taille = (largeur, hauteur)
+        if largeur * hauteur > 16_000_000:
+            journaliser_volet("Halos NFC : fond trop grand, affichage ignoré")
+            return
         try:
             image = _generer_fond_halos(largeur, hauteur)
             photo = ImageTk.PhotoImage(image, master=self.root)
@@ -414,6 +417,10 @@ class TagsNfc:
                              font=("Segoe UI", 10), bg=BG, fg=DANGER
                              ).grid(row=len(self.bulles), column=0, pady=2)
             self._disposer_bulles()
+            if self._canvas_halos is not None:
+                # Les nouvelles cartes sont créées après le canvas : on le
+                # replace explicitement au fond pour ne jamais les masquer.
+                self._canvas_halos.tk.call("lower", self._canvas_halos._w)
         except Exception as exc:
             self._statut(erreurs.complet(exc, "Lecture de nfc.json"), erreur=True)
 
