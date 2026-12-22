@@ -286,7 +286,7 @@ ITEMS_BANDEAU = (
     ("climat", "Climat", None, "climat"),
     ("fiches", "Fiches", None, "fiches"),
     ("minuteur", "Minuteur", None, "minuteur"),
-    ("monitoring_lcd", "Monitoring LCD", "monitoring_lcd", None),
+    ("monitoring_lcd", "Surveillance LCD", "monitoring_lcd", None),
 )
 URL_METEO = "http://127.0.0.1:8415/meteo"
 URL_STOCKAGE = "http://127.0.0.1:8415/stockage"

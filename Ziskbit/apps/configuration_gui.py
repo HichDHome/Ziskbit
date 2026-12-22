@@ -1644,7 +1644,7 @@ class Parametres:
                     except Exception:
                         etat = None
                     if etat is None:
-                        self.etat_boitier.config(text="Service Monitoring LCD arrêté",
+                        self.etat_boitier.config(text="Service Surveillance LCD arrêté",
                                                  fg=MUTED)
                     elif etat.get("absent"):
                         self.etat_boitier.config(text="Écran non détecté sur ce PC",
@@ -2510,7 +2510,7 @@ class Parametres:
 
         SERVICES = [
             ("stockage", "Gestion réseau (disques)"),
-            ("monitoring_lcd", "Monitoring LCD (écran du boîtier)"),
+            ("monitoring_lcd", "Surveillance LCD (écran du boîtier)"),
             ("nfc", "NFC & QR codes"),
             ("midi", "MIDI (contrôleurs)"),
             ("camera", "Caméra & vidéosurveillance"),
@@ -2741,8 +2741,8 @@ class Parametres:
         tk.Label(carte.content,
                  text="Ces cases masquent ou affichent les cartes sans arrêter de service. "
                       "Pour une carte liée à un service, l'arrêt du service la masque aussi. "
-                      "Minuteur est une carte ; Monitoring LCD est un service distinct. "
-                      "Afficher Minuteur lance automatiquement Monitoring LCD si nécessaire.",
+                      "Minuteur est une carte ; Surveillance LCD est un service distinct. "
+                      "Afficher Minuteur lance automatiquement Surveillance LCD si nécessaire.",
                  bg=PANEL, fg=MUTED, font=("Segoe UI", 8), wraplength=620,
                  justify="left").pack(anchor="w", pady=(4, 0))
 
