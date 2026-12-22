@@ -292,6 +292,10 @@ class Surcouche:
         self.thread = None
         self._cfg = config_lire()
         self._cfg_quand = 0.0
+        self._root = None
+        self._reveil = None
+        self._wake_lock = threading.Lock()
+        self._wake_pending = False
 
     def cfg_fraiche(self) -> dict:
         """Config relue au plus toutes les 0,8 s (changements à chaud)."""
@@ -300,6 +304,27 @@ class Surcouche:
             self._cfg = config_lire()
             self._cfg_quand = _time.time()
         return self._cfg
+
+    def _veiller_tick(self):
+        """Demande un tick immédiat, sans bloquer l'appelant.
+
+        Le callback est coalescé : une rafale d'événements ne crée pas une
+        cascade de ticks. Si Tk refuse l'appel depuis ce thread, le tick de
+        repli à 30 ms traitera la file.
+        """
+        root = self._root
+        reveil = self._reveil
+        if root is None or reveil is None:
+            return
+        with self._wake_lock:
+            if self._wake_pending:
+                return
+            self._wake_pending = True
+        try:
+            root.after(0, reveil)
+        except Exception:
+            with self._wake_lock:
+                self._wake_pending = False
 
     def afficher(self, picto, pourcent=None, titre="", cle_action=None):
         cfg = self.cfg_fraiche()
@@ -320,14 +345,17 @@ class Surcouche:
                 except Exception:
                     # Un son invalide ne doit jamais empêcher la pastille.
                     pass
+        # Ne pas tronquer le titre ici : le wrapping sur 2 lignes max avec
+        # ellipse est géré au rendu (voir _wrapper_texte dans _boucle).
+        # La file est remplie avant le démarrage : le premier tick la voit
+        # immédiatement, même si l'initialisation Tk prend du temps.
+        self.file.put((str(picto), pourcent, str(titre)[:200],
+                       str(cle_action) if cle_action else None))
         if self.thread is None:
             self.thread = threading.Thread(
                 target=_boucle, args=(self,), daemon=True, name="surcouche")
             self.thread.start()
-        # Ne pas tronquer le titre ici : le wrapping sur 2 lignes max avec
-        # ellipse est géré au rendu (voir _wrapper_texte dans _boucle).
-        self.file.put((str(picto), pourcent, str(titre)[:200],
-                       str(cle_action) if cle_action else None))
+        self._veiller_tick()
 
 
 def _dessiner_pilule(L: int, H: int, s: float, theme: dict, coul: str):
@@ -392,6 +420,38 @@ def _boucle(surc):
         import pictos_animes
     except Exception:
         pictos_animes = None
+    # Les frames sont coûteuses à dessiner (24 images) mais réutilisables.
+    # Le cache et le calcul différé restent dans le thread Tk, sans GIL
+    # partagé avec un worker qui ralentirait l'apparition.
+    cache_frames = {}
+    gif_echecs = set()
+    gif_differe = {"cle": None, "quand": 0.0}
+
+    def cle_gif(origine, couleur, logo=None):
+        try:
+            version = os.path.getmtime(logo) if logo else None
+        except OSError:
+            version = None
+        return (origine, couleur, logo, version)
+
+    def generer_gif_sync(cle):
+        """Calcule les frames d'un couple (picto, couleur, logo)."""
+        origine, couleur, logo, _version = cle
+        if logo:
+            data = pictos_animes.gif_depuis_icône(logo)
+            if not data:
+                return None
+            import io as _io
+            gif = Image.open(_io.BytesIO(data))
+            frames = []
+            for fi in range(gif.n_frames):
+                gif.seek(fi)
+                frames.append(gif.convert("RGBA").copy())
+            return frames
+        if origine in pictos_animes.PICTOS_ANIMES:
+            return pictos_animes.generer_frames(
+                pictos_animes.PICTOS_ANIMES[origine], couleur)
+        return None
 
     # Pillow ≥ 9.1 : Image.Resampling.LANCZOS ; alias historique sinon.
     RESAMPLE = getattr(Image, "Resampling", Image).LANCZOS
@@ -498,7 +558,8 @@ def _boucle(surc):
             "taille_personnalisee": False,
             "gif_frames": None, "gif_idx": 0, "gif_quand": 0.0,
             "gif_actif": False, "gif_picto": None, "picto_origine": "",
-            "picto_photo": None, "cle_action": None, "position": "bas"}
+            "picto_photo": None, "cle_action": None, "position": "bas",
+            "after_id": None}
 
     def geometrie(cfg, decalage=0.0, nb_lignes=1):
         s = cfg["echelle"]
@@ -564,6 +625,8 @@ def _boucle(surc):
         # logo du programme ; sinon animation générique associée au picto.
         etat["gif_actif"] = False
         etat["gif_frames"] = None
+        etat["gif_cache_key"] = None
+        etat["gif_en_attente"] = False
         origine = etat.get("picto_origine") or etat["picto"]
         if pictos_animes is not None:
             reg = dict((cfg.get("types") or {}).get(origine, {}) or {})
@@ -573,23 +636,27 @@ def _boucle(surc):
             if reg.get("gif", True) and (
                     reg.get("logo")
                     or not str(etat["picto"]).startswith("img:")):
+                gif_possible = False
                 try:
                     logo = reg.get("logo")
-                    if logo:
-                        # GIF animé avec le logo du programme
-                        data = pictos_animes.gif_depuis_icône(logo)
-                        if data:
-                            import io as _io
-                            gif = Image.open(_io.BytesIO(data))
-                            frames = []
-                            for fi in range(gif.n_frames):
-                                gif.seek(fi)
-                                frames.append(gif.convert("RGBA").copy())
-                    elif origine in pictos_animes.PICTOS_ANIMES:
-                        # Animation générique associée au picto
-                        frames = pictos_animes.generer_frames(
-                            pictos_animes.PICTOS_ANIMES[origine],
-                            etat["couleur"])
+                    gif_possible = bool(logo or origine in pictos_animes.PICTOS_ANIMES)
+                    if gif_possible:
+                        cle_cache = cle_gif(origine, etat["couleur"], logo)
+                        if cle_cache in gif_echecs:
+                            # Ne pas boucler sur un GIF illisible : conserver
+                            # l'emoji/image de secours.
+                            frames = None
+                            etat["gif_cache_key"] = None
+                        else:
+                            etat["gif_cache_key"] = cle_cache
+                            frames = cache_frames.get(cle_cache)
+                            if frames is None:
+                                # Aperçu statique pendant le calcul différé.
+                                if gif_differe["cle"] != cle_cache:
+                                    gif_differe["cle"] = cle_cache
+                                    gif_differe["quand"] = _time.time() + 0.300
+                            elif gif_differe["cle"] == cle_cache:
+                                gif_differe["cle"] = None
                     else:
                         frames = None
                 except Exception as exc:
@@ -602,6 +669,8 @@ def _boucle(surc):
                     etat["gif_actif"] = True
                     etat["gif_idx"] = 0
                     etat["gif_quand"] = _time.time()
+                elif gif_possible and etat["gif_cache_key"] is not None:
+                    etat["gif_en_attente"] = True
         cv.delete("all")
         etat["photo"] = ImageTk.PhotoImage(
             img_ss.resize((L, H), RESAMPLE), master=root)
@@ -620,11 +689,11 @@ def _boucle(surc):
             # Conserver la référence PhotoImage jusqu'au prochain redraw.
             etat["picto_photo"] = photo_picta
             picto_id = cv.create_image(cx, cy, image=photo_picta)
-        elif etat["gif_actif"]:
-            # Le GIF animé est collé sur le badge dans publier() : pas
-            # d'emoji texte par-dessus.
+        elif etat["gif_actif"] or etat.get("gif_en_attente"):
+            # GIF ou aperçu en attente : aucun glyphe emoji à charger.
+            # Le GIF sera collé sur le badge dans publier().
             picto_id = cv.create_text(cx, cy, text="",
-                                      font=("Segoe UI Emoji", 10), fill=texte)
+                                      font=("Segoe UI", 10), fill=texte)
         else:
             picto_id = cv.create_text(
                 cx, cy - int(1 * s), text=emoji_icône(etat["picto"]),
@@ -741,6 +810,7 @@ def _boucle(surc):
         publier(cfg, courant if cible is not None else None)
 
     def tick():
+        etat["after_id"] = None
         maintenant = _time.time()
         cfg = surc.cfg_fraiche()
         # Échelle effective : taille de l'action si personnalisée, sinon globale.
@@ -748,8 +818,29 @@ def _boucle(surc):
         echelle_action = (etat.get("taille_type", 1.0)
                           if etat.get("taille_personnalisee") else cfg["echelle"])
         cfg_rendu["echelle"] = round(echelle_action, 3)
-        if (cfg_rendu["theme"], cfg_rendu["echelle"],
-                etat["couleur"]) != etat["cle"]:
+        gif_change = False
+        if gif_differe["cle"] is not None and _time.time() >= gif_differe["quand"]:
+            cle_diff = gif_differe["cle"]
+            gif_differe["cle"] = None
+            try:
+                frames_diff = generer_gif_sync(cle_diff)
+            except Exception as exc:
+                import sys as _sys
+                print("GIF generation impossible pour %s : %r"
+                      % (cle_diff[0], exc), file=_sys.stderr, flush=True)
+                frames_diff = None
+            if frames_diff:
+                cache_frames[cle_diff] = frames_diff
+                gif_echecs.discard(cle_diff)
+                if cle_diff == etat.get("gif_cache_key"):
+                    gif_change = True
+            elif cle_diff == etat.get("gif_cache_key"):
+                gif_echecs.add(cle_diff)
+                etat["gif_cache_key"] = None
+                etat["gif_en_attente"] = False
+                gif_change = True
+        if gif_change or (cfg_rendu["theme"], cfg_rendu["echelle"],
+                          etat["couleur"]) != etat["cle"]:
             construire(cfg_rendu)
         # Vide la file : le dernier evenement gagne.
         dernier = None
@@ -758,6 +849,7 @@ def _boucle(surc):
                 dernier = surc.file.get_nowait()
         except queue.Empty:
             pass
+        en_sortie = False
         if dernier is not None:
             picto, pourcent, titre, cle_action = dernier
             # Personnalisation par action (prioritaire) ou par type.
@@ -802,14 +894,19 @@ def _boucle(surc):
             etat["deadline"] = maintenant + cfg["duree"]
             if not etat["visible"]:
                 etat["visible"] = True
-                etat["alpha"] = 0.0
+                # Une seule étape d'incrément jusqu'à l'opacité : le premier
+                # tick affiche la pastille à 100 % au lieu d'attendre deux ticks.
+                etat["alpha"] = 0.70
                 etat["montee"] = 12.0
                 root.deiconify()
                 root.lift()
             dessine(cfg_rendu)
         elif etat["visible"] and (maintenant >= etat["deadline"] or not cfg["actif"]):
+            en_sortie = True
             # Fondu de sortie : l'alpha descend, la fenêtre se retire à 0.
-            etat["alpha"] -= 0.18
+            # 16 ms au lieu de 33 ms : 0.09 conserve approximativement
+            # la même durée de fondu de sortie.
+            etat["alpha"] -= 0.09
             if etat["alpha"] <= 0.0:
                 etat["visible"] = False
                 etat["courant"] = None
@@ -817,14 +914,14 @@ def _boucle(surc):
                 root.withdraw()
         # Fondu d'entrée + glissé vers le haut pendant l'apparition.
         if etat["visible"]:
-            if etat["alpha"] < 1.0:
-                etat["alpha"] = min(1.0, etat["alpha"] + 0.14)
+            if not en_sortie and etat["alpha"] < 1.0:
+                etat["alpha"] = min(1.0, etat["alpha"] + 0.30)
             try:
                 root.attributes("-alpha", round(etat["alpha"], 2))
             except Exception:
                 pass
             if etat["montee"] > 0.0:
-                etat["montee"] = max(0.0, etat["montee"] - 1.5)
+                etat["montee"] = max(0.0, etat["montee"] - 3.0)
                 geometrie(cfg_rendu, etat["montee"],
                           nb_lignes=etat.get("nb_lignes", 1))
         # Avance l'animation GIF du badge, si active et visible.
@@ -834,11 +931,31 @@ def _boucle(surc):
                 etat["gif_quand"] = _time.time()
                 publier(cfg_rendu,
                         etat["courant"] if etat["cible"] is not None else None)
-        root.after(33 if etat["visible"] else 120, tick)
+        etat["after_id"] = root.after(16 if etat["visible"] else 30, tick)
 
+    def reveil():
+        """Exécuté dans le thread Tk : annule le tick de repli et traite
+        immédiatement la file, sans empiler les callbacks."""
+        with surc._wake_lock:
+            surc._wake_pending = False
+        ident = etat.get("after_id")
+        if ident is not None:
+            try:
+                root.after_cancel(ident)
+            except Exception:
+                pass
+            etat["after_id"] = None
+        tick()
+
+    surc._root = root
+    surc._reveil = reveil
     root.withdraw()
-    root.after(120, tick)
+    # Si l'événement est déjà en file au démarrage, ne pas ajouter les
+    # 30 ms d'attente du tick de repos.
+    etat["after_id"] = root.after(0 if not surc.file.empty() else 30, tick)
     root.mainloop()
+    surc._root = None
+    surc._reveil = None
 
 
 SURCOUCHE = Surcouche()
