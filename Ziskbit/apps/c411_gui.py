@@ -67,6 +67,152 @@ ETIQUETTES_ETAT = {
 }
 
 
+def _dimension_ecran(fen, largeur, hauteur):
+    """Borne une geometry a l'ecran, notamment sur les ecrans verticaux."""
+    disponible_largeur = max(320, fen.winfo_screenwidth() - 40)
+    disponible_hauteur = max(240, fen.winfo_screenheight() - 40)
+    largeur = max(320, min(int(largeur), disponible_largeur))
+    hauteur = max(240, min(int(hauteur), disponible_hauteur))
+    x = max(0, (fen.winfo_screenwidth() - largeur) // 2)
+    y = max(0, (fen.winfo_screenheight() - hauteur) // 2)
+    return largeur, hauteur, x, y
+
+
+def _preparer_fenetre(fen, cle, largeur, hauteur, minsize=(420, 300), sur_fermer=None):
+    """Restaure la geometry d'un volet et la sauvegarde a sa fermeture."""
+    largeur, hauteur, x, y = _dimension_ecran(fen, largeur, hauteur)
+    fen.minsize(min(minsize[0], largeur), min(minsize[1], hauteur))
+    if not geometrie_volets.restaurer(fen, cle):
+        fen.geometry(f"{largeur}x{hauteur}+{x}+{y}")
+
+    def fermer():
+        geometrie_volets.sauvegarder(fen, cle)
+        if sur_fermer is not None:
+            sur_fermer()
+        fen.destroy()
+
+    fen.protocol("WM_DELETE_WINDOW", fermer)
+
+
+def _repartir_lignes(largeurs, largeur):
+    """Repartit des largeurs sur des lignes sans depasser ``largeur``."""
+    lignes = []
+    ligne = []
+    utilise = 0
+    for index, largeur_element in enumerate(largeurs):
+        largeur_element = max(1, int(largeur_element))
+        if ligne and utilise + largeur_element > max(1, int(largeur)):
+            lignes.append(ligne)
+            ligne = []
+            utilise = 0
+        ligne.append(index)
+        utilise += largeur_element
+    if ligne:
+        lignes.append(ligne)
+    return lignes
+
+
+class LigneFlexible(tk.Frame):
+    """Une barre dont les elements passent sur la ligne suivante si necesaire."""
+
+    def __init__(self, parent, bg=BG, **kwargs):
+        super().__init__(parent, bg=bg, **kwargs)
+        self._elements = []
+        self._largeur_reflow = 0
+        self._wraps_adaptes = set()
+        self._en_reflow = False
+        # Les enfants sont places en absolu : leur demande de taille ne doit
+        # pas imposer une largeur minimale a cette barre.
+        self.pack_propagate(False)
+        self.bind("<Configure>", self._reflow)
+
+    def ajouter(self, widget, padx=0, pady=0, expand=False, side="left"):
+        self._elements.append((widget, padx, pady, expand, side))
+        self._largeur_reflow = 0
+        self._reflow()
+        return widget
+
+    @staticmethod
+    def _marges(valeur):
+        if isinstance(valeur, (tuple, list)):
+            gauche = int(valeur[0] or 0) if valeur else 0
+            droite = int(valeur[1] or 0) if len(valeur) > 1 else gauche
+            return gauche, droite
+        marge = int(valeur or 0)
+        return marge, marge
+
+    def _reflow(self, _event=None):
+        if self._en_reflow or not self._elements:
+            return
+        largeur_actuelle = self.winfo_width()
+        # Avant le premier passage Tk, utiliser une largeur de travail ; le
+        # <Configure> suivant refliera avec la largeur reelle du parent.
+        largeur = largeur_actuelle if largeur_actuelle >= 40 else 320
+        self._en_reflow = True
+        try:
+            infos = []
+            for widget, padx, pady, expand, side in self._elements:
+                gauche, droite = self._marges(padx)
+                haut, bas = self._marges(pady)
+                disponible = max(40, largeur - gauche - droite)
+                try:
+                    exigee = widget.winfo_reqwidth()
+                    if isinstance(widget, tk.Label):
+                        if exigee > disponible:
+                            widget.configure(wraplength=disponible)
+                            self._wraps_adaptes.add(widget)
+                            exigee = widget.winfo_reqwidth()
+                        elif widget in self._wraps_adaptes:
+                            widget.configure(wraplength=0)
+                            self._wraps_adaptes.discard(widget)
+                            exigee = widget.winfo_reqwidth()
+                            if exigee > disponible:
+                                widget.configure(wraplength=disponible)
+                                self._wraps_adaptes.add(widget)
+                                exigee = widget.winfo_reqwidth()
+                    hauteur = widget.winfo_reqheight()
+                except Exception:
+                    exigee, hauteur = 80, 30
+                infos.append({"widget": widget, "largeur": max(40, exigee),
+                              "hauteur": max(1, hauteur), "gauche": gauche,
+                              "droite": droite, "haut": haut, "bas": bas,
+                              "expand": expand, "side": side})
+            lignes = _repartir_lignes([i["largeur"] + i["gauche"] + i["droite"] for i in infos], largeur)
+            y = 0
+            largeur_demandee = 1
+            for ligne in lignes:
+                total = sum(i["largeur"] + i["gauche"] + i["droite"] for i in (infos[n] for n in ligne))
+                supplement = max(0, largeur - total)
+                extensibles = [n for n in ligne if infos[n]["expand"]]
+                x = 0
+                hauteur_ligne = 0
+                for n in ligne:
+                    info = infos[n]
+                    largeur_element = info["largeur"]
+                    if info["expand"] and extensibles:
+                        largeur_element += supplement / len(extensibles)
+                    # Ne jamais laisser un element depasser la barre, meme si
+                    # sa demande initiale etait plus large que l'ecran.
+                    maximum = max(40, largeur - info["gauche"] - info["droite"])
+                    largeur_element = min(largeur_element, maximum)
+                    widget = info["widget"]
+                    widget.place(x=int(x + info["gauche"]), y=int(y + info["haut"]),
+                                 width=max(1, int(largeur_element)), height=max(1, int(info["hauteur"])))
+                    x += info["gauche"] + int(largeur_element) + info["droite"]
+                    hauteur_ligne = max(hauteur_ligne, info["haut"] + info["hauteur"] + info["bas"])
+                largeur_demandee = max(largeur_demandee, x)
+                y += hauteur_ligne
+            # Avec pack(fill="x"), la largeur reelle est imposée par le parent.
+            # Avec pack(anchor="w"), on conserve la largeur des lignes.
+            if largeur_actuelle < 40:
+                self.configure(width=max(1, largeur_demandee), height=max(1, y))
+            else:
+                self.configure(width=largeur_actuelle, height=max(1, y))
+            self._largeur_reflow = largeur_actuelle
+        finally:
+            self._en_reflow = False
+
+
 class Bouton(tk.Canvas):
     """Bouton pilule sombre : accent, teal, danger, quiet."""
 
@@ -210,30 +356,27 @@ def service_local() -> tuple[dict, dict]:
 
 ARBRE_SECOURS = {
     "Films & Vidéos": {
-        # Numéros réels du tracker : 2030 films, 2060 animés films, 2070 documentaires,
-        # 2080 spectacles, 2090 concerts, 5000 séries, 5070 animés séries,
-        # 5060 sport, 5080 émissions TV.
         "Film": ["2030"], "Série TV": ["5000"], "Animation": ["2060"],
-        "Animation Série": ["5070"], "Documentaire": ["2070"], "Série Documentaire": ["2070"],
+        "Animation Série": ["5070"], "Documentaire": ["2070"], "Série Documentaire": ["2000"],
         "Emission TV": ["5080"], "Concert": ["2090"], "Spectacle": ["2080"], "Sport": ["5060"],
-        "Vidéo-clips": ["2000"], "Autre": ["2000"],
+        "Vidéo-clips": ["2050"], "Collection": ["2010"],
     },
     "Ebook": {
         "Ebooks": ["7020"], "BDs": ["7030"], "Comics": ["7030"],
         "Magazines": ["7010"], "Livres audio": ["3030"],
     },
-    "Musique": {"Musique": ["3000"], "Podcast Radio": ["3000"], "Samples": ["3050"]},
+    "Musique": {"Musique": ["3010"], "Podcast Radio": ["3050"], "Samples": ["3050"]},
     "Logiciel": {
-        "Windows": ["4000"], "Linux": ["4000"], "Mac": ["4000"],
-        "Smartphone": ["4000"], "Formation": ["4000"], "Autre": ["4000"],
+        "Windows": ["4000"], "Linux": ["4030"], "Mac": ["4030"],
+        "Smartphone": ["4060"], "Formation": ["4040"], "Autre": ["4050"],
     },
     "Jeu Vidéo": {
         "Windows": ["4050"], "Linux": ["4050"], "Mac": ["4050"],
-        "PlayStation": ["1080", "1110", "1150"], "Xbox": ["1040", "1050", "1140"],
-        "Wii": ["1030"], "NDS / 3DS": ["1010"], "Autre": ["1000", "4050"],
+        "PlayStation": ["1080"], "Xbox": ["1040"],
+        "Wii": ["1030"], "NDS / 3DS": ["1030", "1090"], "Autre": ["1090"],
     },
-    "Émulation": {"Émulateurs": ["1000"], "Roms": ["1000"]},
-    "GPS": {"GPS": ["4000"], "Android": ["4000"], "Autre": ["4000"]},
+    "Émulation": {"Émulateurs": ["4050"], "Roms": ["1090"]},
+    "GPS": {"GPS": ["4050", "4060"], "Android": ["4060"], "Autre": ["4050"]},
 }
 
 
@@ -316,6 +459,7 @@ class SurveillanceC411:
         self._tri = "seeders"  # ou "ajout"
         self.profil_marge_var = tk.StringVar(value="⬇ …")
         self.profil_zen_var = tk.StringVar(value="Z …")
+        self._textes_adaptatifs = []
 
         self._style()
         self._construire_coque()
@@ -376,10 +520,9 @@ class SurveillanceC411:
         else:
             largeur = 1100
             hauteur = min(900, self.hauteur_ecran - 90)
+        largeur, hauteur, x, y = _dimension_ecran(self.root, largeur, hauteur)
         self.largeur_fenetre, self.hauteur_fenetre = largeur, hauteur
-        x = max(0, (self.largeur_ecran - largeur) // 2)
-        y = max(0, (self.hauteur_ecran - hauteur) // 2 - 20)
-        self.root.minsize(760, 480)
+        self.root.minsize(min(480, largeur), min(360, hauteur))
         self.root.geometry(f"{largeur}x{hauteur}+{x}+{y}")
 
     def _basculer_affichage(self):
@@ -428,14 +571,13 @@ class SurveillanceC411:
         self.contenu = droite
         latte.place(x=0, y=0, relheight=1.0, width=64)
         latte.lift()
-        barre = tk.Frame(droite, bg=BG)
+        barre = LigneFlexible(droite, bg=BG)
         barre.pack(fill="x", padx=24, pady=(16, 8))
         self.titre_page_var = tk.StringVar(value="Tendances")
-        tk.Label(barre, textvariable=self.titre_page_var, bg=BG, fg=TEXT,
-                 font=(POLICE, 17, "bold")).pack(side="left")
+        barre.ajouter(tk.Label(barre, textvariable=self.titre_page_var, bg=BG, fg=TEXT,
+                               font=(POLICE, 17, "bold")), padx=(0, 12))
         # Compteurs C411 : icônes inspirées du site, valeurs en Go et en Zen.
         self.profil_zone = tk.Frame(barre, bg=BG)
-        self.profil_zone.pack(side="right", padx=(0, 12))
         self.profil_marge_label = tk.Label(
             self.profil_zone, textvariable=self.profil_marge_var, bg=BG, fg=TEAL,
             font=(POLICE, 9, "bold"), cursor="hand2")
@@ -446,12 +588,13 @@ class SurveillanceC411:
         self.profil_zen_label.pack(side="left")
         for label in (self.profil_marge_label, self.profil_zen_label):
             label.bind("<ButtonRelease-1>", lambda _e: self.actualiser_profil(True))
+        barre.ajouter(self.profil_zone, padx=(0, 12))
         self.etat_var = tk.StringVar(value="Connexion…")
         self.etat_label = tk.Label(barre, textvariable=self.etat_var, bg=BG, fg=MUTED,
                                    font=(POLICE, 10, "bold"))
-        self.etat_label.pack(side="right", padx=(0, 12))
-        Bouton(barre, "Mode compact" if self.etendu else "Mode étendu",
-               self._basculer_affichage, width=116).pack(side="right")
+        barre.ajouter(self.etat_label, padx=(0, 12), side="right")
+        barre.ajouter(Bouton(barre, "Mode compact" if self.etendu else "Mode étendu",
+                             self._basculer_affichage, width=116), side="right")
 
         self.host = tk.Frame(droite, bg=BG)
         self.host.pack(fill="both", expand=True, padx=24, pady=(0, 16))
@@ -460,6 +603,27 @@ class SurveillanceC411:
         self._construire_nouveautes()
         self._construire_recherche()
         self._construire_surveillances()
+        self.host.bind("<Configure>", self._adapter_textes)
+        self._adapter_textes()
+
+    def _adapter_textes(self, _event=None):
+        """Adapte les wraplength aux largeurs reelles du contenu."""
+        try:
+            largeur = self.host.winfo_width()
+        except tk.TclError:
+            return
+        if largeur < 80:
+            return
+        for label in list(self._textes_adaptatifs):
+            try:
+                if not label.winfo_exists():
+                    continue
+                disponible = largeur - 48
+                if label is getattr(self, "details_text", None) and self.bloc_fiche.winfo_ismapped():
+                    disponible = self.bloc_fiche.winfo_width() - 170
+                label.configure(wraplength=max(120, int(disponible)))
+            except (tk.TclError, AttributeError):
+                continue
 
     def _montrer_page(self, nom: str):
         for cle, page in self.pages.items():
@@ -521,34 +685,34 @@ class SurveillanceC411:
         self.pages["tendances"] = page
 
         # Ligne de filtres : groupes + tri + compteur (comme une bibliothèque VOD)
-        filtres = tk.Frame(page, bg=BG)
+        filtres = LigneFlexible(page, bg=BG)
         filtres.pack(fill="x", pady=(0, 10))
         self.boutons_filtres = {}
         for groupe in ("Tout", "Films", "Série TV", "Animation", "Jeux PC"):
             b = tk.Label(filtres, text=groupe, bg=BG, fg=MUTED,
                          font=(POLICE, 10, "bold"), cursor="hand2", padx=10, pady=4)
-            b.pack(side="left")
+            filtres.ajouter(b)
             b.bind("<ButtonRelease-1>", lambda _e, g=groupe: self._filtrer_groupe(g))
             self.boutons_filtres[groupe] = b
         self.tri_var = tk.StringVar(value="Par seeders")
         tri = tk.Label(filtres, textvariable=self.tri_var, bg=BG, fg=ACCENT,
                        font=(POLICE, 10, "bold"), cursor="hand2", padx=10, pady=4)
-        tri.pack(side="left", padx=(14, 0))
+        filtres.ajouter(tri, padx=(14, 0))
         tri.bind("<ButtonRelease-1>", lambda _e: self._basculer_tri())
-        tk.Label(filtres, text="Par ligne", bg=BG, fg=MUTED,
-                 font=(POLICE, 9)).pack(side="left", padx=(14, 4))
+        filtres.ajouter(tk.Label(filtres, text="Par ligne", bg=BG, fg=MUTED,
+                                 font=(POLICE, 9)), padx=(14, 4))
         self.combo_ligne = ttk.Combobox(filtres, state="readonly", width=4,
                                        values=["8", "12", "16"])
         self.combo_ligne.set(str(self.titres_par_ligne))
-        self.combo_ligne.pack(side="left")
+        filtres.ajouter(self.combo_ligne)
         self.combo_ligne.bind("<<ComboboxSelected>>", self._changer_titres_par_ligne)
         self.bouton_masques = tk.Label(filtres, text="Masqués (0)", bg=BG, fg=MUTED,
                                        font=(POLICE, 9), cursor="hand2")
-        self.bouton_masques.pack(side="left", padx=(14, 0))
+        filtres.ajouter(self.bouton_masques, padx=(14, 0))
         self.bouton_masques.bind("<ButtonRelease-1>", lambda _e: self._afficher_masques())
         self.compte_tend_var = tk.StringVar(value="")
-        tk.Label(filtres, textvariable=self.compte_tend_var, bg=BG, fg=MUTED,
-                 font=(POLICE, 9)).pack(side="right")
+        filtres.ajouter(tk.Label(filtres, textvariable=self.compte_tend_var, bg=BG, fg=MUTED,
+                                 font=(POLICE, 9)), side="right")
 
         # Grille de jaquettes, défilement vertical
         cadre = tk.Frame(page, bg=BG)
@@ -568,8 +732,10 @@ class SurveillanceC411:
         tk.Label(page, textvariable=self.vide_dl_var, bg=BG, fg=MUTED,
                  font=(POLICE, 9)).pack(anchor="w", pady=(4, 0))
         self.erreur_dl_var = tk.StringVar(value="")
-        tk.Label(page, textvariable=self.erreur_dl_var, bg=BG, fg=DANGER,
-                 font=(POLICE, 8), wraplength=620, justify="left").pack(fill="x", pady=(4, 0))
+        self.erreur_dl_label = tk.Label(page, textvariable=self.erreur_dl_var, bg=BG, fg=DANGER,
+                                        font=(POLICE, 8), wraplength=620, justify="left")
+        self.erreur_dl_label.pack(fill="x", pady=(4, 0))
+        self._textes_adaptatifs.append(self.erreur_dl_label)
         self.action_dl_var = tk.StringVar(value="")
         tk.Label(page, textvariable=self.action_dl_var, bg=BG, fg=TEXT,
                  font=(POLICE, 9)).pack(anchor="w", pady=(2, 0))
@@ -578,20 +744,20 @@ class SurveillanceC411:
         page = tk.Frame(self.host, bg=BG)
         self.pages["nouveautes"] = page
 
-        filtres = tk.Frame(page, bg=BG)
+        filtres = LigneFlexible(page, bg=BG)
         filtres.pack(fill="x", pady=(0, 10))
         self.boutons_filtres_nouveautes = {}
         for groupe in ("Tout", "Films", "Série TV", "Animation", "Jeux PC"):
             b = tk.Label(filtres, text=groupe, bg=BG, fg=MUTED,
                          font=(POLICE, 10, "bold"), cursor="hand2", padx=10, pady=4)
-            b.pack(side="left")
+            filtres.ajouter(b)
             b.bind("<ButtonRelease-1>", lambda _e, g=groupe: self._filtrer_groupe_nouveautes(g))
             self.boutons_filtres_nouveautes[groupe] = b
-        tk.Label(filtres, text="100 plus récentes · date décroissante", bg=BG, fg=ACCENT,
-                 font=(POLICE, 9, "bold")).pack(side="left", padx=(14, 0))
+        filtres.ajouter(tk.Label(filtres, text="100 plus récentes · date décroissante", bg=BG,
+                                 fg=ACCENT, font=(POLICE, 9, "bold")), padx=(14, 0))
         self.compte_nouveautes_var = tk.StringVar(value="")
-        tk.Label(filtres, textvariable=self.compte_nouveautes_var, bg=BG, fg=MUTED,
-                 font=(POLICE, 9)).pack(side="right")
+        filtres.ajouter(tk.Label(filtres, textvariable=self.compte_nouveautes_var, bg=BG, fg=MUTED,
+                                 font=(POLICE, 9)), side="right")
 
         cadre = tk.Frame(page, bg=BG)
         cadre.pack(fill="both", expand=True)
@@ -607,8 +773,10 @@ class SurveillanceC411:
         tk.Label(page, textvariable=self.vide_nouveautes_var, bg=BG, fg=MUTED,
                  font=(POLICE, 9)).pack(anchor="w", pady=(4, 0))
         self.erreur_nouveautes_var = tk.StringVar(value="")
-        tk.Label(page, textvariable=self.erreur_nouveautes_var, bg=BG, fg=DANGER,
-                 font=(POLICE, 8), wraplength=620, justify="left").pack(fill="x", pady=(4, 0))
+        self.erreur_nouveautes_label = tk.Label(page, textvariable=self.erreur_nouveautes_var, bg=BG, fg=DANGER,
+                                                font=(POLICE, 8), wraplength=620, justify="left")
+        self.erreur_nouveautes_label.pack(fill="x", pady=(4, 0))
+        self._textes_adaptatifs.append(self.erreur_nouveautes_label)
         self.action_nouveautes_var = tk.StringVar(value="")
         tk.Label(page, textvariable=self.action_nouveautes_var, bg=BG, fg=TEXT,
                  font=(POLICE, 9)).pack(anchor="w", pady=(2, 0))
@@ -647,19 +815,24 @@ class SurveillanceC411:
             hauteur = max(minimum * 4, int(self.hauteur_fenetre * 0.6))
         w_hauteur = (hauteur - 240) // 3  # garde ~40 px de marge verticale
         # Nombre de titres par ligne choisi dans l'option d'affichage
-        # (8, 12 ou 16) ; réduit seulement si la largeur est trop juste.
+        # (8, 12 ou 16) ; réduit jusqu'a une colonne si la largeur est juste.
         cols = int(getattr(self, "titres_par_ligne", 8) or 8)
         if cols not in (8, 12, 16):
             cols = 8
-        while cols > 2 and (largeur - 12) // cols - 28 < 80:
+        while cols > 1 and (largeur + 12) // cols - 28 < 80:
             cols -= 1
+        # Une carte fait w + 16 px et la colonne w + 28 px. Le maximum
+        # suivant garantit cols * pas_x - 12 <= largeur, meme a 560 px.
+        w_largeur = max(1, (largeur + 12) // cols - 28)
         if w_hauteur < 120:
-            # Pas assez de hauteur pour deux lignes lisibles.
-            w = max(minimum, (largeur - 12) // cols - 28)
+            # Pas assez de hauteur pour deux lignes lisibles : on conserve
+            # la taille demandee tant qu'elle tient dans la largeur.
+            w = min(max(minimum, 80), w_largeur)
         else:
             # La hauteur réduit la taille des jaquettes, pas le nombre de
             # colonnes ; la grille est centrée s'il reste de la place.
-            w = max(80, min(w_hauteur, (largeur - 12) // cols - 28))
+            w = min(w_hauteur, w_largeur)
+        w = max(1, min(w, w_largeur))
         pas_x = w + 28  # 16 px de carte + 12 px d'espacement
         return (w, int(w * 1.5)), cols, pas_x
 
@@ -816,10 +989,7 @@ class SurveillanceC411:
         ecran_hauteur = self.root.winfo_screenheight()
         largeur = max(320, min(1200, ecran_largeur - 80))
         hauteur = max(300, min(850, ecran_hauteur - 80))
-        x = max(0, (ecran_largeur - largeur) // 2)
-        y = max(0, (ecran_hauteur - hauteur) // 2)
-        fen.geometry(f"{largeur}x{hauteur}+{x}+{y}")
-        fen.minsize(min(560, largeur), min(360, hauteur))
+        _preparer_fenetre(fen, "c411_synopsis", largeur, hauteur, minsize=(420, 300))
 
         cadre = tk.Frame(fen, bg=CARTE, padx=24, pady=20,
                          highlightthickness=1, highlightbackground=LINE)
@@ -830,7 +1000,7 @@ class SurveillanceC411:
                  font=(POLICE, 11, "bold")).pack(anchor="w")
         titre_label = tk.Label(entete, text=titre, bg=CARTE, fg=TEXT,
                                font=(POLICE, 18, "bold"), justify="left", anchor="w",
-                               wraplength=max(280, largeur - 100))
+                               wraplength=max(120, largeur - 100))
         titre_label.pack(fill="x", anchor="w", pady=(4, 0))
         meta = " · ".join(p for p in (infos.get("resolution"), infos.get("format"),
                                       infos.get("extension")) if p)
@@ -838,13 +1008,13 @@ class SurveillanceC411:
         if meta:
             meta_label = tk.Label(entete, text=meta, bg=CARTE, fg=MUTED,
                                   font=(POLICE, 14), justify="left", anchor="w",
-                                  wraplength=max(280, largeur - 100))
+                                  wraplength=max(120, largeur - 100))
             meta_label.pack(fill="x", anchor="w", pady=(8, 0))
 
         corps = infos.get("synopsis") or infos.get("message") or "Pas de synopsis."
         texte = tk.Text(cadre, wrap="word", bg=CARTE, fg=TEXT,
                         font=(POLICE, 30), spacing1=10, spacing2=6, spacing3=10,
-                        padx=8, pady=8, relief="flat", borderwidth=0,
+                        width=30, height=15, padx=8, pady=8, relief="flat", borderwidth=0,
                         insertbackground=TEXT, selectbackground=ACCENT,
                         selectforeground="#ffffff")
         barre = ttk.Scrollbar(cadre, orient="vertical", command=texte.yview)
@@ -867,7 +1037,7 @@ class SurveillanceC411:
 
         def adapter(_e=None):
             try:
-                disponible = max(280, cadre.winfo_width() - 52)
+                disponible = max(120, cadre.winfo_width() - 52)
             except tk.TclError:
                 return
             titre_label.configure(wraplength=disponible)
@@ -1496,37 +1666,41 @@ class SurveillanceC411:
     def _construire_recherche(self):
         contenu = tk.Frame(self.host, bg=BG)
         self.pages["recherche"] = contenu
-        tk.Label(contenu, text="Cherche un titre sur C411, limite-le à une catégorie. Clique une jaquette "
+        description_recherche = tk.Label(contenu, text="Cherche un titre sur C411, limite-le à une catégorie. Clique une jaquette "
                                "pour la fiche, puis télécharge ou surveille.",
                  bg=BG, fg=MUTED, font=(POLICE, 9), wraplength=900,
-                 justify="left").pack(anchor="w", pady=(0, 10))
+                 justify="left")
+        description_recherche.pack(anchor="w", pady=(0, 10))
+        self._textes_adaptatifs.append(description_recherche)
 
-        ligne = tk.Frame(contenu, bg=BG)
+        ligne = LigneFlexible(contenu, bg=BG)
         ligne.pack(fill="x")
         self.combo_dom_recherche = ttk.Combobox(ligne, state="readonly", width=17)
-        self.combo_dom_recherche.pack(side="left", padx=(0, 4))
+        ligne.ajouter(self.combo_dom_recherche, padx=(0, 4))
         self.combo_sous_recherche = ttk.Combobox(ligne, state="readonly", width=17)
-        self.combo_sous_recherche.pack(side="left", padx=(0, 6))
+        ligne.ajouter(self.combo_sous_recherche, padx=(0, 6))
         self.combo_dom_recherche.bind("<<ComboboxSelected>>", lambda _e: self._remplir_sous_recherche())
         self._remplir_categories_recherche()
         self.champ_recherche = tk.Entry(ligne, font=(POLICE, 10), relief="flat", bg=CARTE,
                                         fg=TEXT, insertbackground=TEXT,
                                         highlightthickness=1, highlightbackground=LINE,
                                         highlightcolor=ACCENT)
-        self.champ_recherche.pack(side="left", fill="x", expand=True, ipady=5)
+        ligne.ajouter(self.champ_recherche, expand=True)
         self.champ_recherche.bind("<Return>", lambda _e: self.rechercher())
         self.bouton_recherche = Bouton(ligne, "Chercher", self.rechercher, variant="accent", width=96)
-        self.bouton_recherche.pack(side="left", padx=(8, 0))
+        ligne.ajouter(self.bouton_recherche, padx=(8, 0))
 
-        boutons = tk.Frame(contenu, bg=BG)
+        boutons = LigneFlexible(contenu, bg=BG)
         boutons.pack(anchor="w", pady=(8, 4))
-        Bouton(boutons, "⬇ Télécharger la sélection", self.telecharger_selection,
-               variant="teal", width=190).pack(side="left")
-        Bouton(boutons, "＋ Surveiller ce titre", self.surveiller_selection,
-               width=160).pack(side="left", padx=(8, 0))
+        boutons.ajouter(Bouton(boutons, "⬇ Télécharger la sélection", self.telecharger_selection,
+                               variant="teal", width=190))
+        boutons.ajouter(Bouton(boutons, "＋ Surveiller ce titre", self.surveiller_selection,
+                               width=160), padx=(8, 0))
         self.message_recherche = tk.StringVar(value="")
-        tk.Label(contenu, textvariable=self.message_recherche, bg=BG, fg=MUTED,
-                 font=(POLICE, 9)).pack(anchor="w")
+        self.message_recherche_label = tk.Label(contenu, textvariable=self.message_recherche, bg=BG, fg=MUTED,
+                                                font=(POLICE, 9), wraplength=900, justify="left")
+        self.message_recherche_label.pack(anchor="w")
+        self._textes_adaptatifs.append(self.message_recherche_label)
 
         # Grille type Plex Desktop : jaquettes, titre, poids, résolution, extension
         cadre = tk.Frame(contenu, bg=BG)
@@ -1542,12 +1716,13 @@ class SurveillanceC411:
         # Survol géré par _survol_polling, voir canvas_cartes.
 
         # Fiche (affiche + synopsis) : affichée à la sélection d'une jaquette
-        self.bloc_fiche = tk.Frame(contenu, bg=BG)
+        self.bloc_fiche = LigneFlexible(contenu, bg=BG)
         self.affiche_label = tk.Label(self.bloc_fiche, bg=BG, anchor="nw")
-        self.affiche_label.pack(side="left", padx=(0, 12))
+        self.bloc_fiche.ajouter(self.affiche_label, padx=(0, 12))
         self.details_text = tk.Label(self.bloc_fiche, bg=BG, fg=TEXT, font=(POLICE, 9),
                                      wraplength=620, justify="left", anchor="nw")
-        self.details_text.pack(side="left", fill="both", expand=True)
+        self.bloc_fiche.ajouter(self.details_text, expand=True)
+        self._textes_adaptatifs.append(self.details_text)
         self._details_photo = None
         self._details_rid = ""
 
@@ -1575,6 +1750,13 @@ class SurveillanceC411:
             numeros = self.arbre.get(domaine, {}).get(sous, ())
         return ",".join(dict.fromkeys(str(n) for n in numeros))
 
+    def _categorie_recherche_complete(self) -> str:
+        domaine, sous = self.combo_dom_recherche.get(), self.combo_sous_recherche.get()
+        if domaine == "Tous domaines" or sous == "Toutes":
+            return ""
+        valeur = f"{domaine} · {sous}"
+        return valeur if domaine in self.arbre and sous in self.arbre[domaine] else ""
+
     def rechercher(self):
         q = self.champ_recherche.get().strip()
         if len(q) < 2:
@@ -1584,6 +1766,9 @@ class SurveillanceC411:
         numeros = self._numeros_categorie_choisie()
         if numeros:
             chemin += "&cat=" + urllib.parse.quote(numeros)
+        categorie_complete = self._categorie_recherche_complete()
+        if categorie_complete:
+            chemin += "&categorie=" + urllib.parse.quote(categorie_complete)
         self.bouton_recherche.set_text("Recherche…")
         self.message_recherche.set("Recherche en cours sur C411…")
         # On vide la grille : sinon les anciens résultats restent affichés
@@ -1666,6 +1851,7 @@ class SurveillanceC411:
                  "zone_img": zone_img, "image": image, "titre": titre, "meta": meta,
                  "overlay": overlay, "olabel": olabel, "photo": None, "taille": taille,
                  "hash": rid, "zoom": 1.0, "ov": 0.0, "anim": False,
+                 "categorie_complete": r.get("categorie_complete") or "",
                  "poids": format_taille(r.get("taille")),
                  "photo_source": self._images_pil.get(rid)}
         self._attacher_survol(carte, "recherche")
@@ -1712,9 +1898,13 @@ class SurveillanceC411:
             self.message_recherche.set("Clique d'abord une jaquette dans la grille.")
             return
         self.message_recherche.set("Ajout en cours…")
+        corps = {"id": rid}
+        categorie_complete = self.cartes_recherche[rid].get("categorie_complete") or ""
+        if categorie_complete:
+            corps["categorie"] = categorie_complete
         def travail():
             try:
-                data = api_post(self.base, "/action/ajout", self.jeton, {"id": rid}, timeout=120)
+                data = api_post(self.base, "/action/ajout", self.jeton, corps, timeout=120)
             except Exception as exc:
                 data = {"ok": False, "message": erreurs.court(exc)}
             self._poser_ui(lambda: self._apres_ajout(data))
@@ -1732,6 +1922,7 @@ class SurveillanceC411:
             self.message_recherche.set("Clique d'abord une jaquette dans la grille.")
             return
         titre = self.cartes_recherche[rid]["titre"].cget("text")
+        self._choisir_categorie(str(self.cartes_recherche[rid].get("categorie_complete") or ""))
         self.champ_nom.delete(0, "end")
         self.champ_nom.insert(0, titre)
         self._montrer_page("surveillances")
@@ -1782,6 +1973,8 @@ class SurveillanceC411:
                 image = Image.open(io.BytesIO(brut))
                 self._details_photo = ImageTk.PhotoImage(self._image_cadre(image, (150, 220)))
                 self.affiche_label.config(image=self._details_photo)
+                self.bloc_fiche._largeur_reflow = 0
+                self.bloc_fiche._reflow()
             except Exception:
                 pass
         synopsis = data.get("synopsis") or "Pas de synopsis pour ce torrent."
@@ -1792,45 +1985,49 @@ class SurveillanceC411:
     def _construire_surveillances(self):
         contenu = tk.Frame(self.host, bg=BG)
         self.pages["surveillances"] = contenu
-        tk.Label(contenu, text="Les titres que tu attends : à chaque passage, le moteur les cherche sur C411, "
+        description_surveillance = tk.Label(contenu, text="Les titres que tu attends : à chaque passage, le moteur les cherche sur C411, "
                                "télécharge la meilleure release et la range dans la catégorie qBittorrent de ton choix. "
                                "Rien d'autre n'est téléchargé.",
                  bg=BG, fg=MUTED, font=(POLICE, 9), wraplength=900,
-                 justify="left").pack(anchor="w", pady=(0, 10))
+                 justify="left")
+        description_surveillance.pack(anchor="w", pady=(0, 10))
+        self._textes_adaptatifs.append(description_surveillance)
 
-        formulaire = tk.Frame(contenu, bg=BG)
+        formulaire = LigneFlexible(contenu, bg=BG)
         formulaire.pack(fill="x")
         self.champ_nom = tk.Entry(formulaire, font=(POLICE, 10), relief="flat", bg=CARTE,
                                   fg=TEXT, insertbackground=TEXT,
                                   highlightthickness=1, highlightbackground=LINE,
                                   highlightcolor=ACCENT)
-        self.champ_nom.pack(side="left", fill="x", expand=True, ipady=5)
+        formulaire.ajouter(self.champ_nom, expand=True)
         self.champ_nom.bind("<Return>", lambda _e: self.enregistrer())
         self.combo_domaine = ttk.Combobox(formulaire, state="readonly", width=16)
-        self.combo_domaine.pack(side="left", padx=(6, 0))
+        formulaire.ajouter(self.combo_domaine, padx=(6, 0))
         self.combo_domaine.bind("<<ComboboxSelected>>", lambda _e: self._remplir_sous())
         self.combo_sous = ttk.Combobox(formulaire, state="readonly", width=16)
-        self.combo_sous.pack(side="left", padx=(6, 0))
+        formulaire.ajouter(self.combo_sous, padx=(6, 0))
         self.combo_qbit = ttk.Combobox(formulaire, state="readonly", width=14)
         self.combo_qbit.configure(values=["(automatique)"])
         self.combo_qbit.set("(automatique)")
-        self.combo_qbit.pack(side="left", padx=(6, 0))
+        formulaire.ajouter(self.combo_qbit, padx=(6, 0))
         self._afficher_arbre()
 
-        boutons = tk.Frame(contenu, bg=BG)
+        boutons = LigneFlexible(contenu, bg=BG)
         boutons.pack(anchor="w", pady=10)
         self.bouton_principal = Bouton(boutons, "＋ Ajouter", self.enregistrer, variant="teal")
-        self.bouton_principal.pack(side="left")
-        Bouton(boutons, "Annuler", self.annuler_edition).pack(side="left", padx=(8, 0))
-        Bouton(boutons, "Actualiser", self.actualiser_surveillances).pack(side="left", padx=(8, 0))
-        Bouton(boutons, "Démarrer / relancer", self._demarrer_service).pack(side="left", padx=(8, 0))
+        boutons.ajouter(self.bouton_principal)
+        boutons.ajouter(Bouton(boutons, "Annuler", self.annuler_edition), padx=(8, 0))
+        boutons.ajouter(Bouton(boutons, "Actualiser", self.actualiser_surveillances), padx=(8, 0))
+        boutons.ajouter(Bouton(boutons, "Démarrer / relancer", self._demarrer_service), padx=(8, 0))
 
         self.compte_var = tk.StringVar(value="0 / 15")
         tk.Label(contenu, textvariable=self.compte_var, bg=BG, fg=MUTED,
                  font=(POLICE, 9)).pack(anchor="w")
         self.statut_var = tk.StringVar(value="")
-        tk.Label(contenu, textvariable=self.statut_var, bg=BG, fg=MUTED,
-                 font=(POLICE, 9), wraplength=900, justify="left").pack(anchor="w", pady=(2, 6))
+        self.statut_label = tk.Label(contenu, textvariable=self.statut_var, bg=BG, fg=MUTED,
+                                     font=(POLICE, 9), wraplength=900, justify="left")
+        self.statut_label.pack(anchor="w", pady=(2, 6))
+        self._textes_adaptatifs.append(self.statut_label)
         self.zone_liste = tk.Frame(contenu, bg=BG)
         self.zone_liste.pack(fill="both", expand=True, pady=(4, 0))
 
@@ -1872,10 +2069,12 @@ class SurveillanceC411:
                      bg=BG, fg=MUTED, font=(POLICE, 9)).pack(anchor="w", pady=6)
             return
         for i, s in enumerate(self.surveillances):
-            ligne = tk.Frame(self.zone_liste, bg=BG)
+            ligne = LigneFlexible(self.zone_liste, bg=BG)
             ligne.pack(fill="x", pady=3)
-            tk.Label(ligne, text=s.get("nom", ""), bg=BG, fg=TEXT,
-                     font=(POLICE, 10, "bold")).pack(side="left")
+            nom_label = tk.Label(ligne, text=s.get("nom", ""), bg=BG, fg=TEXT,
+                                 font=(POLICE, 10, "bold"), wraplength=900, justify="left")
+            ligne.ajouter(nom_label)
+            self._textes_adaptatifs.append(nom_label)
             if s.get("categorie") or s.get("qbit"):
                 cible = str(s.get("qbit", "")).strip() or self.categories_qbit.get(s.get("categorie", ""))
                 source = s.get("categorie", "")
@@ -1883,11 +2082,13 @@ class SurveillanceC411:
                     etiquette = (f"{source} → {cible}" if source else f"→ {cible} (choix manuel)")
                 else:
                     etiquette = f"{source} (sans rangement)"
-                tk.Label(ligne, text=etiquette, bg="#22304a", fg=ACCENT,
-                         font=(POLICE, 8, "bold"), padx=8, pady=2).pack(side="left", padx=(8, 0))
-            Bouton(ligne, "Modifier", lambda i=i: self.modifier(i), width=70, height=26).pack(side="right")
-            Bouton(ligne, "Supprimer", lambda i=i: self.supprimer(i), variant="danger",
-                   width=80, height=26).pack(side="right", padx=(0, 6))
+                ligne.ajouter(tk.Label(ligne, text=etiquette, bg="#22304a", fg=ACCENT,
+                                       font=(POLICE, 8, "bold"), padx=8, pady=2,
+                                       wraplength=900, justify="left"), padx=(8, 0))
+            ligne.ajouter(Bouton(ligne, "Modifier", lambda i=i: self.modifier(i), width=70, height=26),
+                          side="right")
+            ligne.ajouter(Bouton(ligne, "Supprimer", lambda i=i: self.supprimer(i), variant="danger",
+                                 width=80, height=26), padx=(0, 6), side="right")
 
     def _remplir_sous(self):
         domaine = self.combo_domaine.get()
@@ -1900,6 +2101,8 @@ class SurveillanceC411:
         return f"{domaine} · {sous}" if domaine and sous else ""
 
     def _choisir_categorie(self, valeur: str):
+        if valeur == "Films & Vidéos · Autre":
+            valeur = "Films & Vidéos · Collection"
         domaine, _, sous = valeur.partition(" · ")
         if domaine in self.arbre and sous in self.arbre[domaine]:
             self.combo_domaine.set(domaine)
@@ -1981,19 +2184,22 @@ class SurveillanceC411:
         fenetre = tk.Toplevel(self.root)
         fenetre.title("Ziskbit · Journal du moteur C411")
         fenetre.configure(bg=BG)
-        fenetre.geometry("820x520")
-        fenetre.minsize(480, 300)
+        _preparer_fenetre(fenetre, "c411_journal", 820, 520, minsize=(420, 300),
+                          sur_fermer=lambda: setattr(self, "journal_fenetre", None))
         self.journal_fenetre = fenetre
         _iconer(fenetre, "ziskbit-c411.ico", "Ziskbit.C411")
         tk.Label(fenetre, text="JOURNAL DU MOTEUR", bg=BG, fg=MUTED,
                  font=("Consolas", 9, "bold")).pack(anchor="w", padx=16, pady=(12, 2))
-        tk.Label(fenetre, text="Recherches, ajouts, rangements, refus — actualisé toutes les 8 secondes.",
-                 bg=BG, fg=MUTED, font=(POLICE, 9)).pack(anchor="w", padx=16, pady=(0, 8))
+        description_journal = tk.Label(fenetre, text="Recherches, ajouts, rangements, refus — actualisé toutes les 8 secondes.",
+                 bg=BG, fg=MUTED, font=(POLICE, 9), wraplength=700, justify="left")
+        description_journal.pack(anchor="w", padx=16, pady=(0, 8))
+        fenetre.bind("<Configure>", lambda _e: description_journal.configure(
+            wraplength=max(120, fenetre.winfo_width() - 32)))
         cadre = tk.Frame(fenetre, bg=BG)
         cadre.pack(fill="both", expand=True, padx=16, pady=(0, 16))
         self.journal_text = tk.Text(cadre, font=("Consolas", 9), bg=CARTE, fg=TEXT,
                                     insertbackground=TEXT, relief="flat", borderwidth=0,
-                                    wrap="word", state="disabled", padx=8, pady=6)
+                                    width=40, height=15, wrap="word", state="disabled", padx=8, pady=6)
         barre = ttk.Scrollbar(cadre, orient="vertical", command=self.journal_text.yview)
         self.journal_text.configure(yscrollcommand=barre.set)
         self.journal_text.pack(side="left", fill="both", expand=True)
