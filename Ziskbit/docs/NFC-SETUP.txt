@@ -183,6 +183,9 @@ montre l'image de l'action EN GRAND (184x276 pixels) et un bouton
     - Choisir une image... : n'importe quelle image du PC (redimensionnee
       en 600x900 max) ;
     - Supprimer la jaquette.
+Les titres affiches sont lisibles et sans tirets (ex. "counter strike 2") ;
+les identifiants techniques avec tirets restent utilises dans les URLs,
+dossiers et tags NFC.
 Si l'icone d'un programme sort vide ou toute noire (vieilles icones
 sans canal alpha), elle est reconstruite depuis le masque monochrome
 de l'icone : le picto reste lisible. Pour regenerer les pictos des
