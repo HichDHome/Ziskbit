@@ -55,6 +55,19 @@ VERT = "#3fbf8f"
 CHAMP = "#2a3145"
 OMBRE = "#12141d"
 
+
+def titre_affichage(nom: str, action: dict | None = None) -> str:
+    """Titre lisible pour l'interface, sans tirets techniques.
+
+    Le champ optionnel ``name`` est prioritaire (ex. FINAL FANTASY IX).
+    Le nom technique reste inchangé pour les URLs, dossiers et tags.
+    """
+    if isinstance(action, dict):
+        nom_complet = str(action.get("name") or "").strip()
+        if nom_complet:
+            return " ".join(nom_complet.split())
+    return " ".join(str(nom or "").replace("-", " ").replace("_", " ").split())
+
 # Bulles du volet : une bulle par action, jaquette grande et lisible
 # (environ 4 fois l'ancienne vignette de 44x66).
 LARGEUR_BULLE = 212
@@ -416,7 +429,8 @@ class TagsNfc:
                      font=("Segoe UI", 9), bg=CHAMP, fg=MUTED,
                      justify="center").place(relx=0.5, rely=0.5, anchor="center")
 
-        label_nom = tk.Label(interieur, text=nom, font=("Segoe UI Semibold", 12),
+        label_nom = tk.Label(interieur, text=titre_affichage(nom, action),
+                             font=("Segoe UI Semibold", 12),
                              bg=PANEL, fg=TEXT, wraplength=IMAGE_LARGEUR - 6,
                              justify="center")
         label_nom.pack(pady=(10, 0))
@@ -504,7 +518,8 @@ class TagsNfc:
             image.save(tampon, "PNG")
             data_uri = ("data:image/png;base64,"
                         + base64.b64encode(tampon.getvalue()).decode("ascii"))
-            nom_sure = module_html.escape(nom)
+            nom_affiche = titre_affichage(nom)
+            nom_sure = module_html.escape(nom_affiche)
             url_sure = module_html.escape(url)
             page = f"""<!doctype html>
 <html lang="fr"><head><meta charset="utf-8">
@@ -531,7 +546,7 @@ appuyez sur Ctrl+P.</p>
             chemin = Path(tempfile.gettempdir()) / f"Ziskbit-QR-{sans_risque}.html"
             chemin.write_text(page, encoding="utf-8")
             os.startfile(str(chemin))
-            self._statut(f"QR de « {nom} » prêt à imprimer "
+            self._statut(f"QR de « {nom_affiche} » prêt à imprimer "
                          "(le dialogue s'ouvre dans le navigateur).")
         except Exception as exc:
             self._statut(f"Impression du QR impossible : {exc}")
@@ -668,7 +683,7 @@ appuyez sur Ctrl+P.</p>
 
     def jaquette_choisir(self, nom: str):
         fichier = filedialog.askopenfilename(
-            parent=self.root, title=f"Jaquette pour « {nom} »",
+            parent=self.root, title=f"Jaquette pour « {titre_affichage(nom)} »",
             filetypes=[("Images", "*.png *.jpg *.jpeg *.webp *.bmp"),
                        ("Tous les fichiers", "*.*")])
         if not fichier:
