@@ -266,8 +266,9 @@ def _widget_rangee_adoptable(widget):
 def _adopter_rangee_responsive(cadre, espace=8, dessous=4):
     """Transforme une rangée packée existante en grille qui se replie.
 
-    Les champs Entry/Scale/Combobox et les longs labels peuvent s'étirer ;
-    les boutons conservent leur largeur et passent à la ligne si nécessaire.
+    La conversion est différée jusqu'à ce que le cadre ait une largeur
+    exploitable. En cas d'erreur, les widgets reviennent à leur pack d'origine
+    au lieu de rester invisibles.
     """
     enfants = list(cadre.winfo_children())
     if len(enfants) < 2:
@@ -277,19 +278,70 @@ def _adopter_rangee_responsive(cadre, espace=8, dessous=4):
         return
     if not all(_widget_rangee_adoptable(e) for e in enfants):
         return
-    for e, _info in infos:
-        e.pack_forget()
-    etat = {"largeur": 0, "occupe": False}
+
+    options_pack = []
+    for e, info in infos:
+        options = {cle: info[cle] for cle in
+                   ("side", "anchor", "fill", "expand", "ipadx", "ipady",
+                    "padx", "pady") if cle in info}
+        if info.get("in") is not None:
+            options["in_"] = info["in"]
+        for cle in ("before", "after"):
+            if info.get(cle) is not None:
+                options[cle] = info[cle]
+        options_pack.append((e, options))
+
+    # Une rangée packée avec anchor="w" rétrécirait à 1 px une fois ses
+    # enfants retirés. fill="x" lui donne une largeur stable pendant le grid.
+    try:
+        if cadre.pack_info():
+            cadre.pack_configure(fill="x")
+    except tk.TclError:
+        pass
+    etat = {"largeur": 0, "occupe": False, "convertis": False}
+
+    def restaurer_pack():
+        # Retirer d'abord tous les grid pour ne jamais mélanger les deux
+        # gestionnaires sur le même master.
+        for e, _options in options_pack:
+            try:
+                gestionnaire = e.winfo_manager()
+                if gestionnaire == "grid":
+                    e.grid_forget()
+                elif gestionnaire == "pack":
+                    e.pack_forget()
+            except Exception:
+                pass
+        for e, options in options_pack:
+            try:
+                e.pack(**options)
+            except Exception:
+                pass
+        etat["convertis"] = False
+        etat["largeur"] = 0
 
     def relayout(_e=None):
         if etat["occupe"]:
             return
-        largeur = cadre.winfo_width()
-        if largeur < 40 or largeur == etat["largeur"]:
+        try:
+            largeur = cadre.winfo_width()
+        except tk.TclError:
             return
-        etat["largeur"] = largeur
+        if largeur < 40:
+            # Tant qu’aucune conversion n’a eu lieu, les enfants restent
+            # packés et visibles. Si le cadre s'effondre après conversion,
+            # on restaure immédiatement leur affichage.
+            if etat["convertis"]:
+                restaurer_pack()
+            return
+        if etat["convertis"] and largeur == etat["largeur"]:
+            return
         etat["occupe"] = True
         try:
+            if not etat["convertis"]:
+                for e, _info in infos:
+                    e.pack_forget()
+                etat["convertis"] = True
             positions = []
             ligne = colonne = 0
             curseur = 0
@@ -312,14 +364,40 @@ def _adopter_rangee_responsive(cadre, espace=8, dessous=4):
                 positions.append((e, ligne, colonne, extensible))
                 curseur += demandé
                 colonne += 1
+            # Les colonnes sont partagées entre les lignes : leur somme de
+            # largeurs maximales doit aussi tenir dans le cadre.
+            largeurs_colonnes = {}
+            for e, _lig, col, _extensible in positions:
+                largeurs_colonnes[col] = max(
+                    largeurs_colonnes.get(col, 0), e.winfo_reqwidth() + espace)
+            if sum(largeurs_colonnes.values()) > largeur:
+                # Repli sûr : un enfant par ligne, sans colonnes partagées.
+                positions = [
+                    (e, index, 0, extensible)
+                    for index, (e, _lig, _col, extensible) in enumerate(positions)
+                ]
+                largeurs_colonnes = {
+                    0: max(e.winfo_reqwidth() + espace
+                           for e, _lig, _col, _ext in positions)
+                }
+            if sum(largeurs_colonnes.values()) > largeur:
+                # Dernier filet de sécurité : rester visible plutôt que vide.
+                restaurer_pack()
+                return
             for col in range(len(enfants)):
                 cadre.grid_columnconfigure(col, weight=0)
+            colonnes_extensibles = {
+                col for _e, _lig, col, extensible in positions if extensible
+            }
+            for col in colonnes_extensibles:
+                cadre.grid_columnconfigure(col, weight=1)
             for e, lig, col, extensible in positions:
-                if extensible:
-                    cadre.grid_columnconfigure(col, weight=1)
                 e.grid(row=lig, column=col,
                        sticky="ew" if extensible else "w",
                        padx=(0, espace), pady=(0, dessous))
+            etat["largeur"] = largeur
+        except Exception:
+            restaurer_pack()
         finally:
             etat["occupe"] = False
 
