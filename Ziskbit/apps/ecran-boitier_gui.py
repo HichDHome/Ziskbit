@@ -62,7 +62,7 @@ class OutilEcran:
                             taille="560x520", minsize=(520, 480))
 
         bandeau = ui.entete(root, "Écran du boîtier",
-                            "Écran segmenté du boîtier — service Monitoring LCD")
+                            "Écran segmenté du boîtier — service Surveillance LCD")
         self.point = ui.puce(bandeau, ui.FOND)
         self.point.pack(side="right", padx=(0, 6))
         self.etat_label = tk.Label(bandeau, text="…", bg=ui.FOND, fg=ui.ATTENUE,
@@ -183,7 +183,7 @@ class OutilEcran:
     def _rafraichir(self) -> None:
         etat = self._etat_api()
         if etat is None:
-            self.etat_label.config(text="Service Monitoring LCD arrêté", fg=ui.ATTENUE)
+            self.etat_label.config(text="Service Surveillance LCD arrêté", fg=ui.ATTENUE)
             ui.changer_puce(self.point, ui.DANGER)
         elif etat.get("absent"):
             self.etat_label.config(text="Écran non détecté sur ce PC", fg=ui.ATTENUE)
