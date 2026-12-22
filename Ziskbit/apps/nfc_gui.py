@@ -754,7 +754,7 @@ appuyez sur Ctrl+P.</p>
     def jaquette_menu(self, nom: str, action: dict, bouton):
         menu = tk.Menu(self.root, tearoff=0, bg=PANEL, fg=TEXT,
                        activebackground=ACCENT, activeforeground="#10121c",
-                       highlightbackground=LINE, highlightthickness=1)
+                       relief="flat", bd=0)
         menu.add_command(label="Générer automatiquement",
                          command=lambda: self.jaquette_generer(nom, action))
         menu.add_command(label="Choisir une image…",
