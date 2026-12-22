@@ -194,6 +194,20 @@ dossiers et tags NFC. Le contexte de l'action (nom, script, URL) permet
 de reconnaitre Cours, Photos, Lumiere, Ecrans, Musique et Plex : leurs
 couvertures generees ont un pictogramme vectoriel et un libelle propres,
 au lieu d'une initiale generic.
+
+FONDS PIXABAY (OPTIONNEL)
+-------------------------
+Pour des fonds plus sophistiques et colorés, cree une cle gratuite sur
+https://pixabay.com/api/docs/ puis definit la variable utilisateur
+PIXABAY_API_KEY (setx PIXABAY_API_KEY "ta_cle") et redemarre Ziskbit.
+Ne commit jamais cette cle. Les recherches sont mises en cache 24 h et
+les images sont telechargees dans %LOCALAPPDATA%\Ziskbit\nfc-pixabay-cache.
+Une mention discrète "Fond : Pixabay" apparait sur les couvertures
+concernées. La variable ZISKBIT_PIXABAY_CACHE permet de choisir un autre
+dossier de cache. Sans clé, si la requête échoue ou si une image est
+invalide, le générateur utilise son fond procedural. Licence :
+Pixabay Content License (https://pixabay.com/service/terms/).
+
 Si l'icone d'un programme sort vide ou toute noire (vieilles icones
 sans canal alpha), elle est reconstruite depuis le masque monochrome
 de l'icone : le picto reste lisible. Pour regenerer les pictos des

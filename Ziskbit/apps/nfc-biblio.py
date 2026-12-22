@@ -37,6 +37,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 import nfc_contexte
+import nfc_pixabay
 
 try:
     import winreg
@@ -756,18 +757,29 @@ def _couleur_sombre(couleur, facteur: float):
     return tuple(max(0, min(255, round(c * facteur))) for c in couleur[:3])
 
 
-def _fond_couverture(accent, accent_secondaire, source=None):
-    """Fond nuit 600x900 : dégradé, ambient et halos colorés."""
+def _fond_couverture(accent, accent_secondaire, source=None, photo=None):
+    """Fond 600x900 : photo Pixabay ou dégradé, ambient et halos."""
     from PIL import Image, ImageDraw, ImageFilter
-    haut = (15, 17, 27)
-    bas = _couleur_sombre(accent_secondaire, .30)
-    toile = Image.new("RGB", (600, 900))
-    dessin = ImageDraw.Draw(toile)
-    for y in range(900):
-        part = y / 899
-        couleur = tuple(round(haut[i] + (bas[i] - haut[i]) * part)
-                        for i in range(3))
-        dessin.line([(0, y), (600, y)], fill=couleur)
+    if photo is not None:
+        # Recadrage vertical, couleur renforcée puis voile nuit : le fond
+        # reste expressif sans compromettre les pictos et les titres blancs.
+        from PIL import ImageEnhance, ImageOps
+        toile = ImageOps.fit(photo.convert("RGB"), (600, 900), Image.LANCZOS)
+        toile = ImageEnhance.Color(toile).enhance(1.18)
+        toile = ImageEnhance.Brightness(toile).enhance(.68)
+        toile = toile.filter(ImageFilter.GaussianBlur(1.2))
+        voile = Image.new("RGBA", toile.size, (7, 9, 18, 65))
+        toile = Image.alpha_composite(toile.convert("RGBA"), voile).convert("RGB")
+    else:
+        haut = (15, 17, 27)
+        bas = _couleur_sombre(accent_secondaire, .30)
+        toile = Image.new("RGB", (600, 900))
+        dessin = ImageDraw.Draw(toile)
+        for y in range(900):
+            part = y / 899
+            couleur = tuple(round(haut[i] + (bas[i] - haut[i]) * part)
+                            for i in range(3))
+            dessin.line([(0, y), (600, y)], fill=couleur)
     if source is not None:
         # Ambient issu de l'icône : flou large, assombri puis voilé,
         # pour donner de la profondeur sans nuire à la lisibilité.
@@ -802,6 +814,24 @@ def _fond_couverture(accent, accent_secondaire, source=None):
     return Image.alpha_composite(toile, grille)
 
 
+def _photo_fond(nom_action: str, categorie: str | None = None):
+    """Ouvre le fond Pixabay choisi, ou renvoie None en repli."""
+    try:
+        chemin = nfc_pixabay.chemin_fond(nom_action, categorie)
+    except Exception as exc:
+        log(f"recherche de fond Pixabay impossible : {exc}")
+        return None
+    if chemin is None:
+        return None
+    try:
+        from PIL import Image
+        with Image.open(chemin) as image:
+            return image.convert("RGB")
+    except Exception as exc:
+        log(f"fond Pixabay illisible : {exc}")
+        return None
+
+
 def _decouper_nom(nom: str, max_car: int = 24):
     """Deux lignes maximum pour le nom sur une couverture."""
     nom = str(nom or "Action").strip().replace("-", " ").replace("_", " ")
@@ -817,7 +847,8 @@ def _decouper_nom(nom: str, max_car: int = 24):
 
 
 def _finaliser_couverture(toile, nom_action: str, type_action: str, accent,
-                          categorie: str | None = None):
+                          categorie: str | None = None,
+                          credit_pixabay: bool = False):
     """Ajoute la marque, le type et le nom commun à toutes les couvertures."""
     from PIL import Image, ImageDraw
     calque = Image.new("RGBA", toile.size, (0, 0, 0, 0))
@@ -846,6 +877,11 @@ def _finaliser_couverture(toile, nom_action: str, type_action: str, accent,
         dessin.text((x, y), ligne, font=police_nom, fill=(255, 255, 255, 245))
         y += 52
     dessin.line((250, 840, 350, 840), fill=tuple(accent) + (180,), width=3)
+    if credit_pixabay:
+        police_credit = _police(14)
+        boite = dessin.textbbox((0, 0), "Fond : Pixabay", font=police_credit)
+        dessin.text((558 - (boite[2] - boite[0]), 858), "Fond : Pixabay",
+                    font=police_credit, fill=(255, 255, 255, 135))
     return Image.alpha_composite(toile, calque).convert("RGB")
 
 
@@ -911,7 +947,8 @@ def _dessiner_symbole(dessin, categorie: str, cx: float, cy: float,
 
 
 def _composer_picto(donnees: bytes, nom_action: str = "",
-                    type_action: str = "programme") -> bytes | None:
+                    type_action: str = "programme",
+                    categorie: str | None = None) -> bytes | None:
     """Icône sur une couverture nuit arrondie, lisible en petit format.
 
     La couleur dominante de l'icône colore le halo ; le fond reste sombre
@@ -937,7 +974,8 @@ def _composer_picto(donnees: bytes, nom_action: str = "",
         if max(accent) < 120:
             facteur = 120 / max(1, max(accent))
             accent = tuple(min(255, round(c * facteur)) for c in accent)
-        toile = _fond_couverture(accent, accent, icone)
+        photo = _photo_fond(nom_action, categorie)
+        toile = _fond_couverture(accent, accent, icone, photo=photo)
         if max(icone.size) < 360:
             cote = min(360, max(icone.size) * 3)
             icone = icone.resize((cote, cote), Image.LANCZOS)
@@ -963,7 +1001,9 @@ def _composer_picto(donnees: bytes, nom_action: str = "",
                     fill=(255, 255, 255, 95), width=1)
         toile = Image.alpha_composite(toile, calque)
         toile.alpha_composite(icone, (x + marge, y + marge))
-        toile = _finaliser_couverture(toile, nom_action, type_action, accent)
+        toile = _finaliser_couverture(
+            toile, nom_action, type_action, accent,
+            credit_pixabay=photo is not None)
         sortie = io.BytesIO()
         toile.save(sortie, "PNG")
         return sortie.getvalue()
@@ -1047,7 +1087,8 @@ def _couverture_lettre(nom_action: str, type_action: str = "programme",
     cle = (nom or "?").lower().encode("utf-8")
     accent, accent_secondaire = _PALETTE_COUVERTURES[
         int(hashlib.sha256(cle).hexdigest(), 16) % len(_PALETTE_COUVERTURES)]
-    toile = _fond_couverture(accent, accent_secondaire)
+    photo = _photo_fond(nom, categorie)
+    toile = _fond_couverture(accent, accent_secondaire, photo=photo)
     if categorie not in nfc_contexte.CATEGORIES_SPECIFIQUES:
         mots = [mot for mot in nom.split() if mot]
         if len(mots) >= 2:
@@ -1082,7 +1123,9 @@ def _couverture_lettre(nom_action: str, type_action: str = "programme",
         dessin.text((x + 3, y + 4), monogramme, font=police, fill=(0, 0, 0, 55))
         dessin.text((x, y), monogramme, font=police, fill=(255, 255, 255, 255))
     toile = Image.alpha_composite(toile, calque)
-    toile = _finaliser_couverture(toile, nom, type_action, accent, categorie)
+    toile = _finaliser_couverture(
+        toile, nom, type_action, accent, categorie,
+        credit_pixabay=photo is not None)
     sortie = io.BytesIO()
     toile.save(sortie, "PNG")
     return sortie.getvalue()
@@ -1131,7 +1174,7 @@ def jaquette_action(nom_action: str, action: dict, timeout: int = 8) -> Path | N
             donnees = picto_depuis_favicon(url, timeout=timeout)
             picto = None
             if donnees and not _image_trop_sombre(donnees):
-                picto = _composer_picto(donnees, titre, "url")
+                picto = _composer_picto(donnees, titre, "url", categorie)
             if picto is None:
                 picto = _couverture_lettre(titre, "url", categorie)
             return enregistrer_jaquette(nom_action, picto)
@@ -1147,7 +1190,7 @@ def jaquette_action(nom_action: str, action: dict, timeout: int = 8) -> Path | N
             if chemin_exe and not _exe_generique(chemin_exe):
                 icone = _icone_exe(chemin_exe, taille=256)
                 if icone and not _image_trop_sombre(icone):
-                    picto = _composer_picto(icone, titre, type_action)
+                    picto = _composer_picto(icone, titre, type_action, categorie)
         if picto is None:
             # Script lancant un interpreteur, exe sans icone ou echec
             # d'extraction : couverture generee.
