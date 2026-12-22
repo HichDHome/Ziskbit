@@ -279,10 +279,12 @@ class RoundedPanel(tk.Frame):
     L'ombre et l'arrondi se redessinent seuls au redimensionnement.
     """
 
-    def __init__(self, parent, fill=CARTE, pad=18, radius=22, shadow=True):
+    def __init__(self, parent, fill=CARTE, pad=18, radius=22, shadow=True,
+                 line=FILET, ombre=OMBRE):
         parent_bg = parent.cget("background") if "background" in parent.keys() else FOND
         super().__init__(parent, bg=parent_bg, bd=0, highlightthickness=0)
         self.fill, self.pad, self.radius, self.shadow = fill, pad, radius, shadow
+        self.line, self.ombre = line, ombre
         self.canvas = tk.Canvas(self, bg=parent_bg, bd=0, highlightthickness=0, height=40)
         self.canvas.pack(fill="both", expand=True)
         self.content = tk.Frame(self.canvas, bg=fill, bd=0, highlightthickness=0)
@@ -313,11 +315,11 @@ class RoundedPanel(tk.Frame):
         if self.shadow:
             shadow_id = self.canvas.create_polygon(
                 *points_arrondi(3, 5, width - 3, height - 2, self.radius),
-                smooth=True, splinesteps=20, fill=OMBRE, outline="")
+                smooth=True, splinesteps=20, fill=self.ombre, outline="")
             self._background.append(shadow_id)
         panel_id = self.canvas.create_polygon(
             *points_arrondi(2, 1, width - 4, height - 6, self.radius),
-            smooth=True, splinesteps=20, fill=self.fill, outline=FILET, width=1)
+            smooth=True, splinesteps=20, fill=self.fill, outline=self.line, width=1)
         self._background.append(panel_id)
         if self.shadow:
             self.canvas.tag_lower(shadow_id)
@@ -343,15 +345,23 @@ class PillButton(tk.Canvas):
         "danger": ("#eb5757", "#ffffff"),
         "violet": ("#9b59b6", "#ffffff"),
         "or": ("#a07637", "#ffffff"),
+        # Variantes nuit, reprises de la palette du panneau de bureau.
+        "nuit": ("#2a3145", "#e8eaf2"),
+        "nuit_accent": ("#7c8bff", "#10121c"),
+        "nuit_danger": ("#f0798f", "#10121c"),
     }
     SURVOLS = {
         "accent": "#6e7cff", "primary": "#334263", "quiet": "#e3e6f0",
         "retro": "#e3edc5", "vert": "#2fb3aa", "teal": "#2fb3aa",
         "danger": "#f07575", "violet": "#ab6fc9", "or": "#bb8a4e",
+        "nuit": "#35405a", "nuit_accent": "#96a3ff",
+        "nuit_danger": "#ff96a8",
     }
 
-    def __init__(self, parent, text, command, variant="quiet", width=None, height=36):
+    def __init__(self, parent, text, command, variant="quiet", width=None, height=36,
+                 police=9):
         self.label, self.command, self.variant = text, command, variant
+        self.police = police
         self.button_width = width or max(72, len(text) * 7 + 28)
         self.button_height = height
         parent_bg = parent.cget("background") if "background" in parent.keys() else FOND
@@ -361,6 +371,14 @@ class PillButton(tk.Canvas):
         self.bind("<Enter>", lambda _e: self._paint(True))
         self.bind("<Leave>", lambda _e: self._paint(False))
         self.bind("<ButtonRelease-1>", self._click)
+        self.bind("<Configure>", self._redimensionner)
+
+    def _redimensionner(self, event):
+        """Redessine la pilule si le grid l'étire sur toute la largeur."""
+        if event.width > 1 and event.height > 1:
+            if event.width != self.button_width or event.height != self.button_height:
+                self.button_width, self.button_height = event.width, event.height
+                self._paint(False)
 
     def _paint(self, hover):
         bg, fg = self.PALETTES[self.variant]
@@ -372,7 +390,7 @@ class PillButton(tk.Canvas):
                             self.button_height / 2),
             smooth=True, splinesteps=16, fill=bg, outline="")
         self.create_text(self.button_width / 2, self.button_height / 2, text=self.label,
-                         fill=fg, font=(POLICE_TITRE, 9))
+                         fill=fg, font=(POLICE_TITRE, self.police))
 
     def _click(self, _event):
         if self.command:

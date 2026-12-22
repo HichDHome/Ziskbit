@@ -749,50 +749,137 @@ def picto_depuis_favicon(url: str, timeout: int = 8) -> bytes | None:
     return None
 
 
-def _composer_picto(donnees: bytes) -> bytes | None:
-    """Icone centree sur un fond portrait 600x900, lisible meme en petit.
+def _couleur_sombre(couleur, facteur: float):
+    """Teinte une couleur RGB en la fonçant pour un fond de couverture."""
+    return tuple(max(0, min(255, round(c * facteur))) for c in couleur[:3])
 
-    - l'icone remplit au moins 420 px (les petites icones 32 px sont
-      agrandies, sinon elles restent illisibles une fois reduites) ;
-    - le fond reprend la couleur dominante des pixels opaques (un fond
-      noir signifiait juste "icone entierement transparente") ;
-    - une icone sans canal alpha utilisable (artefact d'extraction) est
-      aplatit sur fond neutre au lieu de produire une image noire.
+
+def _fond_couverture(accent, accent_secondaire):
+    """Fond nuit 600x900 : dégradé, halo coloré et grille discrète."""
+    from PIL import Image, ImageDraw, ImageFilter
+    haut = (15, 17, 27)
+    bas = _couleur_sombre(accent_secondaire, .30)
+    toile = Image.new("RGB", (600, 900))
+    dessin = ImageDraw.Draw(toile)
+    for y in range(900):
+        part = y / 899
+        couleur = tuple(round(haut[i] + (bas[i] - haut[i]) * part)
+                        for i in range(3))
+        dessin.line([(0, y), (600, y)], fill=couleur)
+    # Halo calculé en demi-résolution puis agrandi : doux et peu coûteux.
+    halo = Image.new("RGBA", (300, 450), (0, 0, 0, 0))
+    dessin_halo = ImageDraw.Draw(halo)
+    for rayon, alpha in ((190, 20), (135, 28), (85, 38)):
+        dessin_halo.ellipse((150 - rayon, 210 - rayon, 150 + rayon, 210 + rayon),
+                            fill=tuple(accent) + (alpha,))
+    halo = halo.filter(ImageFilter.GaussianBlur(45)).resize((600, 900), Image.LANCZOS)
+    toile = Image.alpha_composite(toile.convert("RGBA"), halo)
+    grille = Image.new("RGBA", toile.size, (0, 0, 0, 0))
+    dessin_grille = ImageDraw.Draw(grille)
+    for x in range(0, 600, 60):
+        dessin_grille.line((x, 0, x, 900), fill=(255, 255, 255, 9), width=1)
+    for y in range(0, 900, 60):
+        dessin_grille.line((0, y, 600, y), fill=(255, 255, 255, 9), width=1)
+    for x in range(-900, 600, 120):
+        dessin_grille.line((x, 900, x + 900, 0), fill=(255, 255, 255, 6), width=1)
+    return Image.alpha_composite(toile, grille)
+
+
+def _decouper_nom(nom: str, max_car: int = 24):
+    """Deux lignes maximum pour le nom sur une couverture."""
+    nom = str(nom or "Action").strip().replace("-", " ").replace("_", " ")
+    if len(nom) <= max_car:
+        return [nom or "Action"]
+    if " " in nom:
+        milieu = len(nom) // 2
+        coupures = [i for i, c in enumerate(nom) if c == " "]
+        if coupures:
+            coupe = min(coupures, key=lambda i: abs(i - milieu))
+            return [nom[:coupe], nom[coupe + 1:]]
+    return [nom[:max_car - 1] + "…"]
+
+
+def _finaliser_couverture(toile, nom_action: str, type_action: str, accent):
+    """Ajoute la marque, le type et le nom commun à toutes les couvertures."""
+    from PIL import Image, ImageDraw
+    calque = Image.new("RGBA", toile.size, (0, 0, 0, 0))
+    dessin = ImageDraw.Draw(calque)
+    dessin.rounded_rectangle((42, 38, 188, 78), radius=20,
+                             fill=(255, 255, 255, 20),
+                             outline=(255, 255, 255, 42), width=1)
+    dessin.text((60, 49), "ZISKBIT", font=_police(20), fill=(255, 255, 255, 220))
+    libelles = {"steam": "JEU STEAM", "xbox": "XBOX / STORE",
+                "url": "LIEN WEB", "script": "PROGRAMME", "exe": "PROGRAMME"}
+    libelle = libelles.get(type_action, "ACTION")
+    police_type = _police(20)
+    boite = dessin.textbbox((0, 0), libelle, font=police_type)
+    dessin.text((558 - (boite[2] - boite[0]), 49), libelle,
+                font=police_type, fill=tuple(accent) + (230,))
+    lignes = _decouper_nom(nom_action)
+    police_nom = _police(42)
+    y = 690 if len(lignes) == 1 else 650
+    for ligne in lignes:
+        boite = dessin.textbbox((0, 0), ligne, font=police_nom)
+        x = (600 - (boite[2] - boite[0])) // 2 - boite[0]
+        dessin.text((x + 2, y + 3), ligne, font=police_nom, fill=(0, 0, 0, 100))
+        dessin.text((x, y), ligne, font=police_nom, fill=(255, 255, 255, 245))
+        y += 52
+    dessin.line((250, 840, 350, 840), fill=tuple(accent) + (180,), width=3)
+    return Image.alpha_composite(toile, calque).convert("RGB")
+
+
+def _composer_picto(donnees: bytes, nom_action: str = "",
+                    type_action: str = "programme") -> bytes | None:
+    """Icône sur une couverture nuit arrondie, lisible en petit format.
+
+    La couleur dominante de l'icône colore le halo ; le fond reste sombre
+    pour être cohérent avec le panneau de bureau. Le nom et le type sont
+    ajoutés quand l'action est connue.
     """
     try:
-        from PIL import Image
+        from PIL import Image, ImageDraw, ImageFilter
         with Image.open(io.BytesIO(donnees)) as source:
             source.load()
-            icone = source.convert("RGBA")   # palette -> RGBA, sans perte
+            icone = source.convert("RGBA")
     except Exception as exc:
         log(f"Pictogramme impossible : {exc}")
         return None
     try:
-        pixels = icone.getdata()
-        opaques = [(r, g, b) for r, g, b, a in pixels if a > 128]
+        opaques = [(r, g, b) for r, g, b, a in icone.getdata() if a > 128]
         if not opaques:
-            # Alpha inutilisable : l'icone existe mais sans transparence
-            # exploitable, on l'aplatit telle quelle.
-            icone = Image.alpha_composite(
-                Image.new("RGBA", icone.size, (238, 240, 246, 255)), icone)
-            opaques = [(r, g, b) for r, g, b, _a in icone.getdata()]
-        if not opaques:
-            fond = (32, 36, 44)
-        else:
-            pas = max(1, len(opaques) // 500)
-            echantillon = opaques[::pas]
-            r = sum(c[0] for c in echantillon) // len(echantillon)
-            v = sum(c[1] for c in echantillon) // len(echantillon)
-            b = sum(c[2] for c in echantillon) // len(echantillon)
-            fond = (r // 4, v // 4, b // 4)
-        if max(icone.size) < 420:
-            cote = min(420, max(icone.size) * 4)
+            return None
+        pas = max(1, len(opaques) // 500)
+        echantillon = opaques[::pas]
+        accent = tuple(sum(c[i] for c in echantillon) // len(echantillon)
+                       for i in range(3))
+        if max(accent) < 120:
+            facteur = 120 / max(1, max(accent))
+            accent = tuple(min(255, round(c * facteur)) for c in accent)
+        toile = _fond_couverture(accent, accent)
+        if max(icone.size) < 360:
+            cote = min(360, max(icone.size) * 3)
             icone = icone.resize((cote, cote), Image.LANCZOS)
         else:
-            icone.thumbnail((420, 420), Image.LANCZOS)
-        toile = Image.new("RGB", (600, 900), fond)
-        toile.paste(icone, ((600 - icone.width) // 2,
-                            (900 - icone.height) // 2 - 20), icone)
+            icone.thumbnail((360, 360), Image.LANCZOS)
+        marge = 32
+        largeur_tuile = icone.width + marge * 2
+        hauteur_tuile = icone.height + marge * 2
+        x = (600 - largeur_tuile) // 2
+        y = 150 + (420 - hauteur_tuile) // 2
+        ombre = Image.new("RGBA", toile.size, (0, 0, 0, 0))
+        ImageDraw.Draw(ombre).rounded_rectangle(
+            (x + 8, y + 12, x + largeur_tuile + 8, y + hauteur_tuile + 12),
+            radius=34, fill=(0, 0, 0, 110))
+        ombre = ombre.filter(ImageFilter.GaussianBlur(16))
+        toile = Image.alpha_composite(toile, ombre)
+        calque = Image.new("RGBA", toile.size, (0, 0, 0, 0))
+        dessin = ImageDraw.Draw(calque)
+        dessin.rounded_rectangle((x, y, x + largeur_tuile, y + hauteur_tuile),
+                                 radius=34, fill=(255, 255, 255, 24),
+                                 outline=(255, 255, 255, 58), width=2)
+        toile = Image.alpha_composite(toile, calque)
+        toile.alpha_composite(icone, (x + marge, y + marge))
+        toile = _finaliser_couverture(toile, nom_action, type_action, accent)
         sortie = io.BytesIO()
         toile.save(sortie, "PNG")
         return sortie.getvalue()
@@ -819,8 +906,9 @@ def _exe_generique(chemin_exe: str) -> bool:
     return Path(chemin_exe).stem.lower() in _EXE_GENERIQUES
 
 
-# Degrades (haut, bas) des couvertures generees : choisies selon le nom
-# de l'action (stable : le meme nom donne toujours la meme couverture).
+# Couleurs (halo, seconde teinte) des couvertures generees : choisies
+# selon le nom de l'action (stable : le meme nom donne toujours le
+# meme visuel).
 _PALETTE_COUVERTURES = [
     ((94, 96, 206), (44, 40, 104)),     # indigo
     ((56, 132, 222), (24, 58, 122)),    # bleu
@@ -847,49 +935,46 @@ def _police(taille: int):
 
 
 def _image_trop_sombre(donnees: bytes) -> bool:
-    """Vrai si l'image est quasi noire (icone extraite ratee)."""
+    """Vrai si les pixels opaques de l'icône sont quasi noirs."""
     try:
         from PIL import Image
         with Image.open(io.BytesIO(donnees)) as image:
-            petite = image.convert("L").resize((60, 90))
-            total = sum(petite.getdata())
-        return total / (60 * 90) < 30
+            rgba = image.convert("RGBA")
+            opaques = [(r, g, b) for r, g, b, a in rgba.getdata() if a > 128]
+        if not opaques:
+            return True
+        luminance = sum(.2126 * r + .7152 * g + .0722 * b
+                        for r, g, b in opaques) / len(opaques)
+        return luminance < 28
     except Exception:
         return False
 
 
-def _couverture_lettre(nom_action: str) -> bytes:
-    """Couverture 600x900 generee : degrade + grande lettre initiale.
+def _couverture_lettre(nom_action: str, type_action: str = "programme") -> bytes:
+    """Couverture 600x900 : fond nuit, halo, tuile arrondie et initiale.
 
-    Utilisee quand l'action n'a pas d'icone parlante (scripts lancant
-    un interpreteur, icone extraite illisible). Le meme nom donne
-    toujours la meme couverture.
+    Le même nom donne toujours la même couleur et la même composition.
     """
     from PIL import Image, ImageDraw
     nom = str(nom_action or "").strip().replace("-", " ").replace("_", " ")
     cle = (nom or "?").lower().encode("utf-8")
-    haut, bas = _PALETTE_COUVERTURES[
+    accent, accent_secondaire = _PALETTE_COUVERTURES[
         int(hashlib.sha256(cle).hexdigest(), 16) % len(_PALETTE_COUVERTURES)]
-    toile = Image.new("RGB", (600, 900))
-    dessin = ImageDraw.Draw(toile)
-    for y in range(900):
-        part = y / 899
-        couleur = tuple(round(h + (b - h) * part) for h, b in zip(haut, bas))
-        dessin.line([(0, y), (600, y)], fill=couleur)
+    toile = _fond_couverture(accent, accent_secondaire)
+    calque = Image.new("RGBA", toile.size, (0, 0, 0, 0))
+    dessin = ImageDraw.Draw(calque)
+    dessin.rounded_rectangle((142, 202, 458, 548), radius=42,
+                             fill=(255, 255, 255, 18),
+                             outline=(255, 255, 255, 52), width=2)
     lettre = (nom[:1] or "?").upper()
-    police = _police(360)
+    police = _police(280)
     boite = dessin.textbbox((0, 0), lettre, font=police)
-    x = (600 - (boite[2] - boite[0])) // 2 - boite[0]
-    y = (900 - (boite[3] - boite[1])) // 2 - boite[1] - 30
-    dessin.text((x + 4, y + 6), lettre, fill=(0, 0, 0), font=police)  # ombre
-    dessin.text((x, y), lettre, fill=(255, 255, 255), font=police)
-    # Nom de l'action en petit, tout en bas (utile sur la page telephone)
-    police_nom = _police(40)
-    nom_court = nom if len(nom) <= 24 else nom[:23] + "…"
-    boite_n = dessin.textbbox((0, 0), nom_court, font=police_nom)
-    xn = (600 - (boite_n[2] - boite_n[0])) // 2 - boite_n[0]
-    dessin.text((xn + 2, 830 + 2), nom_court, fill=(0, 0, 0), font=police_nom)
-    dessin.text((xn, 830), nom_court, fill=(255, 255, 255), font=police_nom)
+    x = 300 - (boite[2] - boite[0]) / 2 - boite[0]
+    y = 375 - (boite[3] - boite[1]) / 2 - boite[1]
+    dessin.text((x + 5, y + 7), lettre, font=police, fill=(0, 0, 0, 90))
+    dessin.text((x, y), lettre, font=police, fill=(255, 255, 255, 255))
+    toile = Image.alpha_composite(toile, calque)
+    toile = _finaliser_couverture(toile, nom, type_action, accent)
     sortie = io.BytesIO()
     toile.save(sortie, "PNG")
     return sortie.getvalue()
@@ -900,9 +985,10 @@ def jaquette_action(nom_action: str, action: dict, timeout: int = 8) -> Path | N
 
     Jeux (steam, xbox, lien Playnite) : jaquette de la boutique Steam
     (appid direct, sinon recherche du nom). Programmes : icone extraite
-    du fichier .exe, sauf interpreteur generique (python, wscript...) ou
-    icone ratee : couverture generee degrade + lettre initiale. Autres
-    liens web : favicon du site. Renvoie le chemin ecrit, ou None.
+    du fichier .exe, sauf interpreteur generique ou icone ratee. Liens
+    web : favicon compose sur la meme couverture nuit. Si la source est
+    indisponible, une couverture generee prend le relais. Renvoie le
+    chemin ecrit, ou None.
     """
     type_action = str((action or {}).get("type", "script")).lower()
     if type_action == "steam":
@@ -928,23 +1014,27 @@ def jaquette_action(nom_action: str, action: dict, timeout: int = 8) -> Path | N
                 return chemin
         else:
             donnees = picto_depuis_favicon(url, timeout=timeout)
-            if donnees:
-                return enregistrer_jaquette(nom_action, donnees)
+            picto = None
+            if donnees and not _image_trop_sombre(donnees):
+                picto = _composer_picto(donnees, nom_action, "url")
+            if picto is None:
+                picto = _couverture_lettre(nom_action, "url")
+            return enregistrer_jaquette(nom_action, picto)
     else:
         chemin_exe = _premier_exe(action.get("run") if isinstance(action, dict) else None)
         picto = None
         if chemin_exe and not _exe_generique(chemin_exe):
             icone = _icone_exe(chemin_exe, taille=256)
-            if icone:
-                picto = _composer_picto(icone)
-                if picto and _image_trop_sombre(picto):
-                    picto = None    # icone ratee (noire) -> couverture generee
+            if icone and not _image_trop_sombre(icone):
+                picto = _composer_picto(icone, nom_action, type_action)
         if picto is None:
             # Script lancant un interpreteur, exe sans icone ou echec
-            # d'extraction : couverture generee degrade + lettre.
-            picto = _couverture_lettre(nom_action)
+            # d'extraction : couverture generee.
+            picto = _couverture_lettre(nom_action, type_action)
         return enregistrer_jaquette(nom_action, picto)
-    return None
+    # Jeu ou lien Playnite introuvable : mieux vaut une couverture
+    # generee qu'une page du telephone sans image.
+    return enregistrer_jaquette(nom_action, _couverture_lettre(nom_action, type_action))
 
 
 if __name__ == "__main__":
