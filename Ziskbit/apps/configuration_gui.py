@@ -2527,7 +2527,7 @@ class Parametres:
             ("c411", "Surveillance C411"),
             ("midi", "MIDI"),
             ("stockage", "Gestion réseau"),
-            ("fiches", "Fiches-révision"),
+            ("fiches", "Études de Psychologie"),
             ("minuteur", "Minuteur"),
         ]
         PORT_CONTROLE = 8420
@@ -2586,6 +2586,49 @@ class Parametres:
                     existantes = {}
                 existantes.update(cartes)
                 data["cartes"] = existantes
+                FICHIER_PANNEAU.parent.mkdir(parents=True, exist_ok=True)
+                FICHIER_PANNEAU.write_text(
+                    _json.dumps(data, ensure_ascii=False, indent=2),
+                    encoding="utf-8")
+                return True
+            except Exception:
+                return False
+
+        def _normaliser_etudes(valeurs):
+            if not isinstance(valeurs, dict):
+                valeurs = {}
+            licence = str(valeurs.get("licence") or "L1").strip().upper()
+            semestre = str(valeurs.get("semestre") or "S1").strip().upper()
+            if licence in ("1", "2", "3"):
+                licence = "L" + licence
+            if semestre in ("1", "2"):
+                semestre = "S" + semestre
+            return {
+                "licence": licence if licence in ("L1", "L2", "L3") else "L1",
+                "semestre": semestre if semestre in ("S1", "S2") else "S1",
+            }
+
+        def _lire_etudes():
+            try:
+                data = _json.loads(FICHIER_PANNEAU.read_text(encoding="utf-8"))
+            except Exception:
+                data = {}
+            if not isinstance(data, dict):
+                data = {}
+            return _normaliser_etudes(data.get("etudes"))
+
+        def _ecrire_etudes(etudes):
+            try:
+                try:
+                    data = _json.loads(FICHIER_PANNEAU.read_text(encoding="utf-8"))
+                except Exception:
+                    data = {}
+                if not isinstance(data, dict):
+                    data = {}
+                data["etudes"] = {
+                    "licence": etudes["licence"],
+                    "semestre": etudes["semestre"],
+                }
                 FICHIER_PANNEAU.parent.mkdir(parents=True, exist_ok=True)
                 FICHIER_PANNEAU.write_text(
                     _json.dumps(data, ensure_ascii=False, indent=2),
@@ -2737,6 +2780,39 @@ class Parametres:
 
             var_visible.trace_add(
                 "write", lambda *_a, f=_sur_changement_carte: f())
+
+        tk.Label(carte.content, text="ÉTUDES DE PSYCHOLOGIE",
+                 bg=PANEL, fg=TEXT, font=("Segoe UI", 10, "bold")).pack(
+                     anchor="w", pady=(12, 4))
+        etudes = _lire_etudes()
+        var_licence = tk.StringVar(value=etudes["licence"])
+        var_semestre = tk.StringVar(value=etudes["semestre"])
+        rangee_etudes = tk.Frame(carte.content, bg=PANEL)
+        rangee_etudes.pack(fill="x", anchor="w")
+        tk.Label(rangee_etudes, text="Année de licence", bg=PANEL, fg=MUTED,
+                 font=("Segoe UI", 9)).pack(side="left")
+        combo_licence = ttk.Combobox(
+            rangee_etudes, textvariable=var_licence,
+            values=["L1", "L2", "L3"], state="readonly", width=6)
+        combo_licence.pack(side="left", padx=(6, 16))
+        tk.Label(rangee_etudes, text="Semestre", bg=PANEL, fg=MUTED,
+                 font=("Segoe UI", 9)).pack(side="left")
+        combo_semestre = ttk.Combobox(
+            rangee_etudes, textvariable=var_semestre,
+            values=["S1", "S2"], state="readonly", width=6)
+        combo_semestre.pack(side="left", padx=(6, 0))
+
+        def _sur_changement_etudes(*_a):
+            _ecrire_etudes({
+                "licence": var_licence.get(),
+                "semestre": var_semestre.get(),
+            })
+        var_licence.trace_add("write", _sur_changement_etudes)
+        var_semestre.trace_add("write", _sur_changement_etudes)
+        tk.Label(carte.content,
+                 text="Le sous-titre du panneau est mis à jour automatiquement.",
+                 bg=PANEL, fg=MUTED, font=("Segoe UI", 8)).pack(
+                     anchor="w", pady=(4, 0))
 
         tk.Label(carte.content,
                  text="Ces cases masquent ou affichent les cartes sans arrêter de service. "

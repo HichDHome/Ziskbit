@@ -2155,6 +2155,8 @@ class Panneau:
             cfg = {}
         self.theme = cfg.get("theme", "nuit")   # mode nuit par défaut
         self.cartes_visibles = self._normaliser_cartes(cfg.get("cartes"))
+        self.etudes = self._normaliser_etudes(cfg.get("etudes"))
+        self.id_sous_fiches = None
         self.echelle = self._calculer_echelle(racine, cfg)
         self.largeur = max(1, int(round(LARGEUR * self.echelle)))
         _appliquer_theme(self.theme)
@@ -2552,9 +2554,9 @@ class Panneau:
         return self._pilule(x + (340 - largeur) // 2, y, largeur,
                             texte, couleur, action)
 
-    def _titre_carte(self, x, y, titre, sous=None, id_sous=None):
+    def _titre_carte(self, x, y, titre, sous=None, id_sous=None, taille=15):
         self.canvas.create_text(x + 71, y + 18, anchor="w", text=titre,
-                                font=("Segoe UI Semibold", 15), fill=TEXT)
+                                font=("Segoe UI Semibold", taille), fill=TEXT)
         if id_sous is not None:
             return self.canvas.create_text(
                 x + 71, y + 43, anchor="w", text=sous or "",
@@ -2644,6 +2646,47 @@ class Panneau:
             nom: bool(valeurs.get(nom, True))
             for nom in self.COLONNE_GAUCHE + self.COLONNE_DROITE
         }
+
+    def _normaliser_etudes(self, valeurs):
+        """Normalise l'année de licence et le semestre (L1/L2/L3, S1/S2)."""
+        if not isinstance(valeurs, dict):
+            valeurs = {}
+        licence = str(valeurs.get("licence") or "L1").strip().upper()
+        semestre = str(valeurs.get("semestre") or "S1").strip().upper()
+        if licence in ("1", "2", "3"):
+            licence = "L" + licence
+        if semestre in ("1", "2"):
+            semestre = "S" + semestre
+        return {
+            "licence": licence if licence in ("L1", "L2", "L3") else "L1",
+            "semestre": semestre if semestre in ("S1", "S2") else "S1",
+        }
+
+    def _lire_etudes_config(self):
+        """Relit les réglages Études, ou None si le fichier est illisible."""
+        try:
+            cfg = json.loads(FICHIER_CONFIG.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        if not isinstance(cfg, dict):
+            return None
+        return self._normaliser_etudes(cfg.get("etudes"))
+
+    def _sous_titre_etudes(self):
+        etudes = getattr(self, "etudes", None) or self._normaliser_etudes(None)
+        return "%s - %s" % (etudes["licence"], etudes["semestre"])
+
+    def _actualiser_etudes(self):
+        """Applique à chaud un changement des réglages Études."""
+        etudes = self._lire_etudes_config()
+        if etudes is None or etudes == getattr(self, "etudes", None):
+            return False
+        self.etudes = etudes
+        identifiant = getattr(self, "id_sous_fiches", None)
+        if identifiant is not None:
+            self.canvas.itemconfigure(
+                identifiant, text=self._sous_titre_etudes())
+        return True
 
     def _lire_cartes_config(self):
         """Relit les préférences partagées avec les Paramètres.
@@ -2786,6 +2829,7 @@ class Panneau:
         self.boutons_midi_map = []
         self.entrees_minuteur = []
         self.id_c411 = None
+        self.id_sous_fiches = None
         self.id_net = None
         self.id_minuteur_reste = None
         self.id_midi_vide = None
@@ -3078,8 +3122,9 @@ class Panneau:
         self._carte(self.XR, y, self.XR + 340,
                     y + self._hauteur_carte("fiches"))
         self._icone_animee(self.XR + 17, y + 18, "fiches")
-        self._titre_carte(self.XR, y, "Fiches-révision",
-                          "Wikipédia — fiches de révision")
+        self.id_sous_fiches = self._titre_carte(
+            self.XR, y, "Études de Psychologie", self._sous_titre_etudes(),
+            id_sous=True, taille=11)
         self._tuile(self.XR + 235, y + 18, "", TEAL, "#e4f0ee",
                     taille=40, picto="crayon",
                     action=lambda: self._lancer_python(
@@ -3922,6 +3967,7 @@ class Panneau:
         cartes_lues = self._lire_cartes_config()
         if cartes_lues is not None:
             self.cartes_visibles = self._normaliser_cartes(cartes_lues)
+        self._actualiser_etudes()
         minuteur_apres = self.cartes_visibles.get("minuteur", True)
         if minuteur_apres and not minuteur_avant:
             self._demarrer_monitoring_lcd_pour_minuteur()
