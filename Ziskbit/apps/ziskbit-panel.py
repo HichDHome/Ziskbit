@@ -13,7 +13,7 @@ Contenu :
   - cartes : Éclairage, Climat, Caméra, Lanceur, C411 (vitesse live), MIDI
     (banque/profil, badges M-Audio et Arturia, 4 faders, 4 knobs) ;
   - Gestion réseau : 4 disques (8415/stockage, cliquables) + débit réseau ;
-  - Fiches-révision (fiche_gui.py, interface Flet) ;
+  - Études de Psychologie (fiche_gui.py, interface Flet, icône psi animée) ;
   - Minuteur de l'écran LCD du boîtier (lcd-soeyi.json + 8417/lcd).
   Les actions passent par apps/launch.py (dispatcher) via lance-silencieux.exe.
 
@@ -2049,21 +2049,55 @@ class PictosVifs:
         return img
 
     def px_fiches(self, t):
-        """W en relief (extrusion + cœur clair), reflet balayant."""
+        """Psi de psychologie en relief : pulsation douce et reflet animé."""
         s = self.TAILLE * self.SS
         img, masque = self._tuile(s, self._couleur_tuile("#e4f0ee"))
-        W = [(s * .20, s * .30), (s * .33, s * .72), (s * .48, s * .40),
-             (s * .63, s * .72), (s * .76, s * .30)]
-        ombre = self._vide(s)
-        ImageDraw.Draw(ombre).line(
-            [(x + s * .018, y + s * .032) for x, y in W],
-            fill=(18, 84, 78, 120), width=max(3, s // 8), joint="curve")
-        img.alpha_composite(ombre.filter(ImageFilter.GaussianBlur(s * .022)))
+        cx = cy = s * .5
+        pulse = .5 + .5 * math.sin(2 * math.pi * t)
+        echelle = 1.0 + .035 * math.sin(2 * math.pi * t)
+        self._lueur(img, s, (cx, cy), s * .30, (33, 153, 145),
+                    int(22 + 24 * pulse))
+
+        def point(x, y):
+            return (cx + (x * s - cx) * echelle,
+                    cy + (y * s - cy) * echelle)
+
+        def courbe(p0, p1, p2, p3, n=28):
+            pts = []
+            for i in range(n + 1):
+                u = i / n
+                v = 1.0 - u
+                pts.append((
+                    v ** 3 * p0[0] + 3 * v * v * u * p1[0]
+                    + 3 * v * u * u * p2[0] + u ** 3 * p3[0],
+                    v ** 3 * p0[1] + 3 * v * v * u * p1[1]
+                    + 3 * v * u * u * p2[1] + u ** 3 * p3[1]))
+            return pts
+
+        # ψ : deux bras courbes formant le bol et une hampe centrale.
+        gauche = courbe((.25, .28), (.25, .52), (.32, .68), (.50, .68))
+        droite = courbe((.75, .28), (.75, .52), (.68, .68), (.50, .68))
+
+        def tracer(dr, coul):
+            largeur = max(3, int(s * .065 * echelle))
+
+            def trait(points):
+                pts = [point(x, y) for x, y in points]
+                dr.line(pts, fill=coul, width=largeur, joint="curve")
+                rayon = largeur / 2
+                for x, y in (pts[0], pts[-1]):
+                    dr.ellipse((x - rayon, y - rayon,
+                                x + rayon, y + rayon), fill=coul)
+
+            trait(gauche)
+            trait(droite)
+            trait(((.50, .25), (.50, .82)))
+
+        self._sp_deco(img, s, tracer, (33, 153, 145))
+        # Reflet fin sur la hampe pour conserver le relief à petite taille.
         d = ImageDraw.Draw(img)
-        d.line(W, fill=(33, 153, 145, 255), width=max(3, s // 8),
-               joint="curve")
-        d.line(W, fill=(96, 202, 190, 255), width=max(2, s // 22),
-               joint="curve")
+        d.line([point(.50, .29), point(.50, .60)],
+               fill=(130, 224, 207, 170), width=max(1, int(s * .012)))
         self._balayage(img, s, masque, t, alpha=64, vitesse=1.2, ep=s * .13)
         self._reflet(img, s, masque, alpha=20)
         return img
