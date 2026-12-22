@@ -244,6 +244,190 @@ def _carte(parent, titre):
     return carte
 
 
+def _pack_info_sur(widget):
+    try:
+        return widget.pack_info()
+    except tk.TclError:
+        return {}
+
+
+def _widget_rangee_adoptable(widget):
+    """Widgets simples que l'on peut replacer dans une rangée repliable."""
+    if isinstance(widget, (tk.Frame, RoundedPanel, ttk.Scrollbar,
+                           ttk.Treeview, tk.Text)):
+        return False
+    if isinstance(widget, tk.Canvas) and not isinstance(widget, PillButton):
+        return widget.winfo_reqwidth() <= 100
+    return isinstance(widget, (tk.Label, tk.Entry, ttk.Entry, ttk.Combobox,
+                               ttk.Scale, tk.Checkbutton, tk.Button,
+                               PillButton, tk.Canvas))
+
+
+def _adopter_rangee_responsive(cadre, espace=8, dessous=4):
+    """Transforme une rangée packée existante en grille qui se replie.
+
+    Les champs Entry/Scale/Combobox et les longs labels peuvent s'étirer ;
+    les boutons conservent leur largeur et passent à la ligne si nécessaire.
+    """
+    enfants = list(cadre.winfo_children())
+    if len(enfants) < 2:
+        return
+    infos = [(e, _pack_info_sur(e)) for e in enfants]
+    if any(not info for _e, info in infos):
+        return
+    if not all(_widget_rangee_adoptable(e) for e in enfants):
+        return
+    for e, _info in infos:
+        e.pack_forget()
+    etat = {"largeur": 0, "occupe": False}
+
+    def relayout(_e=None):
+        if etat["occupe"]:
+            return
+        largeur = cadre.winfo_width()
+        if largeur < 40 or largeur == etat["largeur"]:
+            return
+        etat["largeur"] = largeur
+        etat["occupe"] = True
+        try:
+            positions = []
+            ligne = colonne = 0
+            curseur = 0
+            for e, _info in infos:
+                long_texte = False
+                if isinstance(e, tk.Label):
+                    texte = str(e.cget("text") or "")
+                    long_texte = len(texte) > 42 or bool(e.cget("wraplength"))
+                    if long_texte:
+                        e.config(wraplength=max(120, largeur - 24),
+                                 justify="left")
+                extensible = isinstance(
+                    e, (tk.Entry, ttk.Entry, ttk.Combobox, ttk.Scale)
+                ) or (isinstance(e, tk.Label) and long_texte)
+                demandé = max(1, min(e.winfo_reqwidth(), largeur)) + espace
+                if curseur and curseur + demandé - espace > largeur:
+                    ligne += 1
+                    colonne = 0
+                    curseur = 0
+                positions.append((e, ligne, colonne, extensible))
+                curseur += demandé
+                colonne += 1
+            for col in range(len(enfants)):
+                cadre.grid_columnconfigure(col, weight=0)
+            for e, lig, col, extensible in positions:
+                if extensible:
+                    cadre.grid_columnconfigure(col, weight=1)
+                e.grid(row=lig, column=col,
+                       sticky="ew" if extensible else "w",
+                       padx=(0, espace), pady=(0, dessous))
+        finally:
+            etat["occupe"] = False
+
+    cadre.bind("<Configure>", relayout, add="+")
+    cadre.after_idle(relayout)
+    return relayout
+
+
+def _adopter_rangees_responsives(racine):
+    """Audite récursivement les rangées simples d'un volet déjà construit."""
+    def visite(widget):
+        enfants = list(widget.winfo_children())
+        if (not isinstance(widget, (tk.Canvas, RoundedPanel))
+                and len(enfants) >= 2
+                and all(_widget_rangee_adoptable(e) and _pack_info_sur(e)
+                        for e in enfants)):
+            _adopter_rangee_responsive(widget)
+        for enfant in enfants:
+            visite(enfant)
+    visite(racine)
+
+
+def _adapter_textes_responsives(racine):
+    """Active le wraplength fluide sur les labels longs d'un volet."""
+    def visite(widget):
+        if isinstance(widget, tk.Label) and not getattr(
+                widget, "_ziskbit_fluide", False):
+            try:
+                texte = str(widget.cget("text") or "")
+                if len(texte) > 42 or widget.cget("wraplength"):
+                    interface.texte_fluide(widget, marge=24)
+                    widget._ziskbit_fluide = True
+            except Exception:
+                pass
+        for enfant in widget.winfo_children():
+            visite(enfant)
+    visite(racine)
+
+
+def _adapter_grilles_champs(racine):
+    """Rend responsive les grilles label + champ de largeur fixe.
+
+    Les formulaires déjà en grid ne sont pas convertis : on borne seulement
+    les champs trop larges et on leur donne de la place à l'élargissement.
+    """
+    def visite(widget):
+        enfants = [c for c in widget.winfo_children()
+                   if c.winfo_manager() == "grid"]
+        champs = []
+        for enfant in enfants:
+            if not isinstance(enfant, (tk.Entry, ttk.Entry, ttk.Combobox)):
+                continue
+            try:
+                if int(enfant.cget("width")) >= 20:
+                    champs.append(enfant)
+            except (tk.TclError, TypeError, ValueError):
+                pass
+        colonnes = {c.grid_info().get("column", 0) for c in enfants}
+        if champs and len(colonnes) >= 2 and not getattr(
+                widget, "_ziskbit_grille_champs_adaptee", False):
+            largeurs_initiales = {}
+            for champ in champs:
+                try:
+                    largeurs_initiales[champ] = int(champ.cget("width"))
+                except (tk.TclError, TypeError, ValueError):
+                    largeurs_initiales[champ] = 20
+            etat = {"largeur": 0, "occupe": False}
+
+            def relayout(_e=None):
+                if etat["occupe"]:
+                    return
+                largeur = widget.winfo_width()
+                if largeur < 80 or largeur == etat["largeur"]:
+                    return
+                etat["largeur"] = largeur
+                etat["occupe"] = True
+                try:
+                    lignes_champs = {
+                        c.grid_info().get("row", 0) for c in champs
+                    }
+                    for enfant in enfants:
+                        info = enfant.grid_info()
+                        if isinstance(enfant, tk.Label) \
+                                and info.get("row", 0) in lignes_champs:
+                            enfant.config(
+                                wraplength=max(120, int(largeur * 0.45)))
+                            enfant.grid_configure(sticky="ew")
+                        elif enfant in champs:
+                            # Environ 7 px par caractère pour Segoe UI 9/10.
+                            cible = max(60, int(largeur * 0.50))
+                            largeur_caracteres = max(
+                                4, min(largeurs_initiales[enfant],
+                                       cible // 7))
+                            enfant.config(width=largeur_caracteres)
+                            enfant.grid_configure(sticky="ew")
+                    for col in colonnes:
+                        widget.grid_columnconfigure(col, weight=1)
+                finally:
+                    etat["occupe"] = False
+
+            widget.bind("<Configure>", relayout, add="+")
+            widget.after_idle(relayout)
+            widget._ziskbit_grille_champs_adaptee = True
+        for enfant in widget.winfo_children():
+            visite(enfant)
+    visite(racine)
+
+
 class Parametres:
     def __init__(self, root: tk.Tk):
         self.root = root
@@ -251,7 +435,7 @@ class Parametres:
         _iconer(root, "ziskbit-config.ico", "Ziskbit.Configuration")
         root.configure(bg=BG)
         root.geometry("940x700")
-        root.minsize(760, 480)
+        root.minsize(560, 480)
 
         self._style()
         self._construire()
@@ -274,6 +458,16 @@ class Parametres:
         barre = tk.Frame(self.root, bg=PANEL, width=200)
         barre.pack(side="left", fill="y")
         barre.pack_propagate(False)
+
+        def adapter_barre(_e=None):
+            try:
+                barre.configure(
+                    width=160 if self.root.winfo_width() < 700 else 200)
+            except tk.TclError:
+                pass
+
+        self.root.bind("<Configure>", adapter_barre, add="+")
+        barre.after_idle(adapter_barre)
         tk.Frame(barre, bg=LINE, width=1).pack(side="right", fill="y")
 
         tk.Label(barre, text="Paramètres", bg=PANEL, fg=TEXT,
@@ -318,6 +512,9 @@ class Parametres:
             constructeur = getattr(self, "_page_" + cle)
             self.pages[cle] = constructeur()
         page = self.pages[cle]
+        _adapter_textes_responsives(page)
+        _adopter_rangees_responsives(page)
+        _adapter_grilles_champs(page)
         if getattr(self, "_page_visible", None) is not None \
                 and self._page_visible is not page:
             self._page_visible.pack_forget()
@@ -620,7 +817,8 @@ class Parametres:
         fenetre.configure(bg=BG)
         fenetre.transient(self.root)
         fenetre.geometry("900x620")
-        fenetre.minsize(700, 450)
+        fenetre.minsize(560, 480)
+        geometrie_volets.restaurer(fenetre, "pastilles_gestion")
 
         tk.Label(fenetre, text="Pastilles par action",
                  bg=BG, fg=TEXT, font=("Segoe UI Semibold", 12)
@@ -630,14 +828,15 @@ class Parametres:
                  bg=BG, fg=MUTED, font=("Segoe UI", 9), wraplength=860,
                  justify="left").pack(anchor="w", padx=14)
 
-        # Layout principal : Panedwindow horizontal (volet gauche redimensionnable)
-        paned = ttk.Panedwindow(fenetre, orient="horizontal")
+        # Layout principal : PanedWindow horizontal (volet gauche redimensionnable)
+        paned = tk.PanedWindow(fenetre, orient="horizontal", showhandle=True,
+                               sashrelief="flat", sashwidth=6, bg=LINE)
         paned.pack(fill="both", expand=True, padx=14, pady=10)
 
         # --- Volet gauche : recherche + arbre des actions ---
         volet_gauche = tk.Frame(paned, bg=PANEL, highlightthickness=1,
-                                highlightbackground=LINE, width=280)
-        paned.add(volet_gauche, weight=1)
+                                highlightbackground=LINE, width=300)
+        paned.add(volet_gauche, minsize=180, width=300, sticky="nsew")
 
         # Barre de recherche / filtrage
         recherche_cadre = tk.Frame(volet_gauche, bg=PANEL)
@@ -654,9 +853,12 @@ class Parametres:
         arbre = ttk.Treeview(arbre_cadre, show="tree", selectmode="browse")
         scroll = ttk.Scrollbar(arbre_cadre, orient="vertical",
                                command=arbre.yview)
-        arbre.config(yscrollcommand=scroll.set)
+        scroll_x = ttk.Scrollbar(arbre_cadre, orient="horizontal",
+                                 command=arbre.xview)
+        arbre.config(yscrollcommand=scroll.set, xscrollcommand=scroll_x.set)
         arbre.pack(side="left", fill="both", expand=True)
         scroll.pack(side="right", fill="y")
+        scroll_x.pack(side="bottom", fill="x")
 
         CATEGORIES = {
             "voicemeeter": "Volume / Audio", "audio": "Musique",
@@ -728,7 +930,31 @@ class Parametres:
         # --- Volet droit : formulaire dans un canvas scrollable ---
         volet_droit = tk.Frame(paned, bg=PANEL, highlightthickness=1,
                                highlightbackground=LINE)
-        paned.add(volet_droit, weight=3)
+        paned.add(volet_droit, minsize=280, width=560, sticky="nsew")
+
+        def _placer_diviseur():
+            try:
+                largeur = paned.winfo_width()
+                if largeur > 1:
+                    gauche = max(180, min(300, largeur - 286))
+                    paned.sash_place(0, gauche, 0)
+            except tk.TclError:
+                pass
+
+        def _contraindre_diviseur(_e=None):
+            try:
+                largeur = paned.winfo_width()
+                if largeur <= 1:
+                    return
+                position = paned.sash_coord(0)[0]
+                maximum = max(180, largeur - 286)
+                if position > maximum:
+                    paned.sash_place(0, maximum, 0)
+            except tk.TclError:
+                pass
+
+        paned.bind("<Configure>", _contraindre_diviseur, add="+")
+        fenetre.after(120, _placer_diviseur)
 
         # Canvas scrollable pour le formulaire
         form_canvas = tk.Canvas(volet_droit, bg=PANEL, highlightthickness=0)
@@ -756,7 +982,11 @@ class Parametres:
         form_canvas.bind("<MouseWheel>", _on_mousewheel)
         form_interieur.bind("<MouseWheel>", _on_mousewheel)
 
-        form = form_interieur
+        form_grille = tk.Frame(form_interieur, bg=PANEL)
+        form_grille.grid(row=0, column=0, sticky="nsew")
+        form_interieur.grid_columnconfigure(0, weight=1)
+        form_interieur.grid_rowconfigure(0, weight=1)
+        form = form_grille
 
         etat = {"index": None}
         var_active = tk.BooleanVar(value=True)
@@ -1125,13 +1355,14 @@ class Parametres:
             _zones_categories.clear()
             selection = var_icone.get()
             cols = max(1, (largeur - 16) // CELL)
+            cell = max(32, min(CELL, (largeur - 16) // cols))
             y = 4
             for cat_nom, icones in ICONES_CATEGORIEES:
                 if not icones:
                     continue
                 ouvert = categories_ouvertes.get(cat_nom, True)
                 nb_lig = (len(icones) + cols - 1) // cols
-                hauteur = TARIE_CAT + (nb_lig * CELL + 8 if ouvert else 0) + 4
+                hauteur = TARIE_CAT + (nb_lig * cell + 8 if ouvert else 0) + 4
                 # Chaque catégorie est une boîte avec un en-tête cliquable.
                 icone_canvas.create_rectangle(
                     2, y, largeur - 2, y + hauteur,
@@ -1144,12 +1375,12 @@ class Parametres:
                     for i, e in enumerate(icones):
                         col = i % cols
                         lig = i // cols
-                        cx = 8 + col * CELL + CELL // 2
-                        cy = y + TARIE_CAT + lig * CELL + CELL // 2
+                        cx = 8 + col * cell + cell // 2
+                        cy = y + TARIE_CAT + lig * cell + cell // 2
                         if e == selection:
                             icone_canvas.create_rectangle(
-                                cx - CELL // 2 + 2, cy - CELL // 2 + 2,
-                                cx + CELL // 2 - 2, cy + CELL // 2 - 2,
+                                cx - cell // 2 + 2, cy - cell // 2 + 2,
+                                cx + cell // 2 - 2, cy + cell // 2 - 2,
                                 outline=ACCENT, width=2)
                         texte_icône = surcouche.emoji_icône(e)
                         try:
@@ -1165,8 +1396,8 @@ class Parametres:
                                 cx, cy, text=texte_icône,
                                 font=("Segoe UI Emoji", 18))
                         _zones_clic.append((
-                            e, 8 + col * CELL,
-                            y + TARIE_CAT + lig * CELL, CELL, CELL))
+                            e, 8 + col * cell,
+                            y + TARIE_CAT + lig * cell, cell, cell))
                 y += hauteur + 8
             icone_canvas.config(scrollregion=(0, 0, largeur, y + 4))
 
@@ -1186,7 +1417,7 @@ class Parametres:
 
         def _sur_configure(e):
             # Redessine seulement si la largeur a vraiment changé
-            if abs(e.width - _derniere_largeur[0]) > 4:
+            if e.width != _derniere_largeur[0]:
                 dessiner_icones()
 
         icone_canvas.bind("<Button-1>", clic_icone)
@@ -1304,6 +1535,29 @@ class Parametres:
         PillButton(rangee_actions, "Fermer", lambda: fermer(), "quiet"
                    ).pack(side="left")
 
+        # Les enfants directs du formulaire passent de pack à grid : une
+        # seule colonne extensible, sans mélanger pack et grid sur ce master.
+        enfants_form = list(form.winfo_children())
+        infos_form = [(enfant, _pack_info_sur(enfant)) for enfant in enfants_form]
+        for enfant, info in infos_form:
+            if info:
+                enfant.pack_forget()
+        for index, (enfant, info) in enumerate(infos_form):
+            if not info:
+                continue
+            remplissage = info.get("fill", "none")
+            ancrage = info.get("anchor", "center")
+            etirer = remplissage in ("x", "both") or ancrage in ("w", "ew")
+            if isinstance(enfant, tk.Label):
+                enfant.config(anchor="w")
+                etirer = True
+            enfant.grid(row=index, column=0, sticky="ew" if etirer else "w",
+                        padx=info.get("padx", 0), pady=info.get("pady", 0))
+        form.grid_columnconfigure(0, weight=1)
+        _adapter_textes_responsives(fenetre)
+        _adopter_rangees_responsives(fenetre)
+        _adapter_grilles_champs(fenetre)
+
         def sauvegarder_etat_ui():
             """Mémorise uniquement l'état graphique du volet."""
             try:
@@ -1332,8 +1586,15 @@ class Parametres:
                     noeuds_ouverts.discard(nom)
                 sauvegarder_etat_ui()
 
+        def _memoire_geometrie():
+            try:
+                geometrie_volets.sauvegarder(fenetre, "pastilles_gestion")
+            except Exception:
+                pass
+
         def fermer():
             sauvegarder_etat_ui()
+            _memoire_geometrie()
             fenetre.destroy()
 
         fenetre.protocol("WM_DELETE_WINDOW", fermer)
@@ -1341,6 +1602,7 @@ class Parametres:
         def _destroy(evenement):
             if evenement.widget is fenetre:
                 sauvegarder_etat_ui()
+                _memoire_geometrie()
         fenetre.bind("<Destroy>", _destroy)
         arbre.bind("<<TreeviewSelect>>", charger)
         arbre.bind("<<TreeviewOpen>>", maj_noeud_ouvert)
