@@ -34,7 +34,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 import erreurs  # noqa: E402
 
-DOSSIER_CONFIG = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "Ziskbit"
+DOSSIER_CONFIG = Path(os.environ.get("ZISKBIT_CONFIG_DIR") or os.path.join(os.environ.get("LOCALAPPDATA", str(Path.home())), "Ziskbit"))
 FICHIER_CONFIG = DOSSIER_CONFIG / "camera-surveillance.json"
 FICHIER_VERROU = DOSSIER_CONFIG / "camera-surveillance.lock"
 FICHIER_ARRET = DOSSIER_CONFIG / "camera-surveillance.stop"
@@ -767,6 +767,13 @@ def test_enregistrement(config):
 
 
 def main():
+    global FICHIER_CONFIG
+    if "--config" in sys.argv:
+        # Config alternative (ex. C:\\SERVICES\\camera-surveillance.json
+        # quand le service tourne sur un autre PC).
+        index = sys.argv.index("--config")
+        if index + 1 < len(sys.argv):
+            FICHIER_CONFIG = Path(sys.argv[index + 1])
     ecrire_config_defaut()
     if "--auto-test" in sys.argv:
         chemin = test_enregistrement(lire_config())
