@@ -2285,6 +2285,7 @@ class Panneau:
         # RAM totale du processus des services (affichage global).
         self.id_ram_services = self.canvas.create_text(
             220, 54, anchor="w", text="", font=("Segoe UI", 10), fill=MUTED)
+        self._cible((self.id_ram_services,), self._ouvrir_gestionnaire_taches)
 
         self.pictos_animee = PictosVifs()
         self.pictos_ids = {}        # nom -> item canvas (tuile animée)
@@ -3514,6 +3515,9 @@ class Panneau:
             return "", ""
 
     # --- actions des cartes ---
+    def _ouvrir_gestionnaire_taches(self):
+        self._lancer_python(Path(__file__).with_name("gestionnaire_taches.py"))
+
     def _ouvrir_parametres(self):
         journaliser("Carte : ouverture des Paramètres")
         script = Path(__file__).with_name("configuration_gui.py")

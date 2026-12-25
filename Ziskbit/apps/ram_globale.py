@@ -26,7 +26,8 @@ NOM_FICHIER = "ram_globale.json"
 SCRIPTS_ZISKBIT = frozenset({
     "lampe_gui.py", "midi_gui.py", "c411_gui.py", "configuration_gui.py",
     "nfc_gui.py", "ecran-boitier_gui.py", "surcouche.py",
-    "camera-surveillance.py", "ziskbit-panel.py", "ziskbit-services.py",
+    "gestionnaire_taches.py", "camera-surveillance.py", "ziskbit-panel.py",
+    "ziskbit-services.py",
     "ziskbit-launcher.py", "c411-service.py", "lampe.py", "midi-nexus.py",
     "stockage-service.py", "nfc-serveur.py", "monitoring-lcd-service.py",
     "telephone-surveillance.py", "telephone_gui.py", "stockage_gui.py",
@@ -95,6 +96,112 @@ def _est_processus_ziskbit(cmdline):
         and _nom_fichier(argument).endswith((".py", ".exe"))
         for argument in arguments[1:]
     )
+
+
+SCRIPTS_SERVICES = frozenset({
+    "stockage-service.py", "nfc-serveur.py", "midi-nexus.py",
+    "camera-surveillance.py", "telephone-surveillance.py",
+    "evenements_systeme.py", "monitoring-lcd-service.py",
+})
+_CPU_PROCESSUS = {}
+
+
+def script_depuis_cmdline(cmdline):
+    """Retourne le premier argument qui est un script Python isolé."""
+    if isinstance(cmdline, str):
+        cmdline = [cmdline]
+    for argument in cmdline or []:
+        texte = str(argument)
+        if _est_chemin_isole(texte) and _nom_fichier(texte).endswith(".py"):
+            return texte.strip().strip('"')
+    return None
+
+
+def type_depuis_cmdline(cmdline):
+    """Classe un processus pour l'affichage du gestionnaire de tâches."""
+    if isinstance(cmdline, str):
+        cmdline = [cmdline]
+    arguments = [str(argument) for argument in cmdline or [] if argument]
+    script = script_depuis_cmdline(arguments)
+    nom = _nom_fichier(script or (arguments[0] if arguments else ""))
+    if nom == "ziskbit-launcher.py":
+        return "tray"
+    if nom == "ziskbit-panel.py":
+        return "panneau"
+    if nom == "ziskbit-services.py" or nom in SCRIPTS_SERVICES:
+        return "service supervisé"
+    return "volet"
+
+
+def _cpu_processus(proc, arguments):
+    """Conserve les objets psutil pour obtenir un CPU entre deux scans."""
+    pid = getattr(proc, "pid", None)
+    if pid is None:
+        return 0.0
+    cle = (pid, tuple(arguments))
+    try:
+        precedent = _CPU_PROCESSUS.get(pid)
+        if precedent is None or precedent[0] != cle:
+            _CPU_PROCESSUS[pid] = (cle, proc)
+            return float(proc.cpu_percent(interval=None))
+        return float(precedent[1].cpu_percent(interval=None))
+    except Exception:
+        _CPU_PROCESSUS.pop(pid, None)
+        return 0.0
+
+
+def processus_ziskbit():
+    """Liste détaillée des processus Ziskbit, ou ``None`` si indisponible."""
+    try:
+        import psutil
+    except (ImportError, OSError):
+        return None
+    resultat = []
+    try:
+        for proc in psutil.process_iter(["cmdline"]):
+            try:
+                infos = getattr(proc, "info", None) or {}
+                cmdline = infos.get("cmdline") or []
+                if not _est_processus_ziskbit(cmdline):
+                    continue
+                if isinstance(cmdline, str):
+                    cmdline = [cmdline]
+                arguments = [str(argument) for argument in cmdline if argument]
+                pid = int(proc.pid)
+                script = script_depuis_cmdline(arguments)
+                try:
+                    nom_processus = proc.name() or ""
+                except Exception:
+                    nom_processus = ""
+                try:
+                    rss = int(proc.memory_info().rss)
+                except Exception:
+                    continue
+                try:
+                    cwd = proc.cwd()
+                except Exception:
+                    cwd = ""
+                nom = (Path(script).stem if script else
+                       (nom_processus or _nom_fichier(arguments[0])))
+                resultat.append({
+                    "pid": pid,
+                    "nom": nom,
+                    "nom_processus": nom_processus,
+                    "type": type_depuis_cmdline(arguments),
+                    "rss": rss,
+                    "ram_mo": int(round(rss / 1048576)),
+                    "cpu": _cpu_processus(proc, arguments),
+                    "cmdline": " ".join(arguments),
+                    "arguments": arguments,
+                    "script": script,
+                    "cwd": cwd,
+                })
+            except Exception:
+                # PID disparu, accès refusé ou cmdline incomplète.
+                continue
+    except Exception:
+        return None
+    return resultat
 
 
 def ram_totale_mo():

@@ -2046,6 +2046,7 @@ MF_BYCOMMAND = 0x0000
  ID_C411, ID_GESTION_RESEAU, ID_NFC, ID_CONFIGURATION, ID_REDEMARRER,
  ID_QUITTER, ID_JOURNAL) = range(101, 114)
 ID_PANNEAU = 114          # panneau du bureau (ziskbit-panel.py)
+ID_GESTIONNAIRE = 115     # gestionnaire des tâches (RAM)
 
 (ID_C411_DEMARRER, ID_C411_ARRETER, ID_C411_PAUSE, ID_C411_REPRISE,
  ID_C411_RESTART, ID_C411_GUI, ID_C411_CONFIG, ID_C411_DASHBOARD,
@@ -2123,6 +2124,7 @@ def construire_menu():
     ajouter_menu(menu_handle, '-')
     ajouter_menu(menu_handle, 'Configuration', ID_CONFIGURATION)
     ajouter_menu(menu_handle, 'Panneau du bureau', ID_PANNEAU)
+    ajouter_menu(menu_handle, 'Gestionnaire des tâches (RAM)', ID_GESTIONNAIRE)
     ajouter_menu(menu_handle, '-')
     ajouter_menu(menu_handle, 'Redémarrer', ID_REDEMARRER)
     ajouter_menu(menu_handle, 'Quitter', ID_QUITTER)
@@ -2323,6 +2325,13 @@ def handler_configuration():
                  '  -> ERREUR interface configuration : ', 'Configuration')
 
 
+def handler_gestionnaire_taches():
+    ouvrir_volet(lambda: os.path.join(APPS, 'gestionnaire_taches.py'),
+                 'Gestionnaire des tâches (RAM)',
+                 '  -> ERREUR gestionnaire des tâches : ',
+                 'Gestionnaire des tâches')
+
+
 def handler_panneau():
     """Ouvre le panneau du bureau. S'il tourne déjà (mutex
     Local\\ZiskbitPanel), on ne relance rien : on signale au panneau,
@@ -2513,6 +2522,7 @@ GESTIONNAIRES_MENU = {
     ID_NFC_GENERATEUR: handler_generateur,
     ID_CONFIGURATION: handler_configuration,
     ID_PANNEAU: handler_panneau,
+    ID_GESTIONNAIRE: handler_gestionnaire_taches,
     ID_REDEMARRER: handler_redemarrer,
     ID_QUITTER: handler_quitter,
     ID_JOURNAL: ouvrir_journal,
