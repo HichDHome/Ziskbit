@@ -71,7 +71,37 @@ def _nom_script(processus):
     return str(processus.get("script") or "").replace("/", "\\").rsplit("\\", 1)[-1].lower()
 
 
-def construire_lignes(processus):
+COLONNES_TRI = {"nom": "Nom", "type": "Type", "pid": "PID",
+                "ram": "RAM", "cpu": "CPU"}
+
+
+def _nombre_tri(valeur, type_nombre):
+    try:
+        return type_nombre(valeur or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _cle_tri(processus, colonne):
+    if colonne in ("pid", "ram"):
+        return _nombre_tri(processus.get(colonne if colonne == "pid" else "rss"), int)
+    if colonne == "cpu":
+        return _nombre_tri(processus.get("cpu"), float)
+    return str(processus.get(colonne) or "").casefold()
+
+
+def trier_lignes(lignes, colonne="ram", sens="desc"):
+    """Tri stable : primaire numérique/texte, puis PID et nom pour les égalités."""
+    if colonne not in COLONNES_TRI:
+        colonne = "ram"
+    sens = "asc" if sens == "asc" else "desc"
+    lignes.sort(key=lambda p: (_nombre_tri(p.get("pid"), int),
+                               str(p.get("nom") or "").casefold()))
+    lignes.sort(key=lambda p: _cle_tri(p, colonne), reverse=(sens == "desc"))
+    return lignes
+
+
+def construire_lignes(processus, colonne="ram", sens="desc"):
     """Construit les lignes triées et le total sans double compte des PID.
 
     Les services sont des threads du processus ``ziskbit-services.py``.  On
@@ -114,8 +144,7 @@ def construire_lignes(processus):
                 lignes.append(logique)
         else:
             lignes.append(p)
-    lignes.sort(key=lambda p: (-p["rss"], p["pid"], str(p.get("nom") or "")))
-    return lignes, int(round(total_octets / 1048576))
+    return trier_lignes(lignes, colonne, sens), int(round(total_octets / 1048576))
 
 
 def processus_identifie(processus):
@@ -284,6 +313,8 @@ class GestionnaireTaches(tk.Tk):
         self._action_en_cours = False
         self._ferme = False
         self._largeur_courante = None
+        self.tri_colonne = "ram"
+        self.tri_sens = "desc"
         self.total_var = tk.StringVar(value="RAM totale : …")
         self.statut_var = tk.StringVar(value="Actualisation…")
         self._construire()
@@ -331,6 +362,20 @@ class GestionnaireTaches(tk.Tk):
         self.canvas.configure(yscrollcommand=self.scroll.set)
         self.lignes = tk.Frame(self.canvas, bg=BG)
         self.canvas_window = self.canvas.create_window((0, 0), window=self.lignes, anchor="nw")
+        self.entete_colonnes = tk.Frame(
+            self.lignes, bg=CARTE, highlightthickness=1,
+            highlightbackground=LINE, padx=8, pady=4)
+        self.entetes = {}
+        for colonne, texte in COLONNES_TRI.items():
+            label = tk.Label(
+                self.entete_colonnes, text=texte, bg=CARTE, fg=MUTED,
+                anchor="e" if colonne in ("pid", "ram", "cpu") else "w",
+                font=("Segoe UI Semibold", 9), cursor="hand2")
+            label.bind("<Button-1>", lambda _e, c=colonne: self.changer_tri(c))
+            self.entetes[colonne] = label
+        self.entete_colonnes.pack(fill="x", expand=True, pady=(0, 6))
+        self._positionner_entete(False)
+        self._maj_indicateurs()
         self.lignes.bind("<Configure>", self._maj_scrollregion)
         self.canvas.bind("<Configure>", self._adapter_largeur)
         self.canvas.bind("<MouseWheel>", self._molette)
@@ -354,6 +399,46 @@ class GestionnaireTaches(tk.Tk):
     def _molette(self, event):
         self.canvas.yview_scroll(-1 if event.delta > 0 else 1, "units")
 
+    def _positionner_entete(self, etroit):
+        cadre = self.entete_colonnes
+        for colonne in range(6):
+            cadre.grid_columnconfigure(colonne, weight=0)
+        if etroit:
+            cadre.grid_columnconfigure(0, weight=1)
+            self.entetes["nom"].grid(row=0, column=0, sticky="we", padx=(0, 6))
+            self.entetes["pid"].grid(row=0, column=1, sticky="e", padx=4)
+            self.entetes["ram"].grid(row=0, column=2, sticky="e", padx=4)
+            self.entetes["cpu"].grid(row=0, column=3, sticky="e", padx=4)
+            self.entetes["type"].grid(row=1, column=0, columnspan=2,
+                                      sticky="w", pady=(4, 0))
+        else:
+            cadre.grid_columnconfigure(0, weight=2)
+            cadre.grid_columnconfigure(1, weight=1)
+            self.entetes["nom"].grid(row=0, column=0, sticky="we", padx=(0, 8))
+            self.entetes["type"].grid(row=0, column=1, sticky="we", padx=4)
+            self.entetes["pid"].grid(row=0, column=2, sticky="e", padx=4)
+            self.entetes["ram"].grid(row=0, column=3, sticky="e", padx=4)
+            self.entetes["cpu"].grid(row=0, column=4, sticky="e", padx=4)
+
+    def changer_tri(self, colonne):
+        if colonne not in COLONNES_TRI:
+            return
+        if self.tri_colonne == colonne:
+            self.tri_sens = "asc" if self.tri_sens == "desc" else "desc"
+        else:
+            self.tri_colonne = colonne
+            self.tri_sens = "asc"
+        self._maj_indicateurs()
+        self.actualiser()
+
+    def _maj_indicateurs(self):
+        for colonne, label in self.entetes.items():
+            texte = COLONNES_TRI[colonne]
+            actif = colonne == self.tri_colonne
+            if actif:
+                texte += " ▲" if self.tri_sens == "asc" else " ▼"
+            label.configure(text=texte, fg=ACCENT if actif else MUTED)
+
     def _adapter_largeur(self, event=None):
         try:
             largeur = max(320, self.canvas.winfo_width() - 24)
@@ -364,6 +449,7 @@ class GestionnaireTaches(tk.Tk):
         self._largeur_courante = largeur
         self.canvas.itemconfigure(self.canvas_window, width=largeur)
         self.note.configure(wraplength=largeur)
+        self._positionner_entete(largeur < 760)
         for ligne in self._lignes.values():
             self._positionner_ligne(ligne, largeur < 760)
             ligne["cmdline"].configure(wraplength=max(240, largeur - 20))
@@ -478,7 +564,7 @@ class GestionnaireTaches(tk.Tk):
             self.statut_var.set("psutil est indisponible ; liste actualisable plus tard.")
             self._remplir_lignes([])
             return
-        lignes, total = construire_lignes(processus)
+        lignes, total = construire_lignes(processus, self.tri_colonne, self.tri_sens)
         self.total_var.set("RAM totale : %d Mo · %d processus" % (total, len(processus)))
         self._remplir_lignes(lignes)
         self.statut_var.set("Mis à jour à %s" % time.strftime("%H:%M:%S"))
