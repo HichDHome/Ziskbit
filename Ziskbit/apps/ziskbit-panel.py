@@ -42,6 +42,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 import c411_control
 import erreurs
+import ram_globale
 
 
 # Le panneau est dessiné dans un repère logique de 760 px de large. Cette
@@ -326,23 +327,12 @@ def journaliser(message):
         pass
 
 
-def _ram_services_mo():
-    """RAM totale (Mo) du processus ziskbit-services, None s'il est absent.
-
-    Les services supervisés tournent en threads dans CE processus unique :
-    seule la RAM globale du processus est mesurable, pas par service.
-    """
-    try:
-        for proc in psutil.process_iter(["cmdline"]):
-            try:
-                ligne = " ".join(proc.info["cmdline"] or []).lower()
-                if "ziskbit-services.py" in ligne:
-                    return round(proc.memory_info().rss / 1048576)
-            except (psutil.NoSuchProcess, psutil.AccessDenied):
-                continue
-    except Exception:
-        pass
-    return None
+def _ram_app_mo():
+    """RAM globale de l'application, avec repli sur le calcul local."""
+    valeur = ram_globale.lire_mesure()
+    if valeur is not None:
+        return valeur
+    return ram_globale.ram_totale_mo()
 
 
 # --- Bascule vers une fenêtre déjà ouverte -----------------------------
@@ -474,8 +464,8 @@ class Etat:
         # pas faire réapparaître les cartes des services arrêtés.
         self.services_cartes = {}
         self.services_cartes_valides = False
-        self.ram_services = None  # RAM totale du processus services (Mo)
-        self.ram_services_t = 0.0
+        self.ram_app = None  # RAM globale de tous les processus Ziskbit (Mo)
+        self.ram_app_t = 0.0
         self.meteo_txt = None
         self.meteo_cond = None
         self.disques = []        # jalon 3 : [{nom, txt, calc, rouge, chemin}]
@@ -4063,14 +4053,14 @@ class Panneau:
             self.canvas.itemconfigure(ids["statut"], text=statut, fill=coul)
             self.canvas.itemconfigure(ids["point"], fill=coul)
         with ETAT.verrou:
-            ram_services, ram_t = ETAT.ram_services, ETAT.ram_services_t
+            ram_app, ram_t = ETAT.ram_app, ETAT.ram_app_t
         if time.time() - ram_t > 5:
-            ram_services = _ram_services_mo()
+            ram_app = _ram_app_mo()
             with ETAT.verrou:
-                ETAT.ram_services = ram_services
-                ETAT.ram_services_t = time.time()
-        texte_ram = (("RAM services : %d Mo" % ram_services)
-                     if ram_services else "Services : arrêtés")
+                ETAT.ram_app = ram_app
+                ETAT.ram_app_t = time.time()
+        texte_ram = (("RAM app : %d Mo" % ram_app)
+                     if ram_app else "Services : arrêtés")
         self.canvas.itemconfigure(self.id_ram_services, text=texte_ram)
         if meteo_txt is None:
             self.canvas.itemconfigure(self.id_meteo_txt, text="—", fill=MUTED)

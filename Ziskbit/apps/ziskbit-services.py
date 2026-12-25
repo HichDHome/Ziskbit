@@ -46,6 +46,12 @@ DOSSIER = os.path.dirname(os.path.abspath(__file__))
 if DOSSIER not in sys.path:
     sys.path.insert(0, DOSSIER)
 
+try:
+    import ram_globale
+except ImportError:
+    # Le superviseur doit rester utilisable si le module optionnel est absent.
+    ram_globale = None
+
 PORT_CONTROLE = 8420
 PORTS = {"stockage": 8415, "monitoring_lcd": 8417,
          "nfc": 48721, "c411": 8412, "midi": 8416}
@@ -403,6 +409,19 @@ def controler_port_compete(args):
     return True
 
 
+def _publication_ram_en_fond():
+    """Publie la RAM globale toutes les 2 s, hors boucle watchdog de 60 s."""
+    if ram_globale is None:
+        return
+    while True:
+        try:
+            ram_globale.publier_ram()
+        except Exception:
+            # Une mesure ne doit jamais interrompre le superviseur.
+            pass
+        time.sleep(2)
+
+
 def main():
     args = [a.lower() for a in sys.argv[1:]]
     inconnus = [a for a in args if a not in SERVICES]
@@ -436,6 +455,9 @@ def main():
     fil_controle = threading.Thread(target=serveur.serve_forever, daemon=True,
                                     name="controle")
     fil_controle.start()
+    if ram_globale is not None:
+        threading.Thread(target=_publication_ram_en_fond, daemon=True,
+                         name="ram-globale").start()
 
     for nom in (args or services_demarrage()):
         demarrer_service(nom)

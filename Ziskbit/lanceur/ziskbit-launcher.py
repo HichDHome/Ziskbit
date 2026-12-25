@@ -57,6 +57,17 @@ try:
 except Exception:
     geometrie_volets = None
 
+# Mesure RAM globale publiée par le superviseur. Ce module n'importe psutil
+# que pour un calcul direct ; la lecture JSON reste bibliothèque standard.
+try:
+    import importlib.util as _ilu_ram
+    _spec_ram = _ilu_ram.spec_from_file_location(
+        'ram_globale', os.path.join(APPS, 'ram_globale.py'))
+    ram_globale = _ilu_ram.module_from_spec(_spec_ram)
+    _spec_ram.loader.exec_module(ram_globale)
+except Exception:
+    ram_globale = None
+
 FICHIER_JOURNAL = os.path.join(os.environ.get('TEMP', os.environ.get('TMP', '')),
                                'ziskbit-launcher.log')
 
@@ -257,6 +268,7 @@ etat = {
     'quit': False,               # $script:quit
     'statut': 'En veille',       # $script:status
     'ram': '0 Mo',               # $script:ram_usage
+    'ram_globale_t': None,       # dernière lecture JSON (cache 500 ms)
     'derniere_infobulle': '',    # $script:lastTip
     'en_traitement': False,      # garde anti-réentrance de Check-Floppies
     'camera_config': None,       # $script:cameraConfig
@@ -513,9 +525,30 @@ def journaliser_nouvelle_maj():
 #  INFOBULLE DU TRAY — Update-Tip
 # ============================================================
 
+def _ram_pour_infobulle():
+    """RAM globale fraîche, ou RAM du lanceur si le JSON est indisponible."""
+    maintenant = time.monotonic()
+    precedent = etat.get('ram_globale_t')
+    if precedent is not None and maintenant - precedent < 0.5:
+        return etat['ram']
+    etat['ram_globale_t'] = maintenant
+    valeur = None
+    if ram_globale is not None:
+        try:
+            valeur = ram_globale.lire_mesure()
+        except Exception:
+            valeur = None
+    if valeur is not None:
+        etat['ram'] = '{0} Mo'.format(round(valeur)).replace(',', ' ')
+    else:
+        etat['ram'] = ram_actuelle()
+    return etat['ram']
+
+
 def maj_infobulle():
     """Update-Tip du PS : « Statut: X | RAM: Y », tronqué à 63 caractères."""
     try:
+        _ram_pour_infobulle()
         texte = 'Statut: {0} | RAM: {1}'.format(etat['statut'], etat['ram'])
         if len(texte) > 63:
             texte = texte[:63]
@@ -2519,9 +2552,8 @@ def gerer_minutier(identifiant):
         except Exception as erreur:
             journaliser('  -> ERREUR scan : ' + str(erreur))
     elif identifiant == TIMER_UI:
-        # $uiTimer.Add_Tick : RAM + infobulle
+        # $uiTimer.Add_Tick : RAM globale + infobulle (lecture JSON à 500 ms)
         try:
-            etat['ram'] = ram_actuelle()
             maj_infobulle()
         except Exception:
             pass
