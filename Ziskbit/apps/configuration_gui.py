@@ -144,12 +144,12 @@ def ecrire_json(chemin: Path, data: dict) -> bool:
 
 
 def _actions_pastilles():
-    """Catalogue des actions qui émettent une pastille.
+    """Catalogue unique des actions qui émettent une pastille.
 
-    Actions mappées MIDI (midi-deck.json) + fin du minuteur + événements
-    système (température, lumières). Chaque action a une clé stable
-    "appareil/control_id" (ou "minuteur/fin", "temperature/*", "lumiere/*")
-    qui sert de clé de personnalisation dans surcouche.json section "actions".
+    Les clés sont celles utilisées par les services, y compris les espaces
+    des noms de lampes. Une même commande MIDI présente dans plusieurs
+    banques ne doit produire qu'une ligne : elle partage la même
+    personnalisation dans ``surcouche.json``.
     """
     actions = []
     deck = DOSSIER_CONFIG / "midi-deck.json"
@@ -157,9 +157,21 @@ def _actions_pastilles():
         data = json.loads(deck.read_text(encoding="utf-8"))
     except Exception:
         data = {}
-    for app_id, app in (data.get("appareils") or {}).items():
-        for _banque, controls in (app.get("banques") or {}).items():
-            for cid, entry in (controls or {}).items():
+    if not isinstance(data, dict):
+        data = {}
+    appareils = data.get("appareils") or {}
+    if not isinstance(appareils, dict):
+        appareils = {}
+    for app_id, app in appareils.items():
+        if not isinstance(app, dict):
+            continue
+        banques = app.get("banques") or {}
+        if not isinstance(banques, dict):
+            continue
+        for _banque, controls in banques.items():
+            if not isinstance(controls, dict):
+                continue
+            for cid, entry in controls.items():
                 if not isinstance(entry, dict) or not entry.get("mapped"):
                     continue
                 actions.append({
@@ -214,9 +226,15 @@ def _actions_pastilles():
     try:
         lampes_file = Path.home() / "tuya" / "lampe_lampes.json"
         lampes = json.loads(lampes_file.read_text(encoding="utf-8"))
+        if not isinstance(lampes, list):
+            lampes = []
         for lampe in lampes:
-            nom = lampe.get("name", "")
-            if not nom:
+            if not isinstance(lampe, dict):
+                continue
+            nom = lampe.get("name") or ""
+            if not isinstance(nom, str):
+                nom = str(nom)
+            if not nom.strip():
                 continue
             actions.append({
                 "cle": "lumiere/%s/on" % nom,
@@ -231,8 +249,20 @@ def _actions_pastilles():
                 "picto": "💡",
             })
     except Exception:
+        # Une lampe illisible ne doit pas masquer les autres actions.
         pass
-    return actions
+    # Les banques MIDI peuvent contenir deux fois le même identifiant.
+    # On conserve la première entrée, sans modifier la clé partagée par le
+    # service et les personnalisations déjà enregistrées.
+    uniques = []
+    cles_vues = set()
+    for action in actions:
+        cle = str(action.get("cle") or "")
+        if not cle or cle in cles_vues:
+            continue
+        cles_vues.add(cle)
+        uniques.append(action)
+    return uniques
 
 
 def _carte(parent, titre):
@@ -865,9 +895,19 @@ class Parametres:
         from tkinter import colorchooser
 
         cfg = surcouche.config_lire()
+        if not isinstance(cfg, dict):
+            cfg = {}
         actions = _actions_pastilles()
-        # Config existante par action (copie de travail).
-        configs = {k: dict(v) for k, v in (cfg.get("actions") or {}).items()}
+        # Une section actions malformée ne doit pas empêcher l'ouverture du
+        # volet ni masquer les actions valides.
+        actions_brutes = cfg.get("actions") or {}
+        if not isinstance(actions_brutes, dict):
+            actions_brutes = {}
+        configs = {
+            str(cle): dict(reglage)
+            for cle, reglage in actions_brutes.items()
+            if isinstance(reglage, dict)
+        }
         # État propre au volet, séparé de la configuration des pastilles.
         ui_sauve = lire_json(DOSSIER_CONFIG / "pastilles-ui.json")
         if not isinstance(ui_sauve, dict):
@@ -947,9 +987,17 @@ class Parametres:
             "lumiere": "Lumières", "c411": "C411 / Téléchargements",
         }
 
+        # Tk convertit une valeur Treeview contenant des espaces en tuple.
+        # On associe donc chaque nœud à sa clé dans un mapping interne au
+        # lieu de relire cette valeur avec ``arbre.item(..., "value")``.
+        actions_par_noeud = {}
+
         def remplir_arbre():
             nonlocal restaurer_noeuds
-            arbre.delete(*arbre.get_children())
+            actions_par_noeud.clear()
+            enfants_racine = arbre.get_children()
+            if enfants_racine:
+                arbre.delete(*enfants_racine)
             terme = var_recherche.get().strip().lower()
             groupes = {}
             for a in actions:
@@ -970,18 +1018,17 @@ class Parametres:
                 for a in groupes[cat]:
                     reg = configs.get(a["cle"], {})
                     suffixe = "" if reg.get("pastille", True) else "  (off)"
-                    arbre.insert(noeud_cat, "end",
-                                 text="%s  [%s]%s" % (
-                                     a["titre"], a["type"] or "?", suffixe),
-                                 value=a["cle"])
+                    noeud_action = arbre.insert(
+                        noeud_cat, "end",
+                        text="%s  [%s]%s" % (
+                            a["titre"], a["type"] or "?", suffixe),
+                        value=a["cle"])
+                    actions_par_noeud[noeud_action] = a["cle"]
             restaurer_noeuds = True
 
         def valeur_action(noeud):
-            """Tk peut renvoyer la valeur Treeview sous forme de tuple."""
-            valeur = arbre.item(noeud, "value")
-            if isinstance(valeur, (tuple, list)):
-                return str(valeur[0]) if valeur else ""
-            return str(valeur or "")
+            """Clé complète de l'action, sans parsing de liste Tk."""
+            return actions_par_noeud.get(str(noeud), "")
 
         def selectionner_cle(cle):
             """Sélectionne une action si elle est visible dans le filtre."""
@@ -1066,6 +1113,7 @@ class Parametres:
         form_interieur.grid_rowconfigure(0, weight=1)
         form = form_grille
 
+        index_par_cle = {a["cle"]: i for i, a in enumerate(actions)}
         etat = {"index": None}
         var_active = tk.BooleanVar(value=True)
         var_nom = tk.StringVar()
@@ -1104,8 +1152,7 @@ class Parametres:
             if not arbre.parent(noeud):
                 return   # catégorie parente : pas une action
             cle = valeur_action(noeud)
-            index = next((i for i, a in enumerate(actions)
-                          if a["cle"] == cle), None)
+            index = index_par_cle.get(cle)
             if index is None:
                 return
             etat["index"] = index
@@ -1138,6 +1185,20 @@ class Parametres:
             maj_apercu_couleur()
             dessiner_icones()
             sauvegarder_etat_ui()
+
+        def charger_securise(_e=None):
+            """Une action illisible ne bloque jamais les sélections suivantes."""
+            try:
+                charger(_e)
+            except Exception:
+                # Ne jamais afficher de trace brute dans l'interface. Le
+                # formulaire précédent reste utilisable et l'arbre reste
+                # cliquable pour choisir une autre action.
+                try:
+                    lab_type.config(
+                        text="Action illisible — choisissez une autre action.")
+                except Exception:
+                    pass
 
         def choisir_couleur():
             _rgb, hexa = colorchooser.askcolor(color=var_couleur.get(),
@@ -1247,7 +1308,7 @@ class Parametres:
             surcouche.config_ecrire({"actions": configs})
             remplir_arbre()
             selectionner_action(etat["index"])
-            charger()
+            charger_securise()
 
         def reinitialiser():
             a = action_courante()
@@ -1257,7 +1318,7 @@ class Parametres:
             surcouche.config_ecrire({"actions": configs})
             remplir_arbre()
             selectionner_action(etat["index"])
-            charger()
+            charger_securise()
 
         def _section_titre(texte):
             """En-tête de section avec ligne de séparation."""
@@ -1682,7 +1743,7 @@ class Parametres:
                 sauvegarder_etat_ui()
                 _memoire_geometrie()
         fenetre.bind("<Destroy>", _destroy)
-        arbre.bind("<<TreeviewSelect>>", charger)
+        arbre.bind("<<TreeviewSelect>>", charger_securise)
         arbre.bind("<<TreeviewOpen>>", maj_noeud_ouvert)
         arbre.bind("<<TreeviewClose>>", maj_noeud_ouvert)
         def recherche_modifiee(*_a):
@@ -1693,7 +1754,7 @@ class Parametres:
         if actions:
             if not selectionner_cle(action_initiale):
                 selectionner_action(0)
-            fenetre.after(120, charger)   # laisse l'arbre maj sa sélection
+            fenetre.after(120, charger_securise)  # laisse l'arbre maj sa sélection
         sauvegarder_etat_ui()
 
     def _carte_demarrage(self, parent):
