@@ -3,6 +3,7 @@ import json
 import tempfile
 import unittest
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -117,6 +118,27 @@ class HomeAssistantClientTests(unittest.TestCase):
             "entity_id": "script.fermer", "variables": {"delai": 2},
         })
         self.assertEqual(script.get_header("Content-type"), "application/json")
+
+    def test_historique_filtere_entite_et_valide_reponse(self):
+        payload = [[
+            {"entity_id": "light.bureau", "state": "on",
+             "attributes": {"brightness": 128}},
+        ]]
+        opener = OpenerFake(resultats=[ReponseFake(payload)])
+        client = self.client(opener)
+        self.assertEqual(client.historique("light.bureau", 24), payload)
+        demande = opener.appels[0]
+        parsed = urllib.parse.urlsplit(demande.full_url)
+        self.assertIn("/api/history/period/", parsed.path)
+        requete = urllib.parse.parse_qs(parsed.query)
+        self.assertEqual(requete["filter_entity_id"], ["light.bureau"])
+        self.assertEqual(requete["minimal_response"], ["true"])
+        self.assertIn("end_time", requete)
+        with self.assertRaises(ValueError):
+            client.historique("light.bureau", 0)
+        opener_invalide = OpenerFake(resultats=[ReponseFake({"invalide": True})])
+        with self.assertRaises(HomeAssistantAPIError):
+            self.client(opener_invalide).historique("light.bureau")
 
     def test_erreurs_http_et_json_sont_sures(self):
         base = "http://ha.local:8123/api/"

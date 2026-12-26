@@ -393,13 +393,14 @@ Les nouvelles actions HA sont discrètes : elles ne déclenchent pas une command
 
 ## 19. Panneau Home Assistant et essais Phase 4
 
-La carte **Home Assistant** du panneau de bureau ouvre `Ziskbit · Home Assistant`, refondu dans un thème sombre responsive inspirée du panneau de bureau et de NFC. Le volet propose :
+La carte **Home Assistant** du panneau de bureau ouvre `Ziskbit · Home Assistant`, avec un thème sombre, des halos animés très lentement et une navigation basse inspirée d’iOS. Le sélecteur de disposition propose **Auto**, **Vertical** (écran vertical, tuiles empilées) et **WQHD** (vue large en deux colonnes) ; les deux modes sont maximisés. Le volet propose :
 
 - **Connexion** : saisie locale de l’URL racine et du jeton, avec champ masqué. **Enregistrer et tester** crée une sauvegarde `.bak` horodatée et conserve les réglages MIDI existants. Laisser le jeton vide conserve celui déjà enregistré ;
 - **États** : lecture des entités et filtre local par identifiant ou état ;
+- **Bureau** : grande tuile avec jauge circulaire, état actuel, pourcentage d’intensité et graphique des 24 dernières heures pour l’identifiant Bureau saisi, alimentés par l’historique réel HA ; lecture seule, sans autre pièce, avec défilement en vertical ;
 - **Scènes** : activation d’une scène sélectionnée ;
 - **Scripts** : exécution d’un script avec des variables JSON facultatives.
 
 La configuration reste dans `%LOCALAPPDATA%\Ziskbit\home-assistant.json` et ne doit jamais être partagée. Le jeton n’est pas recopié dans le formulaire après enregistrement ni dans les erreurs. Le volet ne remplace pas le volet Éclairage et ne modifie pas les mappings MIDI.
 
-Pour les essais sur ton installation réelle, suis [`TESTS-MANUELS-HOME-ASSISTANT.md`](TESTS-MANUELS-HOME-ASSISTANT.md). **Cette passe est strictement limitée à la pièce Bureau** : commence en mode `legacy`, sans `mirror`, avec une lampe Bureau et seulement une scène ou un script strictement Bureau si disponible. Ne teste aucune autre pièce et ne modifie pas les mappings ou le MIDI Learn. Les tests automatiques du dépôt sont simulés ; la validation du serveur HA et du matériel MIDI se fait manuellement.
+Pour les essais sur ton installation réelle, suis [`TESTS-MANUELS-HOME-ASSISTANT.md`](TESTS-MANUELS-HOME-ASSISTANT.md). **Cette passe est strictement limitée à la pièce Bureau** : commence en mode `legacy`, sans `mirror`, avec une lampe Bureau, vérifie son graphique dans l’onglet **Bureau** et, seulement si disponible, une scène ou un script strictement Bureau. Ne teste aucune autre pièce et ne modifie pas les mappings ou le MIDI Learn. Les tests automatiques du dépôt sont simulés ; la validation du serveur HA et du matériel MIDI se fait manuellement.

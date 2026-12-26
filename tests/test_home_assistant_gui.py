@@ -2,7 +2,10 @@ import unittest
 
 from Ziskbit.apps.home_assistant_gui import (
     filtrer_etats,
+    intensite_etat,
+    mode_disposition,
     parse_variables_texte,
+    points_intensite,
     resume_etat,
 )
 
@@ -40,6 +43,32 @@ class HomeAssistantGuiTests(unittest.TestCase):
         for texte in ("[1, 2]", "{json invalide"):
             with self.subTest(texte=texte), self.assertRaises(ValueError):
                 parse_variables_texte(texte)
+
+
+    def test_dispositions_automatiques_et_manuelles(self):
+        self.assertEqual(mode_disposition("Auto", 1080, 1920), "vertical")
+        self.assertEqual(mode_disposition("Auto", 2560, 1440), "wqhd")
+        self.assertEqual(mode_disposition("Vertical", 2560, 1440), "vertical")
+        self.assertEqual(mode_disposition("WQHD", 1080, 1920), "wqhd")
+
+    def test_points_intensite_sans_donnees_inventees(self):
+        historique = [[
+            {"state": "on", "attributes": {"brightness": 128},
+             "last_changed": "2026-12-26T10:00:00Z"},
+            {"state": "off", "attributes": {},
+             "last_changed": "2026-12-26T11:00:00+00:00"},
+            {"state": "on", "attributes": {},
+             "last_changed": "2026-12-26T12:00:00+00:00"},
+            {"state": "on", "attributes": {"brightness": 255},
+             "last_changed": "2026-12-26T13:00:00+00:00"},
+        ]]
+        points = points_intensite(historique)
+        self.assertEqual([valeur for _instant, valeur in points], [128.0, 0.0, 255.0])
+        self.assertEqual([instant for instant, _valeur in points], sorted(
+            instant for instant, _valeur in points
+        ))
+        self.assertIsNone(intensite_etat({"state": "on", "attributes": {}}))
+        self.assertEqual(points_intensite([]), [])
 
 
 if __name__ == "__main__":

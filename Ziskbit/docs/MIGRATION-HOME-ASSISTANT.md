@@ -203,8 +203,9 @@ Cette première livraison constitue un inventaire des chemins documentés, pas e
 
 ## Phase 4 — panneau Home Assistant et essais manuels
 
-- `Ziskbit/apps/home_assistant_gui.py` fournit le volet `Ziskbit · Home Assistant` dans un thème sombre responsive, avec les onglets **Connexion**, **États**, **Scènes** et **Scripts**. Les cartes arrondies et boutons pilules reprennent le style du panneau de bureau et de NFC.
+- `Ziskbit/apps/home_assistant_gui.py` fournit le volet `Ziskbit · Home Assistant` dans un thème sombre avec halos animés très lentement, avec les onglets **Connexion**, **États**, **Bureau**, **Scènes** et **Scripts** et une navigation basse inspirée d’iOS. Deux dispositions maximisées sont disponibles : **Vertical** (tuiles empilées et défilement) et **WQHD** (vue Bureau en deux colonnes), avec détection automatique de l’orientation et choix manuel.
 - L’onglet **Connexion** permet de saisir l’URL et le jeton localement, avec saisie masquée. **Enregistrer et tester** crée une sauvegarde `.bak` horodatée, conserve les réglages MIDI et réinitialise le client avant le test. Le jeton existant n’est jamais recopié dans le formulaire ou les logs.
+- L’onglet **Bureau** est en lecture seule : grande tuile avec jauge circulaire, état actuel, pourcentage d’intensité et courbe des 24 dernières heures à partir de `/api/history/period`. En WQHD, la tuile et le graphique sont côte à côte ; en vertical, ils sont empilés avec défilement. Seule l’entité Bureau saisie est lue ; aucune donnée inconnue n’est inventée et aucun autre attribut n’est affiché.
 - La carte **Home Assistant** du panneau de bureau ouvre ce volet via `apps/launch.py`. Le picto animé `home_assistant` est dédié afin de ne pas réutiliser ni écraser le picto Éclairage.
 - Le volet permet de filtrer les états, d’activer une scène et d’exécuter un script avec des variables JSON. Il ne modifie pas le moteur Tuya, le volet Éclairage ou les mappings MIDI.
 - Les tests automatiques du panneau sont simulés. Les essais sur le vrai serveur HA restent limités à la **pièce Bureau** pour cette passe ; aucune autre pièce n’est testée.

@@ -19,6 +19,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 
@@ -174,6 +175,30 @@ class HomeAssistantClient:
         resultat = self._request("GET", "states/" + urllib.parse.quote(entity_id, safe=""))
         if not isinstance(resultat, dict):
             raise HomeAssistantAPIError("État Home Assistant invalide.")
+        return resultat
+
+    def historique(self, entity_id, heures=24):
+        """Lit l’historique d’une entité, sans recopier ses attributs dans les erreurs."""
+        entity_id = _identifiant(entity_id, "entité")
+        try:
+            periode = float(heures)
+        except (TypeError, ValueError, OverflowError):
+            raise ValueError("Période d’historique Home Assistant invalide.") from None
+        if not 0 < periode <= 720:
+            raise ValueError("Période d’historique Home Assistant invalide.")
+        fin = datetime.now(timezone.utc)
+        debut = fin - timedelta(hours=periode)
+        parametres = urllib.parse.urlencode({
+            "filter_entity_id": entity_id,
+            "end_time": fin.isoformat(),
+            "minimal_response": "true",
+            "significant_changes_only": "true",
+        })
+        chemin = "history/period/" + urllib.parse.quote(debut.isoformat(), safe="")
+        resultat = self._request("GET", chemin + "?" + parametres)
+        if (not isinstance(resultat, list)
+                or not all(isinstance(groupe, list) for groupe in resultat)):
+            raise HomeAssistantAPIError("Historique Home Assistant invalide.")
         return resultat
 
     @staticmethod
