@@ -1,3 +1,4 @@
+import queue
 import unittest
 from unittest.mock import Mock, patch
 
@@ -65,6 +66,52 @@ class HomeAssistantGuiTests(unittest.TestCase):
         volet._construire_bureau.assert_called_once_with()
         volet._construire_scenes.assert_called_once_with()
         volet._construire_scripts.assert_not_called()
+
+    def test_commande_groupee_toutes_pieces_exige_confirmation(self):
+        volet = Mock()
+        volet.piece_var.get.return_value = "Toutes les pièces"
+        volet._entity_ids_vues.return_value = ["light.bureau"]
+        with patch.object(home_assistant_gui.messagebox, "askyesno", return_value=False):
+            home_assistant_gui.VoletHomeAssistant._commander_vue(volet, "turn_on")
+        volet._executer_service_multiple.assert_not_called()
+
+        with patch.object(home_assistant_gui.messagebox, "askyesno", return_value=True) as confirmation:
+            home_assistant_gui.VoletHomeAssistant._commander_vue(volet, "turn_on")
+        confirmation.assert_called_once()
+        volet._executer_service_multiple.assert_called_once_with("turn_on", ["light.bureau"], {})
+
+    def test_action_ok_conserve_le_verrou_pendant_rafraichissement(self):
+        volet = Mock()
+        volet.ferme = False
+        volet._events = queue.Queue()
+        volet._events.put(("action_ok", "Commande envoyée"))
+        callbacks = {}
+        volet._apres_ids = set()
+        def programmer(delai, callback, idle=False):
+            callbacks[delai] = callback
+            identifiant = "apres-" + str(delai)
+            volet._apres_ids.add(identifiant)
+            return identifiant
+        volet._programmer_apres.side_effect = programmer
+
+        home_assistant_gui.VoletHomeAssistant._traiter_events(volet)
+
+        self.assertTrue(volet._occupation)
+        self.assertIn(600, callbacks)
+        callbacks[600]()
+        volet.actualiser.assert_called_once_with(force=True)
+
+    def test_erreur_evenement_ne_stoppe_pas_la_boucle(self):
+        volet = Mock()
+        volet.ferme = False
+        volet._occupation = True
+        volet._events.get_nowait.side_effect = RuntimeError("erreur simulée")
+        volet._apres_ids = set()
+
+        home_assistant_gui.VoletHomeAssistant._traiter_events(volet)
+
+        self.assertFalse(volet._occupation)
+        volet._programmer_apres.assert_called_once_with(100, volet._traiter_events)
 
     def test_dispositions_automatiques_et_manuelles(self):
         self.assertEqual(mode_disposition("Auto", 1080, 1920), "vertical")

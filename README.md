@@ -277,7 +277,7 @@ Ziskbit se pilote aussi depuis un **panneau de bureau** (`apps/ziskbit-panel.py`
 | Configuration | `configuration_gui.py` | Réglages transverses : météo du panneau (code postal → commune), adresse MAC du réveil serveur (Wake-on-LAN), **bulles de notification activables/désactivables par service** (lanceur, gestion réseau, téléphone, photos, MIDI, C411, NFC — avec bulle de test), **surveillance caméra IP** (activation, flux, dossiers, sensibilité, conservation, démarrage auto) |
 | Surveillance caméra | `camera-surveillance.py` (service caché) | Enregistre des clips quand la caméra du portail voit une **personne**, un **animal** (dossier séparé `animaux`) ou un **véhicule arrêté** — une voiture qui passe ne déclenche rien ; tout est détaillé dans [Vidéosurveillance](#vidéosurveillance--la-caméra-du-portail) |
 | MIDI | `midi_gui.py` | Contrôleurs MIDI en lanceurs physiques — réplique photo-réaliste, actions, banques, couleurs : tout est détaillé dans [Le volet MIDI](#le-volet-midi--contrôleurs-en-lanceurs-physiques) |
-| Home Assistant | `home_assistant_gui.py` | Thème Glass HD avec cartes en verre, halos animés, boutons à reflet, tuiles de synthèse et graphique de répartition, dispositions **Vertical iOS** et **WQHD**, import local des lampes/pièces/mappings Ziskbit, configuration locale masquée, états, scènes et jauge/graphique 24 h du **Bureau** ; l’onglet Scripts/JSON est masqué dans cette version simplifiée ; essais limités à cette pièce, détaillés dans [les tests manuels](Ziskbit/docs/TESTS-MANUELS-HOME-ASSISTANT.md) |
+| Home Assistant | `home_assistant_gui.py` | Thème Glass HD avec cartes en verre, halos animés, boutons à reflet, tuiles de synthèse et graphique de répartition, dispositions **Vertical iOS** et **WQHD**, import local des lampes/pièces/mappings Ziskbit, configuration locale masquée, **cartes Lampes** avec allumage/extinction, luminosité, température, couleur, scènes et commandes groupées par vue, jauge/graphique 24 h du **Bureau** ; l’onglet Scripts/JSON est masqué ; essais limités à cette pièce, détaillés dans [les tests manuels](Ziskbit/docs/TESTS-MANUELS-HOME-ASSISTANT.md) |
 
 ### Le panneau de bureau (`apps/ziskbit-panel.py`)
 
@@ -540,7 +540,8 @@ Les journaux (`%TEMP%\*.log`) contiennent le détail de chaque action et erreur.
 
 - `Ziskbit/apps/inventaire_eclairage.py` : inventaire et sauvegarde locale en lecture seule des configurations avant migration Home Assistant (aucun secret ni export personnel à commiter).
 - `Ziskbit/apps/export_eclairage.py` : export neutre versionné des appareils, pièces, interrupteurs et mappings MIDI, avec identifiants masqués et rapport de couverture (lecture seule).
-- `Ziskbit/apps/home_assistant_client.py` : client REST Home Assistant isolé (jeton local, états, services, scènes, scripts, capacités et reconnexion), sans dépendance aux moteurs Ziskbit.
+- `Ziskbit/apps/home_assistant_client.py` : client REST Home Assistant isolé (jeton local, états, services, lampes, scènes, scripts, capacités et reconnexion), sans dépendance aux moteurs Ziskbit.
+- `Ziskbit/apps/home_assistant_lampes.py` : cartes de contrôle HA, détection des capacités, palette couleur et liens locaux `home-assistant-lampes.json` avec sauvegardes ; aucun original Tuya ni mapping MIDI n’est modifié.
 - `Ziskbit/apps/midi_ha_bridge.py` : pont MIDI rétrocompatible avec modes `legacy`, `home_assistant` et `mirror` fail-safe, nouvelles actions scène/script/service HA et repli legacy sans double commande.
 
 ```

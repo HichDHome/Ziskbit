@@ -119,6 +119,36 @@ class HomeAssistantClientTests(unittest.TestCase):
         })
         self.assertEqual(script.get_header("Content-type"), "application/json")
 
+    def test_commandes_lumiere_valident_domaine_service_et_payload(self):
+        base = "http://ha.local:8123/api/"
+        opener = OpenerFake(routes={
+            ("GET", base + "states"): ReponseFake([
+                {"entity_id": "light.salon", "state": "on", "attributes": {}},
+                {"entity_id": "switch.salon", "state": "off", "attributes": {}},
+            ]),
+            ("POST", base + "services/light/turn_on"): ReponseFake([]),
+            ("POST", base + "services/light/turn_off"): ReponseFake([]),
+            ("POST", base + "services/light/toggle"): ReponseFake([]),
+        })
+        client = self.client(opener)
+
+        self.assertEqual([e["entity_id"] for e in client.lumieres()], ["light.salon"])
+        client.commander_lumiere("light.salon", "turn_on", {"brightness": 128})
+        client.commander_lumiere("light.salon", "turn_off")
+        client.commander_lumiere("light.salon", "toggle")
+        payloads = [json.loads(demande.data) for demande in opener.appels[1:]]
+        self.assertEqual(payloads, [
+            {"brightness": 128, "entity_id": "light.salon"},
+            {"entity_id": "light.salon"},
+            {"entity_id": "light.salon"},
+        ])
+        with self.assertRaises(ValueError):
+            client.commander_lumiere("switch.salon", "turn_on")
+        with self.assertRaises(ValueError):
+            client.commander_lumiere("light.salon", "delete")
+        with self.assertRaises(ValueError):
+            client.commander_lumiere("light.salon", "turn_on", ["invalide"])
+
     def test_historique_filtere_entite_et_valide_reponse(self):
         payload = [[
             {"entity_id": "light.bureau", "state": "on",

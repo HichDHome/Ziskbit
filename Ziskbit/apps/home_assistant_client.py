@@ -211,6 +211,22 @@ class HomeAssistantClient:
     def scenes(self):
         return self._par_domaine(self.etats(), "scene")
 
+    def lumieres(self):
+        return self._par_domaine(self.etats(), "light")
+
+    def commander_lumiere(self, entity_id, service, donnees=None):
+        """Envoie une commande light.* validée, sans toucher aux autres modules."""
+        entity_id = _identifiant(entity_id, "lumière")
+        if not entity_id.startswith("light."):
+            raise ValueError("Seules les entités light.* peuvent être commandées.")
+        if service not in ("turn_on", "turn_off", "toggle"):
+            raise ValueError("Service de lumière non autorisé.")
+        if donnees is not None and not isinstance(donnees, dict):
+            raise ValueError("Les données de lumière doivent être un objet JSON.")
+        payload = dict(donnees or {})
+        payload["entity_id"] = entity_id
+        return self.appeler_service("light", service, payload)
+
     def scripts(self):
         return self._par_domaine(self.etats(), "script")
 

@@ -24,10 +24,11 @@ Ces essais se font sur l’installation réelle. Les tests automatiques du dép�
 
 | # | Essai Bureau | Résultat attendu | Résultat / observation |
 |---|---|---|---|
-| 1 | Ouvrir la carte **Home Assistant** du panneau de bureau, ou lancer `python Ziskbit/apps/home_assistant_gui.py`. | Le volet Glass HD s’ouvre avec les onglets Connexion, États, Bureau et Scènes, des tuiles de synthèse et un graphique de répartition, sans onglet Scripts/JSON, avec la navigation basse. Le mode Auto, Vertical ou WQHD est maximisé ; si la configuration est absente, l’onglet Connexion est affiché. | |
+| 1 | Ouvrir la carte **Home Assistant** du panneau de bureau, ou lancer `python Ziskbit/apps/home_assistant_gui.py`. | Le volet Glass HD s’ouvre avec les onglets Connexion, Lampes, Bureau et Scènes, des cartes de lampes, des tuiles de synthèse et un graphique de répartition, sans onglet Scripts/JSON, avec la navigation basse. Le mode Auto, Vertical ou WQHD est maximisé ; si la configuration est absente, l’onglet Connexion est affiché. | |
 | 2 | Dans **Connexion**, renseigner l’URL racine et le jeton localement, puis cliquer **Enregistrer et tester**. Laisser le jeton vide pour conserver l’existant. | La configuration est enregistrée, une copie `.bak` est créée et le test ne modifie aucun équipement. Le jeton reste masqué. | |
 | 3 bis | Dans **Connexion**, cliquer **Importer mes lampes Ziskbit**. Ne pas réassigner les lampes ou mappings manuellement. | Le plan local est produit avec tes lampes, pièces et mappings ; les originaux restent inchangés et les suggestions HA ne sont pas présentées comme des entités créées. | |
-| 3 | Dans **États**, filtrer sur l’identifiant exact de la lampe Bureau. | Son `entity_id` et son état sont lisibles ; aucun attribut sensible n’est affiché. Ne pas piloter une autre entité. | |
+| 3 | Dans **Lampes**, choisir la pièce **Bureau** et vérifier la carte de la lampe. Si elle est « à relier », choisir seulement son entité `light.*` Bureau existante et cliquer **Relier**. | Le nom, la pièce, l’`entity_id` et l’état sont lisibles ; une suggestion dont le nom diffère ne commande rien et aucun attribut sensible n’est affiché. Ne pas piloter une autre entité. | |
+| 3 ter | Si une lampe Bureau est reliée, avec ton accord explicite pour une commande réelle, tester allumage/extinction, luminosité puis température/couleur si HA les expose. | Une seule commande est envoyée par action ; les réglages non exposés sont signalés et aucune autre pièce n’est commandée. | |
 | 4 | Dans **Bureau**, saisir l’identifiant exact de la lampe Bureau puis cliquer **Charger l’historique**. | La grande tuile Bureau, la jauge circulaire, l’état actuel et la courbe 24 h sont affichés avec des données réelles ; en vertical, le défilement donne accès au graphique. Si l’historique est vide, un message clair l’indique sans créer de points fictifs. | |
 | 5 | En mode `legacy`, piloter uniquement la lampe Bureau depuis l’ancien volet Éclairage. | Allumage, extinction et luminosité conservent leur comportement historique. | |
 | 6 | Si une scène strictement Bureau existe, l’activer depuis **Scènes**. Sinon, marquer « non applicable » sans choisir une autre scène. | La scène Bureau est demandée une seule fois et n’agit que sur le Bureau. | |
@@ -43,7 +44,8 @@ Ces essais se font sur l’installation réelle. Les tests automatiques du dép�
 - [ ] L’import local Ziskbit a été produit sans réassignation manuelle et les originaux sont inchangés.
 - [ ] Le formulaire Connexion permet de configurer et tester HA sans exposer le jeton.
 - [ ] Une sauvegarde `.bak` est créée avant chaque modification de configuration.
-- [ ] Le panneau lit les états et, si disponibles, les scènes strictement Bureau, avec des tuiles Glass HD et un graphique de répartition.
+- [ ] Le panneau lit les lampes et, si disponibles, les scènes strictement Bureau, avec des cartes Glass HD et un graphique de répartition.
+- [ ] Les lampes sans correspondance restent « à relier » ; seule une correspondance exacte nom + identifiant est active automatiquement ; toute autre suggestion exige un lien explicite et les liens locaux sont sauvegardés.
 - [ ] L’onglet Bureau affiche l’état, le pourcentage et la courbe 24 h avec des données réelles, ou un message clair si l’historique est indisponible.
 - [ ] Les dispositions Vertical et WQHD sont utilisables en maximisé, avec navigation basse et contenu accessible.
 - [ ] Les scènes testées agissent une seule fois et uniquement sur le Bureau ; aucun script JSON n’est exposé dans le panneau simplifié.
