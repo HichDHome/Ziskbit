@@ -166,6 +166,6 @@ Commencer par la **Phase 0** : audit approfondi des schémas et chemins de confi
 - L’outil ne charge aucun module métier, ne se connecte à aucun appareil et ne modifie aucun fichier source. Il copie les fichiers présents octet pour octet dans un dossier horodaté, puis vérifie les empreintes SHA-256 de la copie et de l’original.
 - `manifest.json` contient uniquement les métadonnées de fichier, le statut de lecture JSON et les noms des clés de premier niveau ; il ne recopie aucune valeur de configuration. Les copies brutes peuvent contenir des secrets : elles restent locales et ne doivent jamais être partagées ni commitées.
 - Exécution sur le PC Ziskbit : `python Ziskbit/apps/inventaire_eclairage.py`. Par défaut, la sortie est sous `%LOCALAPPDATA%\\Ziskbit\\migration-home-assistant`.
-- Tests : `python -m unittest tests.test_inventaire_eclairage`.
+- Tests : `python -m unittest discover -s tests -p test_inventaire_eclairage.py`.
 
 Cette première livraison constitue un inventaire des chemins documentés, pas encore la preuve que chaque fichier est utilisé sur chaque installation. Les fichiers absents sont signalés et les chemins devront être confirmés sur FloppyNexus à l’exécution.
