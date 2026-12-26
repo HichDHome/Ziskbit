@@ -1,0 +1,185 @@
+import io
+import json
+import tempfile
+import unittest
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+from Ziskbit.apps.home_assistant_client import (
+    HomeAssistantAuthError,
+    HomeAssistantAPIError,
+    HomeAssistantClient,
+    HomeAssistantUnavailable,
+    client_depuis_config,
+)
+
+
+class ReponseFake:
+    def __init__(self, payload=None, status=200, brut=None):
+        self.status = status
+        self.brut = brut if brut is not None else json.dumps(payload).encode("utf-8")
+
+    def read(self):
+        return self.brut
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+
+class OpenerFake:
+    def __init__(self, routes=None, resultats=None):
+        self.routes = routes or {}
+        self.resultats = list(resultats or [])
+        self.appels = []
+
+    def open(self, request, timeout=None):
+        self.appels.append(request)
+        if self.resultats:
+            resultat = self.resultats.pop(0)
+            if isinstance(resultat, BaseException):
+                raise resultat
+            return resultat
+        cle = (request.method, request.full_url)
+        if cle not in self.routes:
+            raise AssertionError("Requête inattendue : {}".format(cle))
+        resultat = self.routes[cle]
+        if isinstance(resultat, BaseException):
+            raise resultat
+        return resultat
+
+
+def http_error(requête, code):
+    return urllib.error.HTTPError(requête.full_url, code, "error", {}, io.BytesIO(b"{}"))
+
+
+class HomeAssistantClientTests(unittest.TestCase):
+    def client(self, opener, **kwargs):
+        return HomeAssistantClient(
+            "http://ha.local:8123", "TOKEN_SECRETE", opener=opener,
+            delai_reconnexion=60, **kwargs
+        )
+
+    def test_disponible_utilise_le_jeton_sans_l_exposer(self):
+        url = "http://ha.local:8123/api/"
+        opener = OpenerFake(routes={("GET", url): ReponseFake({"message": "API running."})})
+        client = self.client(opener)
+
+        self.assertTrue(client.disponible())
+        demande = opener.appels[0]
+        self.assertEqual(demande.get_header("Authorization"), "Bearer TOKEN_SECRETE")
+        self.assertEqual(demande.full_url, url)
+
+    def test_etats_entite_scenes_scripts_et_capacites(self):
+        states = [
+            {"entity_id": "light.salon", "state": "on",
+             "attributes": {"brightness": 120, "supported_features": 39}},
+            {"entity_id": "scene.repos", "state": "on", "attributes": {}},
+            {"entity_id": "script.fermer", "state": "off", "attributes": {}},
+        ]
+        base = "http://ha.local:8123/api/"
+        opener = OpenerFake(routes={
+            ("GET", base + "states"): ReponseFake(states),
+            ("GET", base + "states/light.salon"): ReponseFake(states[0]),
+            ("GET", base + "services"): ReponseFake([{"domain": "light"}]),
+        })
+        client = self.client(opener)
+
+        self.assertEqual(len(client.etats()), 3)
+        self.assertEqual(client.etat("light.salon")["entity_id"], "light.salon")
+        self.assertEqual([s["entity_id"] for s in client.scenes()], ["scene.repos"])
+        self.assertEqual([s["entity_id"] for s in client.scripts()], ["script.fermer"])
+        capacites = client.capacites("light.salon")
+        self.assertEqual(capacites["supported_features"], 39)
+        self.assertIn("brightness", capacites["attributs"])
+        self.assertNotIn("120", json.dumps(capacites))
+        self.assertEqual(client.services(), [{"domain": "light"}])
+
+    def test_scene_et_script_envoient_les_bons_services(self):
+        base = "http://ha.local:8123/api/"
+        opener = OpenerFake(routes={
+            ("POST", base + "services/scene/turn_on"): ReponseFake([]),
+            ("POST", base + "services/script/turn_on"): ReponseFake([]),
+        })
+        client = self.client(opener)
+
+        client.declencher_scene("scene.repos")
+        client.executer_script("script.fermer", {"delai": 2})
+
+        scene, script = opener.appels
+        self.assertEqual(json.loads(scene.data), {"entity_id": "scene.repos"})
+        self.assertEqual(json.loads(script.data), {
+            "entity_id": "script.fermer", "variables": {"delai": 2},
+        })
+        self.assertEqual(script.get_header("Content-type"), "application/json")
+
+    def test_erreurs_http_et_json_sont_sures(self):
+        base = "http://ha.local:8123/api/"
+        demande_401 = urllib.request.Request(base + "states")
+        opener = OpenerFake(routes={
+            ("GET", base + "states"): http_error(demande_401, 401),
+            ("GET", base + "states/light.salon"): ReponseFake(brut=b"{invalide"),
+        })
+        client = self.client(opener)
+        with self.assertRaises(HomeAssistantAuthError) as contexte:
+            client.etats()
+        self.assertNotIn("TOKEN_SECRETE", str(contexte.exception))
+        with self.assertRaises(HomeAssistantAPIError):
+            client.etat("light.salon")
+
+    def test_http_503_entre_dans_la_reconnexion(self):
+        base = "http://ha.local:8123/api/"
+        demande = urllib.request.Request(base)
+        opener = OpenerFake(routes={("GET", base): http_error(demande, 503)})
+        client = self.client(opener)
+        with self.assertRaises(HomeAssistantUnavailable):
+            client.disponible()
+
+    def test_reseau_ouvre_le_circuit_puis_reconnecte(self):
+        opener = OpenerFake(resultats=[
+            urllib.error.URLError("hors ligne"),
+            urllib.error.URLError("hors ligne"),
+            urllib.error.URLError("hors ligne"),
+        ])
+        client = self.client(opener)
+        for _ in range(3):
+            with self.assertRaises(HomeAssistantUnavailable):
+                client.disponible()
+        self.assertTrue(client.circuit_ouvert)
+        with self.assertRaises(HomeAssistantUnavailable):
+            client.disponible()
+        self.assertEqual(len(opener.appels), 3)
+
+        opener.resultats.append(ReponseFake({"message": "API running."}))
+        self.assertTrue(client.reconnect())
+        self.assertFalse(client.circuit_ouvert)
+        self.assertEqual(len(opener.appels), 4)
+
+    def test_configuration_locale_et_validation(self):
+        with tempfile.TemporaryDirectory() as temporaire:
+            chemin = Path(temporaire) / "home-assistant.json"
+            chemin.write_text(json.dumps({
+                "url": "http://ha.local:8123", "token": "TOKEN_SECRETE", "timeout": 3,
+            }), encoding="utf-8")
+            client = client_depuis_config(chemin)
+            self.assertEqual(client.base_url, "http://ha.local:8123")
+            self.assertEqual(client.timeout, 3)
+
+            chemin.write_text(json.dumps({"url": "invalide", "token": "TOKEN_SECRETE"}),
+                              encoding="utf-8")
+            with self.assertRaises(ValueError) as contexte:
+                client_depuis_config(chemin)
+            self.assertNotIn("TOKEN_SECRETE", str(contexte.exception))
+
+            chemin.write_text(json.dumps({
+                "url": "http://ha.local:8123/api", "token": "TOKEN_SECRETE",
+            }), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                client_depuis_config(chemin)
+
+
+if __name__ == "__main__":
+    unittest.main()

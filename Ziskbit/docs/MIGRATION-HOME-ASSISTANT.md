@@ -157,7 +157,7 @@ Uniquement après accord explicite de l’utilisateur :
 
 ## Prochaine étape de développement
 
-Les **Phases 0 et 1** sont livrées avec des outils en lecture seule. La prochaine étape est la **Phase 2** : adaptateur Home Assistant isolé, avec tests simulés. Ne pas remplacer le moteur Tuya, modifier les mappings MIDI ou supprimer des interfaces avant validation.
+Les **Phases 0, 1 et 2** sont livrées. La prochaine étape est la **Phase 3** : pont MIDI rétrocompatible. Ne pas remplacer le moteur Tuya, modifier les mappings MIDI ou supprimer des interfaces avant validation.
 
 
 ## Phase 0 — premier lot livré
@@ -178,3 +178,13 @@ Cette première livraison constitue un inventaire des chemins documentés, pas e
 - `rapport.json` donne les comptages, les sources et empreintes, les doublons, les appareils non résolus, les références MIDI non résolues et les détails masqués.
 - Exécution : `python Ziskbit/apps/export_eclairage.py`. La sortie par défaut est `%LOCALAPPDATA%\\Ziskbit\\migration-home-assistant/export-<horodatage>`.
 - Tests : `python -m unittest discover -s tests -p 'test_*eclairage.py'`. Les originaux sont vérifiés par empreintes avant/après et ne sont jamais réécrits.
+
+## Phase 2 — adaptateur Home Assistant livré
+
+- `Ziskbit/apps/home_assistant_client.py` est un client REST isolé, sans import des moteurs Tuya/MIDI et sans dépendance externe.
+- Configuration locale uniquement : `%LOCALAPPDATA%\\Ziskbit\\home-assistant.json` avec `url`, `token` et `timeout`. Le fichier est exclu de Git et ne doit jamais être commité ou partagé.
+- Le client couvre la disponibilité, l’authentification Bearer, `/api/states`, la lecture d’une entité, `/api/services`, les scènes, les scripts, les capacités génériques et les appels de services.
+- Les erreurs 401/403 sont des erreurs d’authentification ; les erreurs réseau et HTTP 502/503/504 alimentent un circuit temporaire. `reconnect()` réinitialise ce circuit et refait un test.
+- Les messages d’erreur ne contiennent ni jeton ni réponse brute. Les tests utilisent un transport simulé et ne contactent pas de serveur réel.
+- Exécution de contrôle : `python Ziskbit/apps/home_assistant_client.py --action check` ; listes avec `--action scenes` ou `--action scripts`.
+- Tests : `python -m unittest discover -s tests -p 'test_home_assistant_client.py'`. Aucun test sur un vrai Home Assistant n’est prétendu : seule la simulation est validée ici.

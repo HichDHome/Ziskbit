@@ -538,6 +538,7 @@ Les journaux (`%TEMP%\*.log`) contiennent le détail de chaque action et erreur.
 
 - `Ziskbit/apps/inventaire_eclairage.py` : inventaire et sauvegarde locale en lecture seule des configurations avant migration Home Assistant (aucun secret ni export personnel à commiter).
 - `Ziskbit/apps/export_eclairage.py` : export neutre versionné des appareils, pièces, interrupteurs et mappings MIDI, avec identifiants masqués et rapport de couverture (lecture seule).
+- `Ziskbit/apps/home_assistant_client.py` : client REST Home Assistant isolé (jeton local, états, services, scènes, scripts, capacités et reconnexion), sans dépendance aux moteurs Ziskbit.
 
 ```
 Ziskbit/                                        # Le programme, à copier dans C:\Ziskbit

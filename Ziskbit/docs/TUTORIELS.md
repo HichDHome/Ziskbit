@@ -334,3 +334,23 @@ Pour produire l’export neutre de la Phase 1 :
 2. Le dossier `export-<horodatage>` contient `export.json` (appareils, pièces, interrupteurs, mappings MIDI, préférences et Ambilight) et `rapport.json` (couverture, doublons et éléments non résolus).
 3. Les identifiants Tuya, adresses IP, clés et cibles libres des actions MIDI ne sont pas copiés. Les références MIDI sont converties en identifiants neutres ou masquées.
 4. Vérifie `originaux_inchanges: true` dans le rapport. Ne partage pas les configurations sources ni les exports personnels.
+
+## 17. Adaptateur Home Assistant (Phase 2)
+
+Le client `Ziskbit/apps/home_assistant_client.py` est indépendant des moteurs Tuya et MIDI. Il utilise la bibliothèque standard Python et ne contacte Home Assistant que lorsque tu l’appelles explicitement.
+
+1. Crée le fichier local `%LOCALAPPDATA%\Ziskbit\home-assistant.json` avec ton URL racine et ton jeton d’accès longue durée :
+
+   ```json
+   {
+     "url": "http://homeassistant.local:8123",
+     "token": "VOTRE_JETON_LONGUE_DUREE",
+     "timeout": 10
+   }
+   ```
+
+2. **Ne commit et ne partage jamais ce fichier** : il contient le jeton. L’URL doit être la racine du serveur, sans `/api` à la fin.
+3. Teste la connexion avec `python Ziskbit/apps/home_assistant_client.py --action check`.
+4. Liste les IDs des scènes ou scripts avec `--action scenes` ou `--action scripts`.
+
+Le client fournit aussi `etats()`, `etat(entity_id)`, `services()`, `capacites(entity_id)`, `declencher_scene()` et `executer_script()`. Les erreurs 401/403 sont distinguées des indisponibilités réseau ; après trois échecs réseau, un circuit temporaire s’ouvre et `reconnect()` permet de le réinitialiser.
