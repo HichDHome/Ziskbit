@@ -1,0 +1,160 @@
+# Migration progressive de l’éclairage vers Home Assistant
+
+> Statut : cadrage validé — migration non destructive.
+>
+> Décisions utilisateur : Home Assistant deviendra à terme le moteur domotique ; le volet Éclairage reste présent et opérationnel jusqu’à validation explicite ; MIDI = **both** (conserver les commandes existantes et ajouter le déclenchement de scènes Home Assistant).
+
+## Objectifs non négociables
+
+1. **Aucune suppression du volet Éclairage** pendant l’audit, l’import, les essais ou la période de comparaison.
+2. **Aucune perte de configuration** : les fichiers utilisateur sont sauvegardés avant toute conversion et ne sont jamais écrasés par défaut.
+3. **Rétrocompatibilité MIDI** : les mappings historiques de type `lampe`, les banques, profils, contrôles continus, sélections de lampes et comportements existants doivent continuer à fonctionner.
+4. **Migration réversible** : un mode legacy permet de revenir au moteur d’éclairage actuel tant que Home Assistant n’a pas été validé.
+5. **Secrets hors Git** : aucun jeton Home Assistant, identifiant Tuya, mot de passe, adresse privée ou export personnel ne doit être commité.
+6. Les modifications sont développées sur une branche dédiée et soumises à revue avant fusion dans `main`.
+
+## Éléments existants identifiés dans le dépôt
+
+L’audit initial a identifié les composants suivants, à considérer comme périmètre à préserver :
+
+- `Ziskbit/apps/lampe.py` — moteur et paramètres d’éclairage (Tuya et OpenRGB).
+- `Ziskbit/apps/lampe_gui.py` — interface du volet Éclairage et configuration des appareils.
+- `Ziskbit/apps/tuya_buttons.py` — réception des événements des interrupteurs Tuya.
+- `Ziskbit/apps/button_actions.py` — actions liées aux boutons et transitions.
+- `Ziskbit/apps/midi-nexus.py` — dispatch et exécution des actions MIDI, dont les actions historiques `lampe`.
+- `Ziskbit/apps/midi_gui.py` — configuration et édition des mappings MIDI.
+- `Ziskbit/apps/ambilight.py` — logique Ambilight et association aux lampes.
+
+Cette liste est un point de départ d’audit, pas une autorisation de réécrire ces modules. Avant de coder les adaptateurs, relever précisément les schémas de configuration, les signatures d’actions et les flux de démarrage.
+
+## Architecture cible
+
+- **Home Assistant** : source d’état et moteur des entités, pièces/zones, scènes et automatisations.
+- **Ziskbit** : conserve les interfaces Windows, le volet Éclairage pendant la transition, l’intégration MIDI et les outils propres au PC.
+- **Adaptateur Home Assistant** : client isolé (API REST/WebSocket selon les besoins), avec délai d’attente, erreurs explicites, reconnexion et journalisation sans secrets.
+- **Adaptateur legacy** : traduit les anciennes actions Ziskbit/MIDI vers le moteur historique pendant la transition ou vers Home Assistant après activation.
+- **Routage explicite** : mode `legacy`, `home_assistant` ou éventuellement `mirror` (comparaison non destructive). Ne jamais envoyer une même commande aux deux moteurs en écriture simultanément sans mécanisme anti-boucle clairement défini.
+
+L’interface graphique ne doit pas appeler directement l’API Home Assistant. Elle passe par une couche de service testable.
+
+## Contrat de compatibilité MIDI — choix « both »
+
+### À conserver sans changement de sémantique
+
+- Les mappings et identifiants MIDI déjà enregistrés.
+- Les banques, profils et affectations de contrôleurs.
+- Le MIDI Learn et les paramètres de calibration.
+- Les actions historiques d’allumage/extinction et de sélection de lampe.
+- Les contrôles continus déjà utilisés : intensité, température de couleur, teinte, saturation et transitions, selon les capacités de chaque appareil.
+- Les comportements de boutons et de faders, y compris les actions maintenues/relâchées lorsqu’elles existent.
+
+Ne pas renommer ou supprimer les types d’action existants. Ajouter une couche d’adaptation plutôt que migrer brutalement les fichiers de mappings.
+
+### Nouvelles fonctions à ajouter
+
+Permettre à un pad/bouton MIDI de déclencher une scène Home Assistant (par exemple via `scene.turn_on`) ou un script explicitement configuré. La nouvelle action doit avoir son propre type/version de schéma et ne doit pas détourner un mapping historique.
+
+Prévoir dans l’éditeur MIDI :
+- sélection d’une scène/script Home Assistant ;
+- affichage du nom et de l’identifiant d’entité ;
+- test explicite de la commande ;
+- état d’indisponibilité si Home Assistant est hors ligne ;
+- possibilité de supprimer le nouveau mapping sans affecter les mappings legacy.
+
+### Dégradation contrôlée
+
+Si Home Assistant est indisponible, les anciennes actions doivent rester disponibles en mode legacy. Une nouvelle action liée à une scène HA doit afficher/consigner l’échec clairement, sans arrêter le traitement MIDI global.
+
+## Migration des données
+
+Créer un exporteur en lecture seule qui :
+1. localise les configurations réellement utilisées par l’installation ;
+2. en produit une copie horodatée ;
+3. détecte le format et la version de chaque fichier ;
+4. exporte appareils, noms, pièces, préférences, scènes/préréglages et associations d’interrupteurs dans un format neutre versionné ;
+5. produit un rapport des éléments importables, ambigus ou non pris en charge ;
+6. n’écrit jamais dans Home Assistant et ne modifie jamais les originaux lors de cette première étape.
+
+Les emplacements déjà repérés dans le code ou les échanges doivent être confirmés sur la machine avant utilisation ; ne pas supposer qu’un chemin existe. Les fichiers de configuration utilisateur restent locaux et exclus de Git.
+
+### Correspondance des données à étudier
+
+| Donnée Ziskbit | Destination / traitement |
+|---|---|
+| Identifiants d’appareils Tuya | Associer aux entités HA correspondantes, sans supposer que les IDs sont identiques |
+| Noms et pièces | Noms et zones/pièces HA |
+| Luminosité, couleur, température | Capacités de l’entité lumière, avec conversion d’unités vérifiée |
+| Préréglages et ambiances | Scènes HA ou scripts lorsque la sémantique correspond |
+| Actions d’interrupteurs | Automatisations HA, en préservant simple/double/long appui |
+| Associations Ambilight | Conserver dans Ziskbit tant que le support HA équivalent n’est pas validé |
+| Appareils OpenRGB/PC | Garder dans leur moteur dédié si HA ne fournit pas une intégration équivalente |
+
+Ne pas importer une fonction en prétendant qu’elle est équivalente si Home Assistant ou l’intégration de l’appareil ne l’expose pas.
+
+## Phases et critères de validation
+
+### Phase 0 — Audit et sauvegarde
+- Cartographier les fichiers, structures, valeurs par défaut et chemins actifs.
+- Ajouter des tests de lecture des configurations existantes.
+- Définir un export de sauvegarde restaurable.
+- Aucun changement fonctionnel.
+
+**Acceptation :** inventaire documenté, sauvegarde vérifiée, aucun fichier original modifié.
+
+### Phase 1 — Export neutre
+- Exporter les données vers un format versionné.
+- Produire un rapport de différences et de couverture.
+- Détecter les doublons et les appareils non résolus.
+
+**Acceptation :** export reproductible, secrets masqués, aucun import ni écriture.
+
+### Phase 2 — Adaptateur Home Assistant
+- Ajouter le client HA isolé et sa configuration locale.
+- Tester disponibilité, authentification, liste d’entités, lecture d’état et commandes de base.
+- Gérer les capacités réelles de chaque entité.
+
+**Acceptation :** tests unitaires avec réponses simulées ; erreurs réseau/authentification gérées.
+
+### Phase 3 — Pont MIDI rétrocompatible
+- Garder le dispatcher historique et les schémas existants.
+- Ajouter les actions de scènes/scripts HA.
+- Tester chaque ancien type d’action et les nouveaux déclencheurs de scènes.
+- Ajouter un mode legacy explicite et un basculement contrôlé.
+
+**Acceptation :** jeux de mappings historiques inchangés passent les tests ; aucune réinitialisation de MIDI Learn ; les scènes HA fonctionnent indépendamment.
+
+### Phase 4 — Essais en parallèle
+- Comparer les appareils et les fonctions dans l’ancienne interface et HA.
+- Tester chaque lampe, interrupteur, préréglage, fader, pad et contrôleur.
+- Ne pas faire de double écriture non maîtrisée.
+- Documenter les écarts et fonctions non prises en charge.
+
+**Acceptation :** checklist de tests validée par l’utilisateur sur son installation réelle.
+
+### Phase 5 — Basculement facultatif
+Uniquement après accord explicite de l’utilisateur :
+- activer HA comme moteur par défaut ;
+- conserver le mode legacy et les sauvegardes pendant une période de retour arrière ;
+- retirer le volet Éclairage seulement après une validation séparée et explicite.
+
+**Sans cette validation, le volet Éclairage reste dans Ziskbit.**
+
+## Plan de retour arrière
+
+- Désactiver le routage Home Assistant.
+- Réactiver le moteur legacy sans conversion des mappings MIDI.
+- Restaurer uniquement depuis une sauvegarde vérifiée si une configuration locale a été modifiée.
+- Conserver le rapport de migration pour corriger l’import sans recommencer l’audit.
+
+## Tests attendus
+
+- Lecture/écriture des configurations historiques sans perte de clés.
+- Compatibilité des anciens mappings MIDI (allumage, extinction, variation et actions de bouton).
+- Déclenchement d’une scène HA depuis un mapping MIDI dédié.
+- Home Assistant indisponible : les fonctions legacy continuent de marcher.
+- Aucun secret dans les logs, rapports exportés ou fichiers suivis par Git.
+- Aucune suppression du volet Éclairage avant validation explicite.
+
+## Prochaine étape de développement
+
+Commencer par la **Phase 0** : audit approfondi des schémas et chemins de configuration, puis ajouter un outil d’inventaire/export en lecture seule et ses tests. Ne pas encore remplacer le moteur Tuya, modifier les mappings MIDI ou supprimer des interfaces.
