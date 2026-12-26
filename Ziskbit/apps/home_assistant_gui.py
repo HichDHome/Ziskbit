@@ -898,9 +898,9 @@ class VoletHomeAssistant:
                 text="Aucune lampe dans cette vue. Relie une entité HA ou change le filtre.",
                 bg=FOND, fg=ATTENUE, font=("Segoe UI", 10), pady=24,
             ).grid(row=0, column=0, columnspan=colonnes, sticky="ew")
-        reliées = len([m for m in vues if m.get("etat") is not None])
+        avec_ha = len([m for m in vues if m.get("etat") is not None])
         self.lampes_count_var.set(
-            "{} lampe(s) · {} reliée(s)".format(len(vues), reliées)
+            "{} lampe(s) · {} avec entité HA".format(len(vues), avec_ha)
         )
         self._programmer_apres(0, self._maj_lampes_scroll, idle=True)
 
