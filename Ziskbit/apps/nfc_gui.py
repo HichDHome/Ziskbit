@@ -56,6 +56,8 @@ LINE = "#363e55"
 VERT = "#3fbf8f"
 CHAMP = "#2a3145"
 OMBRE = "#12141d"
+DELAI_BARRE_JAQUETTE_MS = 4000
+DELAI_MAX_GENERATION_JAQUETTE_S = 180
 
 
 def titre_affichage(nom: str, action: dict | None = None) -> str:
@@ -235,6 +237,116 @@ def copier_presse_papiers(texte: str, racine=None) -> tuple[bool, str]:
         return False, erreurs.complet(exc, "Copie dans le presse-papiers")
 
 
+class ChoixJaquettes(tk.Toplevel):
+    """Fenêtre de choix parmi six maquettes complètes."""
+
+    def __init__(self, parent: tk.Tk, nom: str, propositions: list[bytes],
+                 choisir, annuler=None):
+        super().__init__(parent)
+        self.nom = nom
+        self.propositions = propositions
+        self._choisir = choisir
+        self._sur_annulation = annuler
+        self._photos: list = []
+        self._choisi = False
+        self._annule = False
+        self.title("Ziskbit · Choix de la jaquette")
+        self.configure(bg=BG)
+        _iconer(self, "ziskbit-nfc.ico", "Ziskbit.ChoixJaquette")
+        largeur = min(1100, max(520, parent.winfo_screenwidth() - 180))
+        hauteur = min(850, max(560, parent.winfo_screenheight() - 120))
+        self.geometry(f"{largeur}x{hauteur}")
+        self.minsize(480, 420)
+        self.transient(parent)
+
+        parent_contenu = interface.volet_defilant(self, fond=BG)
+        entete = tk.Frame(parent_contenu, bg=BG)
+        entete.pack(fill="x", padx=18, pady=(18, 8))
+        tk.Label(entete, bg=BG, fg=TEXT,
+                 text=f"Choisis la maquette de « {titre_affichage(nom)} »",
+                 font=("Segoe UI Semibold", 16)).pack(anchor="w")
+        description = tk.Label(
+            entete, bg=BG, fg=MUTED, justify="left",
+            text="Six propositions sont prêtes. Choisis celle à enregistrer ; "
+                 "l’ancienne jaquette reste intacte jusqu’à ta validation.")
+        description.pack(anchor="w", pady=(4, 0))
+        interface.texte_fluide(description, marge=36)
+
+        self._grille = tk.Frame(parent_contenu, bg=BG)
+        self._grille.pack(fill="x", padx=10, pady=(4, 8))
+        self._grille.bind("<Configure>", self._reorganiser, add="+")
+        self._cartes = []
+        for index, donnees in enumerate(propositions):
+            carte = self._construire_carte(index, donnees)
+            self._cartes.append(carte)
+        self.after_idle(self._reorganiser)
+
+        bas = tk.Frame(parent_contenu, bg=BG)
+        bas.pack(fill="x", padx=18, pady=(4, 18))
+        PillButton(bas, "Annuler", self.annuler, variant="nuit",
+                   width=110, height=32).pack(side="right")
+        self.bind("<Escape>", lambda _e: self.annuler())
+        self.protocol("WM_DELETE_WINDOW", self.annuler)
+        try:
+            self.grab_set()
+        except tk.TclError:
+            pass
+
+    def _construire_carte(self, index: int, donnees: bytes) -> tk.Frame:
+        carte = tk.Frame(self._grille, bg=PANEL, highlightthickness=1,
+                         highlightbackground=LINE, bd=0)
+        photo = None
+        try:
+            with Image.open(io.BytesIO(donnees)) as image:
+                image.thumbnail((150, 225), Image.LANCZOS)
+                photo = ImageTk.PhotoImage(image, master=self)
+            self._photos.append(photo)
+            tk.Label(carte, image=photo, bg=PANEL).pack(padx=8, pady=(8, 4))
+        except Exception:
+            tk.Label(carte, text="Aperçu indisponible", bg=PANEL, fg=MUTED,
+                     width=22, height=12).pack(padx=8, pady=8)
+        tk.Label(carte, text=f"Maquette {index + 1}", bg=PANEL, fg=TEXT,
+                 font=("Segoe UI", 10, "bold")).pack(pady=(2, 0))
+        PillButton(carte, "Choisir",
+                   lambda i=index: self._valider(i), variant="nuit_accent",
+                   width=92, height=28, police=9).pack(pady=(4, 8))
+        return carte
+
+    def _reorganiser(self, _event=None):
+        try:
+            largeur = self._grille.winfo_width()
+        except tk.TclError:
+            return
+        if largeur < 100:
+            return
+        colonnes = max(1, min(3, largeur // 210))
+        for colonne in range(3):
+            self._grille.columnconfigure(colonne, weight=1 if colonne < colonnes else 0)
+        for index, carte in enumerate(self._cartes):
+            carte.grid(row=index // colonnes, column=index % colonnes,
+                       padx=8, pady=8, sticky="nsew")
+
+    def _valider(self, index: int):
+        if self._choisi:
+            return
+        self._choisi = True
+        try:
+            self._choisir(self.propositions[index])
+        except Exception as exc:
+            self._choisi = False
+            erreurs.afficher(self, "Jaquette", exc, f"Jaquette de « {self.nom} »")
+            return
+        self.destroy()
+
+    def annuler(self):
+        if self._choisi or self._annule:
+            return
+        self._annule = True
+        if self._sur_annulation is not None:
+            self._sur_annulation()
+        self.destroy()
+
+
 class TagsNfc:
     def __init__(self, root: tk.Tk):
         self.root = root
@@ -325,6 +437,12 @@ class TagsNfc:
 
         self.carte_actions = tk.Frame(parent, bg=BG)
         self.carte_actions.pack(fill="x", padx=18, pady=(0, 8))
+        self.cadre_chargement = tk.Frame(self.carte_actions, bg=BG)
+        self.barre_chargement = ttk.Progressbar(
+            self.cadre_chargement, mode="indeterminate")
+        self.barre_chargement.pack(fill="x", padx=6, pady=(4, 2))
+        self._barre_chargement_visible = False
+        self._chargement_jaquette_apres = None
         self.cadre_cartes = tk.Frame(self.carte_actions, bg=BG)
         self.cadre_cartes.pack(fill="x")
         self.cadre_cartes.columnconfigure(0, weight=1)
@@ -378,6 +496,38 @@ class TagsNfc:
 
     def _statut(self, texte, erreur=False):
         self.lbl_statut.config(text=texte, fg=DANGER if erreur else MUTED)
+
+    def _afficher_barre_chargement(self):
+        """Affiche la barre seulement si la génération dure trop longtemps."""
+        self._chargement_jaquette_apres = None
+        if not getattr(self, "_generation_jaquette_active", False):
+            return
+        if self._barre_chargement_visible:
+            return
+        try:
+            self.cadre_chargement.pack(fill="x", before=self.cadre_cartes,
+                                       padx=6, pady=(4, 2))
+            self.barre_chargement.start(12)
+            self._barre_chargement_visible = True
+        except tk.TclError:
+            pass
+
+    def _arret_barre_chargement(self):
+        """Annule le délai et masque la barre sans toucher aux cartes."""
+        if self._chargement_jaquette_apres is not None:
+            try:
+                self.root.after_cancel(self._chargement_jaquette_apres)
+            except (tk.TclError, ValueError):
+                pass
+            self._chargement_jaquette_apres = None
+        if not self._barre_chargement_visible:
+            return
+        try:
+            self.barre_chargement.stop()
+            self.cadre_chargement.pack_forget()
+        except tk.TclError:
+            pass
+        self._barre_chargement_visible = False
 
     # --- donnees -------------------------------------------------------
     def config_actuelle(self) -> dict:
@@ -757,6 +907,8 @@ appuyez sur Ctrl+P.</p>
                        activebackground=ACCENT, activeforeground="#10121c",
                        relief="flat", bd=0)
         menu.add_command(label="Générer automatiquement",
+                         command=lambda: self.jaquette_automatique(nom, action))
+        menu.add_command(label="Générer 6 maquettes…",
                          command=lambda: self.jaquette_generer(nom, action))
         menu.add_command(label="Choisir une image…",
                          command=lambda: self.jaquette_choisir(nom))
@@ -769,30 +921,38 @@ appuyez sur Ctrl+P.</p>
         finally:
             menu.grab_release()
 
-    def jaquette_generer(self, nom: str, action: dict):
-        """Jaquette (jeux) ou pictogramme (programme, site web) en arriere-plan."""
+    def jaquette_automatique(self, nom: str, action: dict):
+        """Conserve l'ancienne génération automatique, sans bloquer Tk."""
+        if getattr(self, "_generation_jaquette_active", False):
+            self._statut("La génération de maquettes est déjà en cours…")
+            return
+        self._arret_barre_chargement()
+        self._generation_jaquette_active = True
         self._statut(f"Jaquette de « {nom} » : recherche en cours…")
         self.root.update_idletasks()
         resultat: dict = {}
+        echeance = time.monotonic() + DELAI_MAX_GENERATION_JAQUETTE_S
 
         def travail():
             try:
                 biblio = charger_biblio()
-                self._retirer_jaquettes(nom)
                 resultat["chemin"] = biblio.jaquette_action(nom, action)
             except Exception as exc:
                 resultat["erreur"] = exc
 
         def surveiller():
-            """Relit le resultat du thread : tout appel Tk reste ici,
-            dans le thread de l'interface (after depuis un thread peut
-            planter selon la version de Tcl)."""
             if "chemin" in resultat:
+                self._generation_jaquette_active = False
                 self._apres_jaquette(nom, resultat["chemin"])
             elif "erreur" in resultat:
+                self._generation_jaquette_active = False
                 journaliser_volet(f"Generation '{nom}' : {resultat['erreur']}")
                 self._statut(erreurs.complet(resultat["erreur"],
                                              f"Jaquette de « {nom} »"), erreur=True)
+            elif time.monotonic() >= echeance:
+                self._generation_jaquette_active = False
+                self._statut("La génération a expiré : l'ancienne image est conservée.",
+                             erreur=True)
             else:
                 self.root.after(200, surveiller)
 
@@ -801,10 +961,94 @@ appuyez sur Ctrl+P.</p>
 
     def _apres_jaquette(self, nom: str, chemin):
         if chemin is not None:
+            dossier = chemin.parent
+            for nom_fichier in ("jaquette.png", "jaquette.jpg"):
+                ancien = dossier / nom_fichier
+                if ancien != chemin:
+                    try:
+                        ancien.unlink(missing_ok=True)
+                    except OSError:
+                        pass
             self._statut(f"Jaquette de « {nom} » mise à jour (affichée aussi sur le téléphone).")
         else:
             self._statut(f"Pas de jaquette trouvée pour « {nom} » : essaie « Choisir une image… ».",
                          erreur=True)
+        self.rafraichir()
+
+    def jaquette_generer(self, nom: str, action: dict):
+        """Propose six maquettes, puis n'enregistre que le choix validé."""
+        if getattr(self, "_generation_jaquette_active", False):
+            self._statut("La génération de maquettes est déjà en cours…")
+            return
+        self._arret_barre_chargement()
+        self._generation_jaquette_active = True
+        self._chargement_jaquette_apres = self.root.after(
+            DELAI_BARRE_JAQUETTE_MS, self._afficher_barre_chargement)
+        self._statut(f"Génération de 6 maquettes pour « {nom} »…")
+        self.root.update_idletasks()
+        resultat: dict = {}
+        echeance = time.monotonic() + DELAI_MAX_GENERATION_JAQUETTE_S
+
+        def travail():
+            try:
+                biblio = charger_biblio()
+                resultat["propositions"] = biblio.propositions_jaquettes(
+                    nom, action, nombre=6)
+            except Exception as exc:
+                resultat["erreur"] = exc
+
+        def surveiller():
+            """Relit le résultat du thread sans appeler Tk depuis celui-ci."""
+            if "propositions" in resultat:
+                self._arret_barre_chargement()
+                self._generation_jaquette_active = False
+                propositions = resultat["propositions"]
+                if not propositions:
+                    self._statut("Aucune maquette générée : l'ancienne image est conservée.",
+                                 erreur=True)
+                    return
+                try:
+                    ChoixJaquettes(
+                        self.root, nom, propositions,
+                        lambda donnees: self._enregistrer_proposition(nom, donnees),
+                        annuler=lambda: self._statut(
+                            "Choix annulé : jaquette actuelle conservée."))
+                except Exception as exc:
+                    journaliser_volet(f"Choix des jaquettes '{nom}' : {exc}")
+                    self._statut(erreurs.complet(exc, f"Jaquette de « {nom} »"),
+                                 erreur=True)
+            elif "erreur" in resultat:
+                self._arret_barre_chargement()
+                self._generation_jaquette_active = False
+                journaliser_volet(f"Generation '{nom}' : {resultat['erreur']}")
+                self._statut(erreurs.complet(resultat["erreur"],
+                                             f"Jaquette de « {nom} »"), erreur=True)
+            elif time.monotonic() >= echeance:
+                self._arret_barre_chargement()
+                self._generation_jaquette_active = False
+                self._statut("La génération a expiré : l'ancienne image est conservée.",
+                             erreur=True)
+            else:
+                self.root.after(200, surveiller)
+
+        threading.Thread(target=travail, daemon=True, name=f"jaquette-{nom}").start()
+        self.root.after(200, surveiller)
+
+    def _enregistrer_proposition(self, nom: str, donnees: bytes):
+        """Enregistre le choix et ne supprime l'ancien format qu'ensuite."""
+        biblio = charger_biblio()
+        chemin = biblio.enregistrer_jaquette(nom, donnees)
+        if chemin is None:
+            raise RuntimeError("La maquette n'a pas pu être enregistrée.")
+        dossier = chemin.parent
+        for nom_fichier in ("jaquette.png", "jaquette.jpg"):
+            ancien = dossier / nom_fichier
+            if ancien != chemin:
+                try:
+                    ancien.unlink(missing_ok=True)
+                except OSError:
+                    pass
+        self._statut(f"Jaquette de « {nom} » remplacée par ta sélection.")
         self.rafraichir()
 
     def jaquette_choisir(self, nom: str):
