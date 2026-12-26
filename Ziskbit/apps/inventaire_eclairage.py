@@ -24,6 +24,7 @@ FICHIERS_CANDIDATS = (
     ("tuya_lampe_protocoles", "tuya/lampe_proto.json"),
     ("tuya_lampes", "tuya/lampe_lampes.json"),
     ("tuya_cloud", "tuya/tinytuya.json"),
+    ("tuya_lampe_gui_config", "tuya/lampe_gui_config.json"),
     ("ziskbit_preferences_eclairage", "Ziskbit/lampe.json"),
     ("ziskbit_midi_deck", "Ziskbit/midi-deck.json"),
     ("ziskbit_midi_gigue", "Ziskbit/midi-gigue.json"),

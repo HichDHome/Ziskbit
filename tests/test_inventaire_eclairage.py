@@ -56,6 +56,8 @@ class InventaireEclairageTests(unittest.TestCase):
             racine = Path(temporaire)
             chemins = dict(chemins_connus(racine / "profil", racine / "local", racine / "apps"))
             self.assertEqual(chemins["tuya_devices"], racine / "profil" / "tuya" / "devices.json")
+            self.assertEqual(chemins["tuya_lampe_gui_config"],
+                             racine / "profil" / "tuya" / "lampe_gui_config.json")
             self.assertEqual(chemins["ziskbit_midi_deck"],
                              racine / "local" / "Ziskbit" / "midi-deck.json")
             self.assertEqual(chemins["ziskbit_ambilight"], racine / "apps" / "ambilight.json")
