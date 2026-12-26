@@ -314,3 +314,16 @@ L'application MARS GAMING peut rester installée (Ziskbit ne l'utilise plus du t
 **L'écran s'allume tout seul à l'ouverture de la session** : le service Gestion réseau (qui le pilote) est lancé par un raccourci de `shell:startup` vers `lance-silencieux.exe` + `stockage-service.py` (à créer : `Win+R` → `shell:startup`). Si l'écran reste éteint au démarrage, vérifie que ce raccourci existe ; pour un essai immédiat, double-clique `apps\lance-silencieux.exe + stockage-service.py` (il ne fait rien si le service tourne déjà).
 
 **Pour régler l'écran**, ouvre l'outil **Écran du boîtier** (`apps\ecran-boitier_gui.py`) : il montre l'état de la connexion en direct et permet de choisir ce qu'affiche chaque zone — températures CPU/GPU, utilisation CPU/GPU/RAM, fréquence CPU/GPU, puissances, RAM utilisée, **ventilateurs (RPM)**, **débit réseau ↓/↑** et **heure (HH:MM)** —, d'activer ou couper l'écran et de lancer un **test « 88 »** de toutes les zones. Les changements s'appliquent tout seuls en une seconde (réglages dans `%LOCALAPPDATA%\Ziskbit\lcd-soeyi.json`, aucun redémarrage nécessaire).
+
+
+## 16. Inventaire avant migration Home Assistant
+
+Avant toute migration, l’outil d’inventaire copie les configurations Ziskbit identifiées sans les modifier.
+
+1. Sur le PC où Ziskbit est installé, ouvre un terminal dans le dossier du dépôt.
+2. Lance `python Ziskbit/apps/inventaire_eclairage.py`.
+3. Le dossier de sortie est créé par défaut dans `%LOCALAPPDATA%\\Ziskbit\\migration-home-assistant`, avec un sous-dossier horodaté.
+4. Vérifie dans `manifest.json` que les copies indiquent `copie_verifiee: true` et `original_inchange: true`.
+5. **Ne partage pas le dossier `sauvegardes`** : les fichiers originaux peuvent contenir des identifiants, clés et mots de passe. Seul le manifeste peut être communiqué après vérification qu’il ne contient pas de données privées.
+
+L’outil est strictement local : il ne contacte ni Tuya ni Home Assistant et n’écrit pas dans les configurations d’origine.
