@@ -157,7 +157,7 @@ Uniquement après accord explicite de l’utilisateur :
 
 ## Prochaine étape de développement
 
-Commencer par la **Phase 0** : audit approfondi des schémas et chemins de configuration, puis ajouter un outil d’inventaire/export en lecture seule et ses tests. Ne pas encore remplacer le moteur Tuya, modifier les mappings MIDI ou supprimer des interfaces.
+Les **Phases 0 et 1** sont livrées avec des outils en lecture seule. La prochaine étape est la **Phase 2** : adaptateur Home Assistant isolé, avec tests simulés. Ne pas remplacer le moteur Tuya, modifier les mappings MIDI ou supprimer des interfaces avant validation.
 
 
 ## Phase 0 — premier lot livré
@@ -168,4 +168,13 @@ Commencer par la **Phase 0** : audit approfondi des schémas et chemins de confi
 - Exécution sur le PC Ziskbit : `python Ziskbit/apps/inventaire_eclairage.py`. Par défaut, la sortie est sous `%LOCALAPPDATA%\\Ziskbit\\migration-home-assistant`.
 - Tests : `python -m unittest discover -s tests -p test_inventaire_eclairage.py`.
 
-Cette première livraison constitue un inventaire des chemins documentés, pas encore la preuve que chaque fichier est utilisé sur chaque installation. Les fichiers absents sont signalés et les chemins devront être confirmés sur FloppyNexus à l’exécution.
+Cette première livraison constitue un inventaire des chemins documentés, pas encore la preuve que chaque fichier est utilisé sur chaque installation. Les fichiers absents sont signalés et les chemins devront être confirmés sur la machine d’exécution.
+
+## Phase 1 — export neutre livré
+
+- `Ziskbit/apps/export_eclairage.py` lit les configurations présentes sans charger les moteurs Tuya/MIDI et sans accès réseau.
+- `export.json` contient un format versionné avec des identifiants neutres `app-xxx` et `inter-xxx`, les pièces/étages, les appareils, les interrupteurs, les mappings MIDI, les préférences et Ambilight.
+- Les identifiants Tuya, clés, adresses IP, chemins, URL, commandes et arguments libres des actions MIDI ne sont pas copiés. Les détails non nécessaires sont masqués ; les références de lampes sont résolues en IDs neutres.
+- `rapport.json` donne les comptages, les sources et empreintes, les doublons, les appareils non résolus, les références MIDI non résolues et les détails masqués.
+- Exécution : `python Ziskbit/apps/export_eclairage.py`. La sortie par défaut est `%LOCALAPPDATA%\\Ziskbit\\migration-home-assistant/export-<horodatage>`.
+- Tests : `python -m unittest discover -s tests -p 'test_*eclairage.py'`. Les originaux sont vérifiés par empreintes avant/après et ne sont jamais réécrits.

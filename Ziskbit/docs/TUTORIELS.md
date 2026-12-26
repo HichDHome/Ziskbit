@@ -327,3 +327,10 @@ Avant toute migration, l’outil d’inventaire copie les configurations Ziskbit
 5. **Ne partage pas le dossier `sauvegardes`** : les fichiers originaux peuvent contenir des identifiants, clés et mots de passe. Seul le manifeste peut être communiqué après vérification qu’il ne contient pas de données privées.
 
 L’outil est strictement local : il ne contacte ni Tuya ni Home Assistant et n’écrit pas dans les configurations d’origine.
+
+Pour produire l’export neutre de la Phase 1 :
+
+1. Lance `python Ziskbit/apps/export_eclairage.py`.
+2. Le dossier `export-<horodatage>` contient `export.json` (appareils, pièces, interrupteurs, mappings MIDI, préférences et Ambilight) et `rapport.json` (couverture, doublons et éléments non résolus).
+3. Les identifiants Tuya, adresses IP, clés et cibles libres des actions MIDI ne sont pas copiés. Les références MIDI sont converties en identifiants neutres ou masquées.
+4. Vérifie `originaux_inchanges: true` dans le rapport. Ne partage pas les configurations sources ni les exports personnels.
