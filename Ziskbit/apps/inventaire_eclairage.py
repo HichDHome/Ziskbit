@@ -3,7 +3,7 @@
 
 Ce module ne charge aucun moteur Ziskbit/Tuya/MIDI et n’effectue aucune
 connexion réseau. Les originaux sont copiés octet pour octet ; le rapport
-d’inventaire ne contient que des métadonnées et les noms des clés JSON.
+d’inventaire ne contient que des métadonnées JSON, sans noms de clés ni valeurs.
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Iterable
 
 
-VERSION_EXPORT = 1
+VERSION_EXPORT = 2
 FICHIERS_CANDIDATS = (
     ("tuya_devices", "tuya/devices.json"),
     ("tuya_lampe_protocoles", "tuya/lampe_proto.json"),
@@ -42,15 +42,15 @@ def sha256_fichier(chemin: Path) -> str:
     return empreinte.hexdigest()
 
 
-def _cles_json(chemin: Path) -> tuple[str, list[str] | None]:
-    """Retourne le type racine et les clés de premier niveau, sans valeurs."""
+def _infos_json(chemin: Path) -> tuple[str, int | None]:
+    """Retourne le type racine et le nombre de clés, sans exposer leur nom."""
     try:
         with chemin.open("r", encoding="utf-8-sig") as fichier:
             contenu = json.load(fichier)
     except (OSError, UnicodeError, json.JSONDecodeError):
         return "json_invalide_ou_illisible", None
     if isinstance(contenu, dict):
-        return "objet", sorted(str(cle) for cle in contenu.keys())
+        return "objet", len(contenu)
     if isinstance(contenu, list):
         return "liste", None
     if contenu is None:
@@ -105,7 +105,7 @@ def inventorier(sources: Iterable[tuple[str, Path]], dossier_sortie: Path,
             "sha256": None,
             "taille_octets": None,
             "type_racine": None,
-            "cles_premier_niveau": None,
+            "nombre_cles_premier_niveau": None,
             "lecture_json": "absent",
         }
         if source.is_file():
@@ -115,13 +115,13 @@ def inventorier(sources: Iterable[tuple[str, Path]], dossier_sortie: Path,
             shutil.copy2(source, copie)
             empreinte_copie = sha256_fichier(copie)
             empreinte_apres = sha256_fichier(source)
-            type_racine, cles = _cles_json(source) if source.suffix.lower() == ".json" else ("autre_fichier", None)
+            type_racine, nombre_cles = _infos_json(source) if source.suffix.lower() == ".json" else ("autre_fichier", None)
             entree.update({
                 "sauvegarde": str(Path("sauvegardes") / nom_sauvegarde),
                 "sha256": empreinte_avant,
                 "taille_octets": source.stat().st_size,
                 "type_racine": type_racine,
-                "cles_premier_niveau": cles,
+                "nombre_cles_premier_niveau": nombre_cles,
                 "lecture_json": "ok" if type_racine not in ("json_invalide_ou_illisible",) else "echec",
                 "copie_verifiee": empreinte_avant == empreinte_copie,
                 "original_inchange": empreinte_avant == empreinte_apres,

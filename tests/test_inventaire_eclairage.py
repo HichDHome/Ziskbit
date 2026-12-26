@@ -31,6 +31,25 @@ class InventaireEclairageTests(unittest.TestCase):
             self.assertTrue(manifeste["sources"][0]["original_inchange"])
             self.assertNotIn("SECRET_TEST", (resultat / "manifest.json").read_text(encoding="utf-8"))
 
+    def test_manifeste_ne_reprend_pas_les_cles_ou_adresses_ip(self):
+        with tempfile.TemporaryDirectory() as temporaire:
+            racine = Path(temporaire)
+            source = racine / "protocoles.json"
+            source.write_text(json.dumps({
+                "192.0.2.10": {"ip": "192.0.2.10", "key": "SECRET_TEST"},
+                "autre": {"ip": "192.0.2.11"},
+            }), encoding="utf-8")
+
+            resultat = inventorier([("protocoles", source)], racine / "exports")
+            texte_manifeste = (resultat / "manifest.json").read_text(encoding="utf-8")
+            entree = json.loads(texte_manifeste)["sources"][0]
+
+            self.assertNotIn("192.0.2.10", texte_manifeste)
+            self.assertNotIn("192.0.2.11", texte_manifeste)
+            self.assertNotIn("SECRET_TEST", texte_manifeste)
+            self.assertEqual(entree["nombre_cles_premier_niveau"], 2)
+            self.assertNotIn("cles_premier_niveau", entree)
+
     def test_json_invalide_signale_sans_interrompre_inventaire(self):
         with tempfile.TemporaryDirectory() as temporaire:
             racine = Path(temporaire)

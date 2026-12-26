@@ -164,7 +164,7 @@ Commencer par la **Phase 0** : audit approfondi des schémas et chemins de confi
 
 - `Ziskbit/apps/inventaire_eclairage.py` recense les emplacements explicitement identifiés dans le code : fichiers Tuya du profil utilisateur (dont `lampe_gui_config.json`, utilisé par le volet Éclairage), préférences et deck MIDI dans `%LOCALAPPDATA%\\Ziskbit`, ainsi que les JSON runtime connus dans `Ziskbit/apps`.
 - L’outil ne charge aucun module métier, ne se connecte à aucun appareil et ne modifie aucun fichier source. Il copie les fichiers présents octet pour octet dans un dossier horodaté, puis vérifie les empreintes SHA-256 de la copie et de l’original.
-- `manifest.json` contient uniquement les métadonnées de fichier, le statut de lecture JSON et les noms des clés de premier niveau ; il ne recopie aucune valeur de configuration. Les copies brutes peuvent contenir des secrets : elles restent locales et ne doivent jamais être partagées ni commitées.
+- `manifest.json` (format version 2) contient uniquement les métadonnées de fichier, le statut de lecture JSON, le type racine et, pour les objets, le nombre de clés de premier niveau ; il ne recopie ni noms de clés ni valeurs de configuration, car certains fichiers sont indexés par des adresses IP ou des identifiants. Les copies brutes peuvent contenir des secrets : elles restent locales et ne doivent jamais être partagées ni commitées.
 - Exécution sur le PC Ziskbit : `python Ziskbit/apps/inventaire_eclairage.py`. Par défaut, la sortie est sous `%LOCALAPPDATA%\\Ziskbit\\migration-home-assistant`.
 - Tests : `python -m unittest discover -s tests -p test_inventaire_eclairage.py`.
 
