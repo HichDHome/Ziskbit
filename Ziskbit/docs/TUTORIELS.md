@@ -396,11 +396,14 @@ Les nouvelles actions HA sont discrètes : elles ne déclenchent pas une command
 La carte **Home Assistant** du panneau de bureau ouvre `Ziskbit · Home Assistant`, avec un thème sombre, des halos animés très lentement et une navigation basse inspirée d’iOS. Le sélecteur de disposition propose **Auto**, **Vertical** (écran vertical, tuiles empilées) et **WQHD** (vue large en deux colonnes) ; les deux modes sont maximisés. Le volet propose :
 
 - **Connexion** : saisie locale de l’URL racine et du jeton, avec champ masqué. **Enregistrer et tester** crée une sauvegarde `.bak` horodatée et conserve les réglages MIDI existants. Laisser le jeton vide conserve celui déjà enregistré ;
+- **Import Ziskbit** : le bouton **Importer mes lampes Ziskbit** réutilise localement tes lampes, pièces et mappings pour produire `import.json` et `rapport-import.json` dans `migration-home-assistant`. Aucun original ni mapping n’est modifié ; les suggestions HA ne sont pas des entités créées ;
 - **États** : lecture des entités et filtre local par identifiant ou état ;
 - **Bureau** : grande tuile avec jauge circulaire, état actuel, pourcentage d’intensité et graphique des 24 dernières heures pour l’identifiant Bureau saisi, alimentés par l’historique réel HA ; lecture seule, sans autre pièce, avec défilement en vertical ;
 - **Scènes** : activation d’une scène sélectionnée ;
 - **Scripts** : exécution d’un script avec des variables JSON facultatives.
 
 La configuration reste dans `%LOCALAPPDATA%\Ziskbit\home-assistant.json` et ne doit jamais être partagée. Le jeton n’est pas recopié dans le formulaire après enregistrement ni dans les erreurs. Le volet ne remplace pas le volet Éclairage et ne modifie pas les mappings MIDI.
+
+L’import peut aussi être lancé sans interface avec `python Ziskbit/apps/import_eclairage.py`. Ajoute `--ha` pour lire les entités HA en lecture seule si la connexion locale est configurée. Le plan ne dispense pas d’avoir une instance HA et ses intégrations : il réutilise l’existant Ziskbit au lieu de te faire réassigner manuellement.
 
 Pour les essais sur ton installation réelle, suis [`TESTS-MANUELS-HOME-ASSISTANT.md`](TESTS-MANUELS-HOME-ASSISTANT.md). **Cette passe est strictement limitée à la pièce Bureau** : commence en mode `legacy`, sans `mirror`, avec une lampe Bureau, vérifie son graphique dans l’onglet **Bureau** et, seulement si disponible, une scène ou un script strictement Bureau. Ne teste aucune autre pièce et ne modifie pas les mappings ou le MIDI Learn. Les tests automatiques du dépôt sont simulés ; la validation du serveur HA et du matériel MIDI se fait manuellement.

@@ -24,6 +24,7 @@ except Exception:
 
 try:
     from . import erreurs, ui_commun as ui
+    from .import_eclairage import importer_par_defaut
     from .home_assistant_client import (
         HomeAssistantError,
         chemin_config_par_defaut,
@@ -34,6 +35,7 @@ try:
 except ImportError:  # Exécution directe depuis Ziskbit/apps
     import erreurs
     import ui_commun as ui
+    from import_eclairage import importer_par_defaut
     from home_assistant_client import (
         HomeAssistantError,
         chemin_config_par_defaut,
@@ -578,6 +580,16 @@ class VoletHomeAssistant:
         ui.PillButton(
             actions, "Actualiser", self.actualiser, variant="nuit", height=34,
         ).pack(side="left", padx=(8, 0))
+        ui.PillButton(
+            contenu, "Importer mes lampes Ziskbit", self._importer_ziskbit,
+            variant="nuit", height=34,
+        ).pack(anchor="w", pady=(8, 0))
+        note_import = tk.Label(
+            contenu, text="Réutilise tes lampes, pièces et mappings locaux, sans les modifier.",
+            bg=CARTE, fg=ATTENUE, font=("Segoe UI", 8), anchor="w", wraplength=760,
+        )
+        note_import.pack(anchor="w", fill="x", pady=(4, 0))
+        self._fluide(note_import, marge=4)
         note = tk.Label(
             contenu,
             text="Saisie masquée, aucune trace du jeton dans les erreurs. Une copie .bak est conservée avant chaque enregistrement.",
@@ -950,6 +962,26 @@ class VoletHomeAssistant:
             anchor="e", fill=ATTENUE, font=("Segoe UI", 8),
         )
 
+    def _importer_ziskbit(self):
+        if self.ferme:
+            return
+        if self._occupation:
+            self._statut("Opération Home Assistant en cours…", erreur=True)
+            return
+        self._occupation = True
+        self._statut("Import local de tes configurations…")
+
+        def travail():
+            try:
+                resultat = importer_par_defaut(avec_ha=True)
+                self._events.put(("import_ok", resultat))
+            except Exception:
+                self._events.put((
+                    "erreur", "Import Ziskbit impossible. Vérifie les configurations locales.",
+                ))
+
+        threading.Thread(target=travail, daemon=True).start()
+
     def _enregistrer_et_test(self):
         if self._occupation:
             self._statut("Opération Home Assistant en cours…", erreur=True)
@@ -1030,6 +1062,14 @@ class VoletHomeAssistant:
                     entity_id, courant, historique = payload
                     self._maj_bureau(entity_id, courant, historique)
                     self._statut("Historique Bureau chargé.")
+                elif type_evenement == "import_ok":
+                    comptages = payload["rapport"]["comptages"]
+                    message = "Import local préparé : {} lampes.".format(comptages["appareils"])
+                    if payload["rapport"]["connexion_ha"] == "non_configuree":
+                        message += " Connexion HA non configurée."
+                    else:
+                        message += " {} correspondances HA.".format(comptages["correspondances_ha"])
+                    self._statut(message)
                 elif type_evenement == "action_ok":
                     self._statut(payload)
                     self.root.after(600, self.actualiser)

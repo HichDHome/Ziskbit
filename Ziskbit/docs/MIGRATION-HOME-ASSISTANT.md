@@ -211,3 +211,12 @@ Cette première livraison constitue un inventaire des chemins documentés, pas e
 - Les tests automatiques du panneau sont simulés. Les essais sur le vrai serveur HA restent limités à la **pièce Bureau** pour cette passe ; aucune autre pièce n’est testée.
 - La checklist Bureau est dans [`TESTS-MANUELS-HOME-ASSISTANT.md`](TESTS-MANUELS-HOME-ASSISTANT.md). Commencer en `legacy`, sans `mirror`, sans modifier les mappings ou le MIDI Learn.
 - La Phase 5, l’extension à d’autres pièces et toute suppression du volet Éclairage restent soumises à ta validation explicite.
+
+## Import local depuis Ziskbit
+
+- `Ziskbit/apps/import_eclairage.py` réutilise l’export neutre Phase 1 pour produire `import.json` et `rapport-import.json` dans un nouveau dossier `export-<horodatage>` sous `%LOCALAPPDATA%\\Ziskbit\\migration-home-assistant`.
+- Le plan réutilise les noms, pièces, types et mappings neutres existants. Il propose des `entity_id` HA seulement comme suggestions ; sans connexion HA, aucune correspondance réelle n’est affirmée.
+- Avec `--ha` ou le bouton **Importer mes lampes Ziskbit** du volet, le client lit les entités HA en lecture seule pour rapprocher les noms. Il ne crée aucune entité, scène, automatisation ou mapping et ne modifie aucun fichier source.
+- Les commandes continues, les sélections incomplètes et les toggles multi-entités restent en `legacy`. Seuls les cas discrets parfaitement résolus peuvent recevoir une proposition HA.
+- La sous-sélection `phase4` est limitée à la pièce **Bureau**. Les autres appareils restent dans le plan neutre pour une extension ultérieure, sans essai pendant cette passe.
+- Commande locale : `python Ziskbit/apps/import_eclairage.py` ; avec lecture HA optionnelle : `python Ziskbit/apps/import_eclairage.py --ha`. Les originaux et les mappings MIDI restent inchangés.

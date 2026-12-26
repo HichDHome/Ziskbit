@@ -26,6 +26,7 @@ Ces essais se font sur l’installation réelle. Les tests automatiques du dép�
 |---|---|---|---|
 | 1 | Ouvrir la carte **Home Assistant** du panneau de bureau, ou lancer `python Ziskbit/apps/home_assistant_gui.py`. | Le volet sombre s’ouvre avec les onglets Connexion, États, Bureau, Scènes et Scripts et la navigation basse. Le mode Auto, Vertical ou WQHD est maximisé ; si la configuration est absente, l’onglet Connexion est affiché. | |
 | 2 | Dans **Connexion**, renseigner l’URL racine et le jeton localement, puis cliquer **Enregistrer et tester**. Laisser le jeton vide pour conserver l’existant. | La configuration est enregistrée, une copie `.bak` est créée et le test ne modifie aucun équipement. Le jeton reste masqué. | |
+| 3 bis | Dans **Connexion**, cliquer **Importer mes lampes Ziskbit**. Ne pas réassigner les lampes ou mappings manuellement. | Le plan local est produit avec tes lampes, pièces et mappings ; les originaux restent inchangés et les suggestions HA ne sont pas présentées comme des entités créées. | |
 | 3 | Dans **États**, filtrer sur l’identifiant exact de la lampe Bureau. | Son `entity_id` et son état sont lisibles ; aucun attribut sensible n’est affiché. Ne pas piloter une autre entité. | |
 | 4 | Dans **Bureau**, saisir l’identifiant exact de la lampe Bureau puis cliquer **Charger l’historique**. | La grande tuile Bureau, la jauge circulaire, l’état actuel et la courbe 24 h sont affichés avec des données réelles ; en vertical, le défilement donne accès au graphique. Si l’historique est vide, un message clair l’indique sans créer de points fictifs. | |
 | 5 | En mode `legacy`, piloter uniquement la lampe Bureau depuis l’ancien volet Éclairage. | Allumage, extinction et luminosité conservent leur comportement historique. | |
@@ -39,6 +40,7 @@ Ces essais se font sur l’installation réelle. Les tests automatiques du dép�
 
 ## Critères de validation
 
+- [ ] L’import local Ziskbit a été produit sans réassignation manuelle et les originaux sont inchangés.
 - [ ] Le formulaire Connexion permet de configurer et tester HA sans exposer le jeton.
 - [ ] Une sauvegarde `.bak` est créée avant chaque modification de configuration.
 - [ ] Le panneau lit les états et, si disponibles, les scènes/scripts strictement Bureau.
