@@ -2930,6 +2930,7 @@ class Parametres:
             ("stockage", "Gestion réseau"),
             ("fiches", "Études de Psychologie"),
             ("minuteur", "Minuteur"),
+            ("home_assistant", "Home Assistant"),
         ]
         PORT_CONTROLE = 8420
 

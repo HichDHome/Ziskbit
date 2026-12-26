@@ -390,3 +390,15 @@ Nouvelles actions dans l'éditeur MIDI :
 - **Service HA** : `cible = domaine.service`, données JSON du service dans `args`, ex. `{"entity_id": "light.salon", "brightness_pct": 40}`.
 
 Les nouvelles actions HA sont discrètes : elles ne déclenchent pas une commande à chaque message CC. Les tests sont simulés ; aucun test matériel MIDI ou serveur HA réel n'est prétendu.
+
+## 19. Panneau Home Assistant et essais Phase 4
+
+La carte **Home Assistant** du panneau de bureau ouvre `Ziskbit · Home Assistant`. Le volet propose :
+
+- **États** : lecture des entités et filtre local par identifiant ou état ;
+- **Scènes** : activation d’une scène sélectionnée ;
+- **Scripts** : exécution d’un script avec des variables JSON facultatives.
+
+La configuration reste dans `%LOCALAPPDATA%\Ziskbit\home-assistant.json` et ne doit jamais être partagée. Le volet ne remplace pas le volet Éclairage et ne modifie pas les mappings MIDI.
+
+Pour les essais sur ton installation réelle, suis [`TESTS-MANUELS-HOME-ASSISTANT.md`](TESTS-MANUELS-HOME-ASSISTANT.md). Commence en mode `legacy`, sans `mirror`, avec une lampe non critique. Ne modifie pas les mappings ou le MIDI Learn pendant cette passe. Les tests automatiques du dépôt sont simulés ; la validation du serveur HA et du matériel MIDI se fait manuellement.

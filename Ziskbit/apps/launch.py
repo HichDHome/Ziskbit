@@ -3,8 +3,8 @@
 
 Appelé par le panneau via lance-silencieux.exe. Actions : lighting,
 climate, setup, camera, ziskbit, generateur, nfc, c411, c411-gui,
-stockage, configuration, telephone-assistant, photos, log, midi, lanceur,
-tutoriels, ecran-boitier, videosurveillance, captures, videosdiscord.
+stockage, configuration, telephone-assistant, photos, log, midi, home_assistant,
+lanceur, tutoriels, ecran-boitier, videosurveillance, captures, videosdiscord.
 """
 
 
@@ -350,6 +350,7 @@ ACTIONS = {
     "photos": action_photos,
     "log": action_log,
     "midi": lambda: lancer_module(r"apps\Ziskbit-Midi.exe", "midi_gui.py"),
+    "home_assistant": lambda: lancer_module(r"apps\Ziskbit-HomeAssistant.exe", "home_assistant_gui.py"),
     "lanceur": action_lanceur,
     "tutoriels": action_tutoriels,
     "ecran-boitier": lambda: lancer_module(r"apps\Ziskbit-Ecran.exe", "ecran-boitier_gui.py"),

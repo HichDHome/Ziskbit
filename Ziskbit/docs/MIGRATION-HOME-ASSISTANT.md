@@ -157,7 +157,7 @@ Uniquement après accord explicite de l’utilisateur :
 
 ## Prochaine étape de développement
 
-Les **Phases 0, 1, 2 et 3** sont livrées. La prochaine étape est la **Phase 4** : essais en parallèle sur l’installation réelle, uniquement après validation. Ne pas remplacer le moteur Tuya, modifier les mappings MIDI existants ou supprimer des interfaces avant validation.
+Les **Phases 0, 1, 2 et 3** sont livrées, ainsi que le **panneau Home Assistant de la Phase 4**. La suite est la checklist d’essais en parallèle sur l’installation réelle, avec ta validation. Ne pas remplacer le moteur Tuya, modifier les mappings MIDI existants ou supprimer des interfaces avant validation.
 
 
 ## Phase 0 — premier lot livré
@@ -199,3 +199,12 @@ Cette première livraison constitue un inventaire des chemins documentés, pas e
 - L’éditeur MIDI propose les trois nouvelles actions, le sélecteur de mode et la case mirror avancée. Les champs `cible` et `args` existants sont réutilisés : JSON pour les options, variables ou données de service.
 - La configuration `midi.mode` et `midi.lampes` est dans `%LOCALAPPDATA%\\Ziskbit\\home-assistant.json`, jamais dans Git. Les mappings et le MIDI Learn existant ne sont pas réinitialisés.
 - Tests : `python -m unittest discover -s tests -p 'test_*.py'`, dont les tests du pont et l’intégration du dispatcher avec configuration temporaire. Aucun test matériel MIDI ou serveur HA réel n’est prétendu.
+
+## Phase 4 — panneau Home Assistant et essais manuels
+
+- `Ziskbit/apps/home_assistant_gui.py` fournit le volet `Ziskbit · Home Assistant` avec les onglets **États**, **Scènes** et **Scripts**. Les lectures et commandes réseau sont exécutées hors du thread Tk et les erreurs restent courtes, sans exposition du jeton.
+- La carte **Home Assistant** du panneau de bureau ouvre ce volet via `apps/launch.py`. Le picto animé `home_assistant` est dédié afin de ne pas réutiliser ni écraser le picto Éclairage.
+- Le volet permet de tester la connexion, de filtrer les états, d’activer une scène et d’exécuter un script avec des variables JSON. Il ne modifie pas le moteur Tuya, le volet Éclairage ou les mappings MIDI.
+- Les tests automatiques du panneau sont simulés. Les essais sur le vrai serveur HA, les lampes et les contrôleurs MIDI restent à faire manuellement.
+- La checklist de la Phase 4 est dans [`TESTS-MANUELS-HOME-ASSISTANT.md`](TESTS-MANUELS-HOME-ASSISTANT.md). Commencer en `legacy`, sans `mirror`, avec une lampe non critique et sans modifier les mappings ou le MIDI Learn.
+- La Phase 5 et toute suppression du volet Éclairage restent soumises à ta validation explicite.

@@ -351,6 +351,7 @@ CIBLES_FENETRE = {
     "videosurveillance": ("Ziskbit · Paramètres",),
     "telephone-assistant": ("Ziskbit · Assistant téléphone",),
     "midi": ("Ziskbit · MIDI",),
+    "home_assistant": ("Ziskbit · Home Assistant",),
     "ecran-boitier": ("Ziskbit · Écran du boîtier",),
     "captures": ("CAMIP",),          # Explorateur du dossier captures
 }
@@ -1770,6 +1771,26 @@ class PictosVifs:
         self._reflet(img, s, masque, alpha=28)
         return img
 
+    def px_home_assistant(self, t):
+        s = self.TAILLE * self.SS
+        img, masque = self._tuile(s, self._couleur_tuile("#c9d1ee"))
+        pulse = .5 + .5 * math.sin(2 * math.pi * t)
+        self._lueur(img, s, (s * .50, s * .48), s * .38,
+                    (100, 140, 255), int(55 + 35 * pulse))
+        d = ImageDraw.Draw(img)
+        d.polygon([(s * .20, s * .46), (s * .50, s * .20), (s * .80, s * .46)],
+                  fill=(249, 251, 255, 255))
+        d.rounded_rectangle((s * .27, s * .43, s * .73, s * .78),
+                            radius=s * .025, fill=(249, 251, 255, 255))
+        d.rounded_rectangle((s * .45, s * .57, s * .55, s * .78),
+                            radius=s * .012, fill=(73, 96, 238, 255))
+        d.rectangle((s * .32, s * .49, s * .40, s * .57),
+                    fill=(73, 96, 238, 255))
+        d.rectangle((s * .60, s * .49, s * .68, s * .57),
+                    fill=(73, 96, 238, 255))
+        self._reflet(img, s, masque, alpha=28)
+        return img
+
     def px_climat(self, t):
         s = self.TAILLE * self.SS
         img, masque = self._tuile(s, self._couleur_tuile("#4a3a30"), coin=.30)
@@ -2506,18 +2527,18 @@ class Panneau:
         "stockage": "stockage",
     }
     COLONNE_GAUCHE = ("eclairage", "camera", "c411", "midi")
-    COLONNE_DROITE = ("climat", "lanceur", "stockage", "fiches", "minuteur")
+    COLONNE_DROITE = ("climat", "lanceur", "stockage", "fiches", "minuteur", "home_assistant")
     CARTE_HAUTEUR = {
         "eclairage": 132, "climat": 132, "camera": 132,
         "lanceur": 132, "c411": 148, "midi": 320,
-        "stockage": 258, "fiches": 132, "minuteur": 132,
+        "stockage": 258, "fiches": 132, "minuteur": 132, "home_assistant": 132,
     }
     # Positions d'origine, utilisées pour dessiner puis déplacer les
     # éléments Tk sans réécrire toutes les cartes.
     CARTE_OFFSET = {
         "eclairage": 0, "camera": 152, "c411": 304, "midi": 468,
         "climat": 0, "lanceur": 152, "stockage": 304,
-        "fiches": 582, "minuteur": 728,
+        "fiches": 582, "minuteur": 728, "home_assistant": 880,
     }
     # Écarts d'origine ; ils sont conservés entre les cartes visibles.
     CARTE_ECART = {
@@ -2946,6 +2967,17 @@ class Panneau:
                           "Lampes, pièces, couleurs et scènes")
         self._pilule_centree(self.XL, y + 75, 130, "Ouvrir les lumières  ›",
                              ACCENT, lambda: self._lancer_module("lighting"))
+
+    def _carte_home_assistant(self):
+        y = self.Y1 + self.CARTE_OFFSET["home_assistant"]
+        x = self.XR
+        self._carte(x, y, x + 340, y + self._hauteur_carte("home_assistant"))
+        self._icone_animee(x + 17, y + 18, "home_assistant")
+        self._titre_carte(x, y, "Home Assistant", "États, scènes et scripts")
+        self._pilule_centree(
+            x, y + 75, 150, "Ouvrir le panneau HA  ›", ACCENT,
+            lambda: self._lancer_module("home_assistant"),
+        )
 
     def _carte_climat(self):
         y = self.Y1
