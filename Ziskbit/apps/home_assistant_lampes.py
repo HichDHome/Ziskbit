@@ -327,6 +327,7 @@ def construire_modeles(etats_ha, plan=None, liens=None):
     return sorted(
         modeles,
         key=lambda modele: (
+            modele["etat"] is None,
             str(modele["piece"]).casefold(), str(modele["nom"]).casefold()
         ),
     )

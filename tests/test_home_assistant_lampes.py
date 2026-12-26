@@ -119,6 +119,23 @@ class HomeAssistantLampesTests(unittest.TestCase):
         self.assertTrue(all(modele["etat"] is None for modele in modeles))
         self.assertTrue(all(modele["conflit"] for modele in modeles))
 
+    def test_cartes_reliees_sont_affichees_en_premier(self):
+        etats = [{
+            "entity_id": "light.bureau", "state": "on",
+            "attributes": {"friendly_name": "Bureau"},
+        }]
+        plan = {"appareils": [
+            {"id": "app-1", "nom": "Bureau", "piece": "Bureau",
+             "entity_id_suggere": "light.bureau", "entity_id_ha": None},
+            {"id": "app-2", "nom": "Fumoir", "piece": "Bureau",
+             "entity_id_suggere": "light.fumoir", "entity_id_ha": None},
+        ]}
+
+        modeles = construire_modeles(etats, plan, {})
+
+        self.assertIsNotNone(modeles[0]["etat"])
+        self.assertIsNone(modeles[1]["etat"])
+
     def test_lien_explicite_a_priorite_sur_le_suggere(self):
         etats = [
             {"entity_id": "light.bureau", "state": "on", "attributes": {}},
