@@ -51,10 +51,23 @@ import ram_globale
 ECHELLE_DEFAUT = 1.08
 
 
-def _photo_image(img):
-    """Crée une PhotoImage en conservant son image PIL d'origine."""
-    photo = ImageTk.PhotoImage(img)
-    photo._ziskbit_pil = img
+def _photo_image(img, taille_logique=None, deja_redimensionne=False):
+    """Crée une PhotoImage en conservant une source PIL haute résolution.
+
+    ``taille_logique`` permet d'afficher une source 2× à 40 px par exemple :
+    le rendu reste net quand ``_CanvasEchelle`` agrandit le panneau.
+    """
+    source = img.convert("RGBA") if img.mode != "RGBA" else img
+    if taille_logique is None:
+        logique = source.size
+        affiche = source
+    else:
+        logique = tuple(max(1, int(round(v))) for v in taille_logique)
+        affiche = source if deja_redimensionne or source.size == logique else source.resize(
+            logique, Image.LANCZOS)
+    photo = ImageTk.PhotoImage(affiche)
+    photo._ziskbit_pil = source
+    photo._ziskbit_taille_logique = logique
     return photo
 
 
@@ -137,9 +150,11 @@ class _CanvasEchelle:
         img = _source_pil(image)
         if img is None:
             return image
-        taille = (max(1, int(round(img.width * self.echelle))),
-                  max(1, int(round(img.height * self.echelle))))
-        return _photo_image(img.resize(taille, Image.LANCZOS))
+        logique = getattr(image, "_ziskbit_taille_logique", img.size)
+        taille = (max(1, int(round(logique[0] * self.echelle))),
+                  max(1, int(round(logique[1] * self.echelle))))
+        return _photo_image(img.resize(taille, Image.LANCZOS),
+                            taille_logique=logique, deja_redimensionne=True)
 
     def _creer(self, methode, nom, args, kw):
         args = self._coordonnees(args)
@@ -218,25 +233,25 @@ VERT = "#2e9e6b"
 TRANSPARENCE = "#010203"
 # Translucide globale du panneau (0-255) : combinée à la couleur-clé via
 # SetLayeredWindowAttributes(LWA_COLORKEY | LWA_ALPHA).
-ALPHA_PANNEAU = 238
+ALPHA_PANNEAU = 252       # Glass lisible : le bureau ne trouble pas le texte
 
 # --- Thèmes jour / nuit ---------------------------------------------------
 THEMES = {
     "jour": {
-        "BG": "#eff1f7", "PANEL": "#ffffff", "TEXT": "#202943",
-        "MUTED": "#78829a", "ACCENT": "#5868f5", "DANGER": "#d65e7c",
-        "LINE": "#e1e5ef", "VERT": "#2e9e6b",
-        "OMBRE1": "#e0e3ec", "OMBRE2": "#e8ebf2",
-        "INTER_RUE": "#c3c9d4", "INTER_BOUTON": "#ffffff",
-        "FOND_HAUT": "#e3e9ff", "FOND_MIL": "#f3e9ff", "FOND_BAS": "#e2f5ec",
+        "BG": "#f3f6fb", "PANEL": "#ffffff", "TEXT": "#172033",
+        "MUTED": "#64748b", "ACCENT": "#0f9f8f", "DANGER": "#e11d48",
+        "LINE": "#d9e2ec", "VERT": "#16a34a",
+        "OMBRE1": "#dbe3ee", "OMBRE2": "#e8eef5",
+        "INTER_RUE": "#cbd5e1", "INTER_BOUTON": "#ffffff",
+        "FOND_HAUT": "#e8f0ff", "FOND_MIL": "#f3efff", "FOND_BAS": "#e6f7f2",
     },
     "nuit": {
-        "BG": "#1b1f2e", "PANEL": "#232838", "TEXT": "#e8eaf2",
-        "MUTED": "#9aa3b8", "ACCENT": "#7c8bff", "DANGER": "#f0798f",
-        "LINE": "#363e55", "VERT": "#3fbf8f",
-        "OMBRE1": "#1a1d28", "OMBRE2": "#20242e",
-        "INTER_RUE": "#3a4154", "INTER_BOUTON": "#e8eaf2",
-        "FOND_HAUT": "#10121c", "FOND_MIL": "#1a1430", "FOND_BAS": "#0f1d1a",
+        "BG": "#141a29", "PANEL": "#202a3d", "TEXT": "#f1f5fb",
+        "MUTED": "#a5b0c3", "ACCENT": "#35c8b4", "DANGER": "#fb7185",
+        "LINE": "#35445c", "VERT": "#4ade80",
+        "OMBRE1": "#0b1020", "OMBRE2": "#111827",
+        "INTER_RUE": "#3b4a63", "INTER_BOUTON": "#e8eaf2",
+        "FOND_HAUT": "#090e1d", "FOND_MIL": "#191a38", "FOND_BAS": "#0b2427",
     },
 }
 
@@ -254,8 +269,19 @@ def _appliquer_theme(nom):
     FOND_HAUT, FOND_MIL, FOND_BAS = p["FOND_HAUT"], p["FOND_MIL"], p["FOND_BAS"]
 
 
+def _texte_sur_couleur(couleur):
+    """Choisit un texte lisible sur une pastille claire ou foncée."""
+    try:
+        r, g, b = ImageColor.getrgb(couleur)[:3]
+        luminance = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255
+    except (ValueError, TypeError):
+        return "#ffffff"
+    return "#08201d" if luminance > 0.58 else "#ffffff"
+
+
 LARGEUR = 760
 HAUTEUR = 1278
+METEO_TAILLE = 64
 
 DOSSIER_CONFIG = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "Ziskbit"
 FICHIER_CONFIG = DOSSIER_CONFIG / "ziskbit-panel.json"
@@ -281,7 +307,7 @@ ITEMS_BANDEAU = (
     ("midi", "MIDI", "midi", "midi"),
     ("nfc", "NFC", "nfc", None),
     ("c411", "C411", None, "c411"),
-    ("camera", "Caméra", "camera", "camera"),
+    ("camera", "Caméra", None, "camera"),
     ("telephone", "Téléphone", "telephone", None),
     ("eclairage", "Éclairage", None, "eclairage"),
     ("climat", "Climat", None, "climat"),
@@ -446,6 +472,53 @@ def _zone_ecran(x, y, racine=None):
             except tk.TclError:
                 pass
         return None
+
+
+_MONITORENUMPROC = ctypes.WINFUNCTYPE(
+    ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p,
+    ctypes.c_void_p, ctypes.c_void_p)
+
+
+def _moniteurs_windows():
+    """Enumère les moniteurs avec leurs zones pleine et de travail."""
+    try:
+        user32 = ctypes.windll.user32
+        user32.GetMonitorInfoW.argtypes = [
+            ctypes.c_void_p, ctypes.POINTER(_MonitorInfoWindows)]
+        user32.GetMonitorInfoW.restype = ctypes.c_int
+        trouves = []
+
+        @_MONITORENUMPROC
+        def _enum(handle, _hdc, _rect, _lparam):
+            info = _MonitorInfoWindows()
+            info.cbSize = ctypes.sizeof(info)
+            if user32.GetMonitorInfoW(handle, ctypes.byref(info)):
+                zone, travail = info.rcMonitor, info.rcWork
+                trouves.append({
+                    "zone": (zone.left, zone.top, zone.right, zone.bottom),
+                    "work": (travail.left, travail.top,
+                             travail.right, travail.bottom),
+                    "primaire": bool(info.dwFlags & 1),
+                })
+            return True
+
+        user32.EnumDisplayMonitors(None, None, _enum, 0)
+        return trouves
+    except Exception:
+        return []
+
+
+def _zone_verticale():
+    """Zone de travail du premier moniteur physique en orientation verticale."""
+    verticaux = []
+    for moniteur in _moniteurs_windows():
+        gauche, haut, droite, bas = moniteur["zone"]
+        if droite - gauche < bas - haut:
+            verticaux.append(moniteur)
+    if not verticaux:
+        return None
+    verticaux.sort(key=lambda item: item["zone"][0])
+    return verticaux[0]["work"] or verticaux[0]["zone"]
 
 
 # --- État partagé (thread de mesures -> interface) ----------------------
@@ -666,8 +739,8 @@ class Jauge:
     """Arc de progression 270°, rendu PIL antialiasé (le Canvas tkinter
     pixelise), anneau et texte parfaitement concentriques."""
 
-    LARGEUR_TRAIT = 8
-    RAYON = 30
+    LARGEUR_TRAIT = 9
+    RAYON = 38
     SUR_ECHANTILLONNAGE = 4
     ANGLE_DEBUT = 130            # ouverture symétrique vers le bas
     AMPLITUDE = 280
@@ -689,10 +762,10 @@ class Jauge:
         self.id_anneau = canvas.create_image(cx, cy + self.decalage,
                                              image="")
         self.id_texte = canvas.create_text(
-            cx, cy, text="—", font=("Segoe UI Semibold", 13), fill=TEXT)
+            cx, cy, text="—", font=("Segoe UI Semibold", 15), fill=TEXT)
         self.id_titre = canvas.create_text(
-            cx, cy + self.RAYON + 14, text=titre,
-            font=("Segoe UI", 10), fill=MUTED)
+            cx, cy + self.RAYON + 16, text=titre,
+            font=("Segoe UI", 11), fill=MUTED)
 
     def _rendre(self, valeur, couleur):
         """Anneau en dégradé avec lueur douce, rendu PIL 4x antialiasé."""
@@ -748,14 +821,13 @@ class Jauge:
 class MeteoAnimee:
     """Pictogrammes météo cinématiques (PIL) : sprites doux précalculés,
     dégradés radiaux, lueurs et ombres portées, le tout atténué par un
-    vignetage radial et une opacité d'environ 55 % pour se fondre dans
-    le widget. 60 frames (2 s à 30 i/s) par condition, générées en
-    tâche de fond."""
+    vignetage radial et une opacité globale pour se fondre dans le widget.
+    72 frames par condition, générées en tâche de fond."""
 
-    TAILLE = 72
+    TAILLE = 80
     SS = 6
-    IMAGES = 60
-    OPACITE = 0.82
+    IMAGES = 72
+    OPACITE = 0.92
 
     OR = (240, 178, 58)
     OR_CLAIR = (250, 214, 130)
@@ -767,6 +839,12 @@ class MeteoAnimee:
     def __init__(self):
         self._condition = None
         self._images = ()
+        try:
+            r, g, b = ImageColor.getrgb(BG)[:3]
+            luminance = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255
+            self.clair = luminance > 0.65
+        except (ValueError, TypeError):
+            self.clair = False
 
     def images(self, cond):
         if cond != self._condition:
@@ -844,8 +922,12 @@ class MeteoAnimee:
                                  (8, 28, 52, 40), (16, 13, 35, 33)):
             md.ellipse([x0 * u, (y0 + dy) * u, x1 * u, (y1 + dy) * u],
                        fill=255)
-        haut = (255, 255, 255) if not sombre else (168, 178, 205)
-        bas = (203, 212, 234) if not sombre else (114, 126, 158)
+        if self.clair:
+            haut = (157, 181, 211) if not sombre else (112, 137, 174)
+            bas = (105, 139, 181) if not sombre else (100, 120, 155)
+        else:
+            haut = (255, 255, 255) if not sombre else (168, 178, 205)
+            bas = (203, 212, 234) if not sombre else (114, 126, 158)
         grad = Image.new("RGB", (1, s))
         for y in range(s):
             f = y / s
@@ -958,14 +1040,20 @@ class MeteoAnimee:
         u = s / 64.0
         principal = self._nuage_couche(s, u)
         lointain = self._petit_nuage(s, u)
+        halo = self._radial(s, 32 * u, 34 * u, 30 * u,
+                            (120, 180, 255), 38, 0, gamma=1.4)
         frames = []
         for i in range(self.IMAGES):
             t = i / self.IMAGES
             img = self._vide(s)
+            img.alpha_composite(halo)
             x = int(-26 * u + 118 * u * t)
             if x < s:
                 img.alpha_composite(lointain, (max(0, x), int(4 * u)))
-            img.alpha_composite(principal)
+            # Léger flottement du nuage principal, visible sans surcharge.
+            dx = int(2.5 * u * math.cos(2 * math.pi * t))
+            dy = int(2.0 * u * math.sin(2 * math.pi * t))
+            img.alpha_composite(principal, (dx, dy))
             frames.append(img)
         return self._finir(frames)
 
@@ -973,6 +1061,8 @@ class MeteoAnimee:
         s = self.TAILLE * self.SS
         u = s / 64.0
         nuage = self._nuage_couche(s, u, dy=-3)
+        halo = self._radial(s, 32 * u, 34 * u, 30 * u,
+                            (88, 140, 245), 32, 0, gamma=1.4)
         goutte = self._goutte_sprite(int(8 * u), int(1.7 * u))
         niveaux = tuple(self._attenuer(goutte, f) for f in
                         (1.0, 0.75, 0.5, 0.25, 0.0))
@@ -980,6 +1070,7 @@ class MeteoAnimee:
         for i in range(self.IMAGES):
             t = i / self.IMAGES
             img = self._vide(s)
+            img.alpha_composite(halo)
             img.alpha_composite(nuage)
             for k in range(6):
                 phase = (t + k / 6) % 1
@@ -998,12 +1089,15 @@ class MeteoAnimee:
         s = self.TAILLE * self.SS
         u = s / 64.0
         nuage = self._nuage_couche(s, u, dy=-3)
+        halo = self._radial(s, 32 * u, 34 * u, 30 * u,
+                            (150, 178, 224), 32, 0, gamma=1.4)
         flocons = tuple(self._flocon_sprite(int((1.5 + 0.45 * v) * u))
                         for v in range(3))
         frames = []
         for i in range(self.IMAGES):
             t = i / self.IMAGES
             img = self._vide(s)
+            img.alpha_composite(halo)
             img.alpha_composite(nuage)
             for k in range(7):
                 phase = (t + k / 7) % 1
@@ -1025,6 +1119,8 @@ class MeteoAnimee:
         s = self.TAILLE * self.SS
         u = s / 64.0
         nuage = self._nuage_couche(s, u, sombre=True, dy=-3)
+        halo = self._radial(s, 32 * u, 34 * u, 30 * u,
+                            (124, 139, 255), 34, 0, gamma=1.4)
         goutte = self._attenuer(self._goutte_sprite(int(7 * u),
                                                     int(1.5 * u)), 0.7)
         eclair = self._eclair_couche(s, u)
@@ -1032,6 +1128,7 @@ class MeteoAnimee:
         for i in range(self.IMAGES):
             t = i / self.IMAGES
             img = self._vide(s)
+            img.alpha_composite(halo)
             img.alpha_composite(nuage)
             for k in range(4):
                 phase = (t + k / 4) % 1
@@ -1083,6 +1180,7 @@ class PictosVifs:
     générées en tâche de fond puis lues en boucle sobre."""
 
     TAILLE = 40
+    TAILLE_HD = 80       # source 2× pour les pictogrammes animés des cartes
     SS = 6
     IMAGES = 48
 
@@ -1097,7 +1195,7 @@ class PictosVifs:
                 raise ValueError("picto inconnu : %s" % nom)
             brut = [methode(i / self.IMAGES) for i in range(self.IMAGES)]
             self._cache[nom] = tuple(
-                b.resize((self.TAILLE, self.TAILLE), Image.LANCZOS)
+                b.resize((self.TAILLE_HD, self.TAILLE_HD), Image.LANCZOS)
                 for b in brut)
         return self._cache[nom]
 
@@ -2171,6 +2269,8 @@ class Panneau:
         self.redemarrer = False
         self.fermeture = False   # fermeture differee au tick (hors dispatch clic)
         self.racine = racine
+        self._photos_glass = []   # references anti-GC des surfaces Glass HD
+        self._cache_glass = {}
         try:
             cfg = json.loads(FICHIER_CONFIG.read_text(encoding="utf-8"))
         except (OSError, ValueError):
@@ -2178,6 +2278,7 @@ class Panneau:
         if not isinstance(cfg, dict):
             cfg = {}
         self.theme = cfg.get("theme", "nuit")   # mode nuit par défaut
+        self.mode_ecran = cfg.get("mode_ecran", "standard")
         self.cartes_visibles = self._normaliser_cartes(cfg.get("cartes"))
         self.etudes = self._normaliser_etudes(cfg.get("etudes"))
         self.id_sous_fiches = None
@@ -2201,30 +2302,31 @@ class Panneau:
         self.canvas.pack()
 
         self._fond_degrade()
+        self._entete_glass()
 
         # Horloge + date
         self.id_heure = self.canvas.create_text(
-            34, 58, anchor="w", text="--:--",
-            font=("Segoe UI Semibold", 42), fill=TEXT)
+            34, 66, anchor="w", text="--:--",
+            font=("Segoe UI Semibold", 40), fill=TEXT)
         self.id_date = self.canvas.create_text(
-            36, 100, anchor="w", text="",
-            font=("Segoe UI", 13), fill=MUTED)
+            36, 116, anchor="w", text="",
+            font=("Segoe UI", 12), fill=MUTED)
 
         # Météo (icône animée + température)
         self.icone_meteo = None
         self.frames_meteo = ()
         self.frame_courant = 0
         self.id_meteo_img = self.canvas.create_image(
-            LARGEUR - 118, 54, image="")
+            LARGEUR - 120, 60, anchor="center", image="")
         self.id_meteo_txt = self.canvas.create_text(
-            LARGEUR - 36, 54, anchor="e", text="",
-            font=("Segoe UI Semibold", 22), fill=TEXT)
+            LARGEUR - 36, 60, anchor="e", text="",
+            font=("Segoe UI Semibold", 20), fill=TEXT)
         self.cond_chargee = None
 
         # Jauges
-        self.jauge_cpu = Jauge(self.canvas, 190, 166, "CPU")
-        self.jauge_ram = Jauge(self.canvas, 380, 166, "RAM")
-        self.jauge_gpu = Jauge(self.canvas, 570, 166, "GPU")
+        self.jauge_cpu = Jauge(self.canvas, 150, 198, "CPU")
+        self.jauge_ram = Jauge(self.canvas, 380, 198, "RAM")
+        self.jauge_gpu = Jauge(self.canvas, 610, 198, "GPU")
 
         # Bandeau : deux rangées de tuiles. Chaque carte a sa bascule ;
         # les services sans carte (NFC, Téléphone) conservent la leur.
@@ -2234,7 +2336,7 @@ class Panneau:
             rangee, colonne = divmod(i, 6)
             # Six tuiles de 96 px avec 6 px d'espace : groupe centré.
             x = (LARGEUR - (6 * 96 + 5 * 6)) // 2 + colonne * 102
-            y = 226 + rangee * 60
+            y = 274 + rangee * 60
             ids = {"cle": cle, "service": service, "carte": carte, "x": x}
             ids["fond"] = arrondi(self.canvas, x, y, x + 96, y + 52, 14,
                                   fill=BG, outline=LINE)
@@ -2262,30 +2364,48 @@ class Panneau:
             elif carte:
                 self._cible(cibles, lambda c=carte: self._basculer_carte(c))
 
-        # Accès unique aux Paramètres (remplace la rangée d'outils
-        # rapides : tout le reste vit dans la fenêtre Paramètres).
-        # Aligné sur la ligne d'en-tête, à gauche du picto météo.
-        id_pill = arrondi(self.canvas, LARGEUR - 286, 40, LARGEUR - 168,
-                          68, 14, fill=BG, outline=LINE)
+        # Commandes alignées sur une seconde ligne, sans empiéter sur la
+        # météo ni sur la carte RAM.
+        id_pill = arrondi(self.canvas, LARGEUR - 226, 96, LARGEUR - 108,
+                          124, 14, fill=BG, outline=LINE)
         id_pill_txt = self.canvas.create_text(
-            LARGEUR - 227, 54, text="⚙  Paramètres",
-            font=("Segoe UI Semibold", 10), fill=TEXT)
+            LARGEUR - 167, 109, text="⚙  Paramètres",
+            font=("Segoe UI Semibold", 9), fill=TEXT)
         self._cible((id_pill, id_pill_txt), self._ouvrir_parametres)
 
-        # Bascule jour / nuit (mode nuit par défaut).
         self.id_theme_fond = arrondi(
-            self.canvas, LARGEUR - 332, 40, LARGEUR - 300, 68, 14,
-            fill=BG, outline=LINE)
+            self.canvas, 402, 96, 434, 124, 14, fill=BG, outline=LINE)
         self.id_theme_txt = self.canvas.create_text(
-            LARGEUR - 316, 53, text="☾" if self.theme == "nuit" else "☀",
-            font=("Segoe UI Symbol", 17), fill=TEXT)
+            418, 109, text="☾" if self.theme == "nuit" else "☀",
+            font=("Segoe UI Symbol", 15), fill=TEXT)
         self._cible((self.id_theme_fond, self.id_theme_txt),
                     self._basculer_theme)
 
-        # RAM totale du processus des services (affichage global).
+        vertical = self.mode_ecran == "ecran_vertical"
+        self.id_mode_fond = arrondi(
+            self.canvas, 442, 96, 526, 124, 14, fill=BG, outline=LINE)
+        self.id_mode_txt = self.canvas.create_text(
+            484, 109, text="↕  Bureau" if vertical else "↕  Vertical",
+            font=("Segoe UI Semibold", 9), fill=TEXT)
+        self._cible((self.id_mode_fond, self.id_mode_txt),
+                    self._basculer_mode_ecran)
+
+        # RAM globale centrée sur l'axe du panneau ; les deux lignes sont
+        # centrées dans la bulle pour garder un alignement net à toutes les
+        # largeurs.
+        ram_largeur = 200
+        ram_x = (LARGEUR - ram_largeur) // 2
+        ram_photo = self._glass_carte(ram_largeur, 54, rayon=18, marge=4)
+        self.id_ram_carte = self.canvas.create_image(
+            ram_x - 4, 28, anchor="nw", image=ram_photo)
+        self.id_ram_label = self.canvas.create_text(
+            ram_x + ram_largeur // 2, 45, anchor="center", text="RAM APP",
+            font=("Segoe UI Semibold", 8), fill=MUTED)
         self.id_ram_services = self.canvas.create_text(
-            220, 54, anchor="w", text="", font=("Segoe UI", 10), fill=MUTED)
-        self._cible((self.id_ram_services,), self._ouvrir_gestionnaire_taches)
+            ram_x + ram_largeur // 2, 67, anchor="center", text="",
+            font=("Segoe UI Semibold", 16), fill=ACCENT)
+        self._cible((self.id_ram_carte, self.id_ram_label,
+                     self.id_ram_services), self._ouvrir_gestionnaire_taches)
 
         self.pictos_animee = PictosVifs()
         self.pictos_ids = {}        # nom -> item canvas (tuile animée)
@@ -2394,7 +2514,7 @@ class Panneau:
         w, h = self._w_fond, self._h_fond
         # Gradient de base animé : les couleurs oscillent très légèrement
         # avec le temps pour un effet "respiration" subtil.
-        oscillation = 0.5 + 0.5 * math.sin(t * 0.15)  # 0..1, période ~42s
+        oscillation = 0.5 + 0.5 * math.sin(t * 0.32)  # respiration plus perceptible
         c1 = ImageColor.getrgb(FOND_HAUT)
         c2 = ImageColor.getrgb(FOND_MIL)
         c3 = ImageColor.getrgb(FOND_BAS)
@@ -2402,7 +2522,7 @@ class Panneau:
         def varie(c, amt):
             return tuple(max(0, min(255, c[k] + int(amt * oscillation)))
                          for k in range(3))
-        c1v, c2v, c3v = varie(c1, 8), varie(c2, -6), varie(c3, 4)
+        c1v, c2v, c3v = varie(c1, 14), varie(c2, -10), varie(c3, 8)
         petit = Image.new("RGB", (48, 48))
         px = petit.load()
         for yy in range(48):
@@ -2426,21 +2546,21 @@ class Panneau:
         # 4 nuages multicolores : dérive lente, rotation et pulsation
         # propres à chacun — effet nuage volumétrique discret.
         blobs = [
-            (0, 60 + 45 * math.sin(t * 0.10), 40 + 35 * math.cos(t * 0.08),
-             95, t * 3.0),
-            (1, w - 70 + 50 * math.cos(t * 0.08), 60 + 40 * math.sin(t * 0.09),
-             85, -t * 2.5),
-            (2, 90 + 40 * math.cos(t * 0.06), h - 80 + 40 * math.sin(t * 0.07),
-             80, t * 2.0),
-            (3, w - 90 + 45 * math.sin(t * 0.09), h - 70 + 35 * math.cos(t * 0.06),
-             85, -t * 3.0),
+            (0, 60 + 75 * math.sin(t * 0.22), 40 + 60 * math.cos(t * 0.18),
+             125, t * 5.0),
+            (1, w - 70 + 80 * math.cos(t * 0.19), 60 + 65 * math.sin(t * 0.21),
+             115, -t * 4.5),
+            (2, 90 + 65 * math.cos(t * 0.16), h - 80 + 70 * math.sin(t * 0.20),
+             110, t * 4.0),
+            (3, w - 90 + 75 * math.sin(t * 0.23), h - 70 + 60 * math.cos(t * 0.17),
+             115, -t * 5.5),
         ]
         for indice, cx, cy, alpha, rot in blobs:
             sprite = self._sprites_halos[indice]
             if rot:
                 sprite = sprite.rotate(rot, resample=Image.BICUBIC)
             pose(sprite, cx / 4, cy / 4,
-                 int(alpha * (0.75 + 0.25 * math.sin(t * 0.2 + indice))))
+                 int(alpha * (0.78 + 0.22 * math.sin(t * 0.45 + indice))))
         grand = img.resize((w, h), Image.BICUBIC)
         fond = Image.new("RGBA", (w, h), (1, 2, 3, 255))  # couleur-clé opaque
         fond.paste(grand, (0, 0), self._masque_arrondi)
@@ -2449,58 +2569,127 @@ class Panneau:
 
     def _animer_halos(self):
         self._composer_halos(time.time())
-        self.racine.after(200, self._animer_halos)
+        self.racine.after(150, self._animer_halos)
+
+    def _glass_carte(self, largeur, hauteur, rayon=24, survol=False,
+                     marge=14):
+        """Surface Glass HD : ombre floue, dégradé, liseré et reflet.
+
+        Le rendu est réalisé en 2× puis conservé avec sa taille logique.
+        Les images sont mises en cache : pas de recalcul à chaque frame.
+        """
+        largeur, hauteur = max(1, int(largeur)), max(1, int(hauteur))
+        rayon, marge = max(1, int(rayon)), max(0, int(marge))
+        cle = (largeur, hauteur, rayon, survol, marge,
+               PANEL, LINE, ACCENT, self.theme)
+        if cle in self._cache_glass:
+            return self._cache_glass[cle]
+
+        echelle = 2
+        w, h = largeur + 2 * marge, hauteur + 2 * marge
+        taille = (w * echelle, h * echelle)
+        img = Image.new("RGBA", taille, (0, 0, 0, 0))
+        x0, y0 = marge * echelle, marge * echelle
+        x1 = (marge + largeur) * echelle - 1
+        y1 = (marge + hauteur) * echelle - 1
+
+        # Ombre douce, séparée du corps pour ne pas granulariser la carte.
+        ombre = Image.new("RGBA", taille, (0, 0, 0, 0))
+        od = ImageDraw.Draw(ombre)
+        od.rounded_rectangle(
+            (x0, y0 + 5 * echelle, x1, y1 + 5 * echelle),
+            radius=rayon * echelle,
+            fill=(0, 0, 0, 105 if self.theme == "nuit" else 45))
+        ombre = ombre.filter(ImageFilter.GaussianBlur(8 * echelle))
+        img.alpha_composite(ombre)
+
+        # Dégradé vertical très léger, avec une teinte d'accent en haut.
+        base = ImageColor.getrgb(PANEL)[:3]
+        accent = ImageColor.getrgb(ACCENT)[:3]
+        haut = tuple(min(255, int(base[k] * .94 + accent[k] * .06 + 5))
+                     for k in range(3))
+        bas = tuple(max(0, int(base[k] * .88)) for k in range(3))
+        grad = Image.new("RGBA", (1, h * echelle))
+        for y in range(h * echelle):
+            t = y / max(1, h * echelle - 1)
+            couleur = tuple(int(haut[k] * (1 - t) + bas[k] * t)
+                            for k in range(3))
+            grad.putpixel((0, y), couleur + (248 if not survol else 252,))
+        grad = grad.resize(taille, Image.BICUBIC)
+        masque = Image.new("L", taille, 0)
+        ImageDraw.Draw(masque).rounded_rectangle(
+            (x0, y0, x1, y1), radius=rayon * echelle, fill=255)
+        corps = Image.new("RGBA", taille, (0, 0, 0, 0))
+        corps.paste(grad, (0, 0), masque)
+
+        # Reflet supérieur diffus, masqué par la forme arrondie.
+        reflet = Image.new("RGBA", taille, (0, 0, 0, 0))
+        rd = ImageDraw.Draw(reflet)
+        rd.ellipse((x0 - largeur * echelle // 5,
+                    y0 - hauteur * echelle // 2,
+                    x1 + largeur * echelle // 5,
+                    y0 + hauteur * echelle // 2),
+                   fill=(255, 255, 255, 24))
+        reflet = reflet.filter(ImageFilter.GaussianBlur(12 * echelle))
+        reflet.putalpha(ImageChops.multiply(reflet.getchannel("A"), masque))
+        corps.alpha_composite(reflet)
+
+        # Liseré et petit accent supérieur : signature Glass sans surcharge.
+        bd = ImageDraw.Draw(corps)
+        bd.rounded_rectangle(
+            (x0, y0, x1, y1), radius=rayon * echelle,
+            outline=accent + (190 if survol else 145,),
+            width=echelle)
+        if largeur > 100:
+            bd.line((x0 + rayon * echelle, y0 + 1,
+                     x0 + int(largeur * .30) * echelle, y0 + 1),
+                    fill=accent + (125,), width=echelle)
+        img.alpha_composite(corps)
+        photo = _photo_image(img, taille_logique=(w, h))
+        self._cache_glass[cle] = photo
+        self._photos_glass.append(photo)
+        return photo
+
+    def _entete_glass(self):
+        """Bandeau d'en-tête en verre, sans modifier les contrôles existants."""
+        photo = self._glass_carte(LARGEUR - 48, 122, rayon=26, marge=8)
+        self.id_entete_glass = self.canvas.create_image(
+            16, 12, anchor="nw", image=photo)
+        self.canvas.create_text(
+            34, 30, anchor="w", text="ZISKBIT  /  DESKTOP",
+            font=("Segoe UI Semibold", 9), fill=ACCENT)
 
     def _carte(self, x1, y1, x2, y2, rayon=24, action=None):
-        """Carte avec ombre directionnelle texturée.
-
-        Source de lumière en haut à gauche → ombre décalée vers le bas
-        et la droite, avec plusieurs couches progressives. Le stipple
-        "gray50" ajoute du bruit/granulation dans l'ombre (opacité 55%).
-        Si `action` est fourni : la carte est cliquable avec une
-        micro-interaction au survol.
-        """
-        c = self.canvas
-        # Ombre directionnelle : couches décalées vers le bas-droite.
-        # Le stipple "gray50" crée un effet granuleux (bruit) dans l'ombre.
-        couches = [
-            (12, 12, OMBRE1),   # ombre la plus proche, la plus sombre
-            (9, 9, OMBRE2),
-            (6, 6, OMBRE2),
-            (3, 3, OMBRE2),
-        ]
-        ombre_ids = []
-        for dx, dy, coul in couches:
-            oid = arrondi(c, x1 + dx, y1 + dy, x2 + dx, y2 + dy, rayon,
-                          fill=coul, outline="", stipple="gray50")
-            ombre_ids.append(oid)
-        # Corps de la carte
-        carte_id = arrondi(c, x1, y1, x2, y2, rayon,
-                           fill=PANEL, outline=LINE)
-        # Micro-interaction au survol si la carte est cliquable
+        """Carte Glass HD cliquable, avec survol sans recalcul de frame."""
+        marge = 14
+        photo = self._glass_carte(x2 - x1, y2 - y1, rayon, marge=marge)
+        carte_id = self.canvas.create_image(
+            x1 - marge, y1 - marge, anchor="nw", image=photo)
         if action:
+            photo_survol = self._glass_carte(
+                x2 - x1, y2 - y1, rayon, survol=True, marge=marge)
+
             def _survol(_e):
-                for oid in ombre_ids:
-                    c.itemconfig(oid, fill=OMBRE2)
-                c.configure(cursor="hand2")
+                self.canvas.itemconfigure(carte_id, image=photo_survol)
+                self.canvas.configure(cursor="hand2")
+
             def _quitter(_e):
-                for oid, (_dx, _dy, coul) in zip(ombre_ids, couches):
-                    c.itemconfig(oid, fill=coul)
-                c.configure(cursor="")
-            c.tag_bind(carte_id, "<Enter>", _survol)
-            c.tag_bind(carte_id, "<Leave>", _quitter)
-            c.tag_bind(carte_id, "<Button-1>", lambda e: action())
+                self.canvas.itemconfigure(carte_id, image=photo)
+                self.canvas.configure(cursor="")
+
+            self.canvas.tag_bind(carte_id, "<Enter>", _survol)
+            self.canvas.tag_bind(carte_id, "<Leave>", _quitter)
+            self.canvas.tag_bind(carte_id, "<Button-1>", lambda e: action())
         return carte_id
 
     XL, XR = 28, 392           # colonnes gauche / droite (comme le skin)
     FOND_TUILE = (232, 236, 253, 255)      # fond des tuiles PIL (#e8ecfd)
     ENCRE = (88, 104, 245, 255)            # encre des pictos PIL (ACCENT)
-    Y1 = 364                   # haut de la grille (sous les deux rangées du bandeau)
+    Y1 = 410                   # haut de la grille (jauges et bandeau agrandis)
 
     # Cartes dont la visibilité dépend aussi d'un service.
     # Les autres cartes sont pilotées uniquement par leur préférence Visible.
     CARTE_SERVICE = {
-        "camera": "camera",
         "c411": "c411",
         "midi": "midi",
         "stockage": "stockage",
@@ -2570,7 +2759,7 @@ class Panneau:
                           fill=couleur, outline="")
         id_texte = self.canvas.create_text(
             x + largeur / 2, y + 14, text=texte,
-            font=("Segoe UI Semibold", 10), fill="#ffffff")
+            font=("Segoe UI Semibold", 10), fill=_texte_sur_couleur(couleur))
         self._cible((id_fond, id_texte), action)
         return id_fond, id_texte
 
@@ -2645,7 +2834,7 @@ class Panneau:
 
             def appliquer():
                 self.pictos_frames[nom] = tuple(
-                    _photo_image(img) for img in images)
+                    _photo_image(img, taille_logique=(40, 40)) for img in images)
 
             self.racine.after(0, appliquer)
 
@@ -2792,27 +2981,52 @@ class Panneau:
             journaliser("Reconstruction des cartes impossible : %s" % exc)
             journaliser(traceback.format_exc())
 
+    def _hauteur_grille_maximale(self):
+        """Hauteur logique nécessaire si toutes les cartes sont visibles."""
+        totaux = []
+        for noms in (self.COLONNE_GAUCHE, self.COLONNE_DROITE):
+            total = self.Y1 + self.MARGE_BAS
+            for index, nom in enumerate(noms):
+                if index:
+                    total += self.CARTE_ECART.get(nom, 20)
+                total += self.CARTE_HAUTEUR[nom]
+            totaux.append(total)
+        return max(totaux)
+
     def _calculer_echelle(self, racine, cfg):
-        """Choisit un agrandissement lisible sans déborder du moniteur."""
+        """Adapte l'échelle au moniteur standard ou au second écran vertical."""
+        vertical = self.mode_ecran == "ecran_vertical"
         try:
             demande = float(cfg.get("echelle", ECHELLE_DEFAUT))
         except (TypeError, ValueError):
             demande = ECHELLE_DEFAUT
-        demande = max(0.65, min(1.25, demande))
+        plafond = 2.0 if vertical else 1.25
+        demande = max(0.65, min(plafond, demande))
         try:
             x = int(cfg.get("x", 3519))
             y = int(cfg.get("y", 60))
         except (TypeError, ValueError):
             x, y = 3519, 60
-        zone = _zone_ecran(x, y, racine)
+        zone = _zone_verticale() if vertical else _zone_ecran(x, y, racine)
         if zone:
             gauche, haut, droite, bas = zone
             disponible_largeur = max(320, droite - gauche - 24)
             disponible_hauteur = max(380, bas - haut - 16)
-            demande = min(
-                demande, disponible_largeur / LARGEUR,
-                disponible_hauteur / HAUTEUR)
+            if vertical:
+                # En vertical, on remplit la largeur/hauteur utile plutôt que
+                # de conserver l'échelle du moniteur principal.
+                demande = min(plafond, disponible_largeur / LARGEUR,
+                              disponible_hauteur / self._hauteur_grille_maximale())
+            else:
+                demande = min(demande, disponible_largeur / LARGEUR,
+                              disponible_hauteur / HAUTEUR)
         return max(0.65, demande)
+
+    def _zone_courante(self):
+        """Zone utile du mode actif, sans confondre les deux moniteurs."""
+        if self.mode_ecran == "ecran_vertical":
+            return _zone_verticale() or _zone_ecran(self.x, self.y, self.racine)
+        return _zone_ecran(self.x, self.y, self.racine)
 
     def _appliquer_hauteur(self, hauteur):
         """Adapte le canvas, le fond et la fenêtre à la hauteur des cartes."""
@@ -2824,7 +3038,7 @@ class Panneau:
             self.canvas.configure(height=hauteur)
             self._fond_degrade()
         if hasattr(self, "x"):
-            zone = _zone_ecran(self.x, self.y, self.racine)
+            zone = self._zone_courante()
             if zone:
                 gauche, haut, droite, bas = zone
                 self.x = max(gauche, min(self.x, droite - self.largeur))
@@ -2963,9 +3177,46 @@ class Panneau:
                     y + self._hauteur_carte("camera"))
         self._icone_animee(self.XL + 17, y + 18, "camera")
         self._titre_carte(self.XL, y, "Caméra IP",
-                          "Flux local sécurisé, lecture VLC")
-        self._pilule_centree(self.XL, y + 75, 118, "Voir la caméra  ›",
-                             ACCENT, lambda: self._lancer_module("camera"))
+                          "Direct · réglages serveur · clips")
+        self._pilule(self.XL + 17, y + 75, 92, "Direct  ›",
+                     ACCENT, lambda: self._lancer_module("camera"))
+        self._pilule(self.XL + 117, y + 75, 112, "Paramètres  ›",
+                     ACCENT, self._ouvrir_parametres_camera)
+        self._pilule(self.XL + 237, y + 75, 86, "Clips  ›",
+                     ACCENT, self._ouvrir_dossier_clips)
+
+    def _ouvrir_parametres_camera(self):
+        """Ouvre le volet Paramètres sur la config du SERVEUR.
+
+        Le service caméra tourne sur le serveur (pilote unique) : les
+        réglages de la carte visent donc sa config réseau, et les
+        boutons Démarrer/Arrêter du volet agissent sur le service
+        serveur via le fichier d'arrêt partagé.
+        """
+        journaliser("Carte caméra : ouverture des paramètres serveur")
+        env = dict(os.environ)
+        env["ZISKBIT_CONFIG_DIR"] = r"\\HICHEM\C\SERVICES"
+        try:
+            subprocess.Popen(
+                [sys.executable, str(Path(__file__).with_name("configuration_gui.py"))],
+                env=env, close_fds=True, creationflags=DETACHE)
+        except OSError as exc:
+            journaliser("Échec ouverture paramètres caméra : %s" % exc)
+
+    def _ouvrir_dossier_clips(self):
+        """Ouvre le dossier des clips caméra (configuré dans la config)."""
+        dossier = ""
+        try:
+            config = json.loads(
+                (Path(os.environ.get("LOCALAPPDATA", "")) / "Ziskbit"
+                 / "camera-surveillance.json").read_text(encoding="utf-8-sig"))
+            dossier = str(config.get("dossier") or "")
+        except Exception:
+            pass
+        if not dossier:
+            dossier = r"\\HICHEM\p\Captures\CAMIP"
+        journaliser("Carte caméra : ouverture des clips %s" % dossier)
+        self._ouvrir_chemin(dossier)
 
     def _carte_lanceur(self):
         y = self.Y1 + 152
@@ -3870,14 +4121,19 @@ class Panneau:
             position = json.loads(FICHIER_CONFIG.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             pass
-        self.x = int(position.get("x", 3519))
-        self.y = int(position.get("y", 60))
-        # Garde le panneau dans la zone utile du moniteur courant, barre des
+        zone_vertical = (_zone_verticale()
+                         if self.mode_ecran == "ecran_vertical" else None)
+        if zone_vertical:
+            self.x, self.y = zone_vertical[0], zone_vertical[1]
+        else:
+            self.x = int(position.get("x", 3519))
+            self.y = int(position.get("y", 60))
+        # Garde le panneau dans la zone utile du moniteur actif, barre des
         # tâches comprise. Les dimensions sont converties depuis le repère
         # logique vers les pixels affichés.
         hauteur = max(1, int(round(
             self._hauteur_courante * self.echelle)))
-        zone = _zone_ecran(self.x, self.y, self.racine)
+        zone = self._zone_courante()
         if zone:
             gauche, haut, droite, bas = zone
             self.x = max(gauche, min(self.x, droite - self.largeur))
@@ -3925,6 +4181,36 @@ class Panneau:
         # du clic. Détruire l'interpreter (ou meme appeler after) a cet
         # instant corrompt le tas Tk et tue le processus (crash natif).
         # Le flag est traite par _tick_seconde, hors dispatch.
+        self.redemarrer = True
+        self.fermeture = True
+
+    def _basculer_mode_ecran(self):
+        """Bascule Bureau / écran vertical et reconnecte la position standard."""
+        nouveau = ("standard" if self.mode_ecran == "ecran_vertical"
+                   else "ecran_vertical")
+        try:
+            cfg = json.loads(FICHIER_CONFIG.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            cfg = {}
+        if nouveau == "ecran_vertical":
+            cfg["position_standard"] = {"x": self.x, "y": self.y}
+            zone = _zone_verticale()
+            if zone:
+                cfg["x"], cfg["y"] = zone[0], zone[1]
+        else:
+            position = cfg.get("position_standard", {})
+            if not isinstance(position, dict):
+                position = {}
+            try:
+                cfg["x"] = int(position.get("x", 3519))
+                cfg["y"] = int(position.get("y", 60))
+            except (TypeError, ValueError):
+                cfg["x"], cfg["y"] = 3519, 60
+        cfg["mode_ecran"] = nouveau
+        try:
+            FICHIER_CONFIG.write_text(json.dumps(cfg), encoding="utf-8")
+        except OSError:
+            pass
         self.redemarrer = True
         self.fermeture = True
 
@@ -4063,7 +4349,7 @@ class Panneau:
             with ETAT.verrou:
                 ETAT.ram_app = ram_app
                 ETAT.ram_app_t = time.time()
-        texte_ram = (("RAM app : %d Mo" % ram_app)
+        texte_ram = (("%d Mo" % ram_app)
                      if ram_app else "Services : arrêtés")
         self.canvas.itemconfigure(self.id_ram_services, text=texte_ram)
         if meteo_txt is None:
@@ -4142,7 +4428,8 @@ class Panneau:
                     return
                 if images:
                     self.frames_meteo = tuple(
-                        _photo_image(img) for img in images)
+                        _photo_image(img, taille_logique=(METEO_TAILLE, METEO_TAILLE))
+                        for img in images)
                     self._tick_meteo(generation)
                 else:
                     for i in range(8):
