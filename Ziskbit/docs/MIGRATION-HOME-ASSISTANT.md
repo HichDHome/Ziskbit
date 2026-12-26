@@ -158,3 +158,14 @@ Uniquement après accord explicite de l’utilisateur :
 ## Prochaine étape de développement
 
 Commencer par la **Phase 0** : audit approfondi des schémas et chemins de configuration, puis ajouter un outil d’inventaire/export en lecture seule et ses tests. Ne pas encore remplacer le moteur Tuya, modifier les mappings MIDI ou supprimer des interfaces.
+
+
+## Phase 0 — premier lot livré
+
+- `Ziskbit/apps/inventaire_eclairage.py` recense les emplacements explicitement identifiés dans le code : fichiers Tuya du profil utilisateur, préférences et deck MIDI dans `%LOCALAPPDATA%\\Ziskbit`, ainsi que les JSON runtime connus dans `Ziskbit/apps`.
+- L’outil ne charge aucun module métier, ne se connecte à aucun appareil et ne modifie aucun fichier source. Il copie les fichiers présents octet pour octet dans un dossier horodaté, puis vérifie les empreintes SHA-256 de la copie et de l’original.
+- `manifest.json` contient uniquement les métadonnées de fichier, le statut de lecture JSON et les noms des clés de premier niveau ; il ne recopie aucune valeur de configuration. Les copies brutes peuvent contenir des secrets : elles restent locales et ne doivent jamais être partagées ni commitées.
+- Exécution sur le PC Ziskbit : `python Ziskbit/apps/inventaire_eclairage.py`. Par défaut, la sortie est sous `%LOCALAPPDATA%\\Ziskbit\\migration-home-assistant`.
+- Tests : `python -m unittest tests.test_inventaire_eclairage`.
+
+Cette première livraison constitue un inventaire des chemins documentés, pas encore la preuve que chaque fichier est utilisé sur chaque installation. Les fichiers absents sont signalés et les chemins devront être confirmés sur FloppyNexus à l’exécution.
