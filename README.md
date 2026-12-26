@@ -277,7 +277,7 @@ Ziskbit se pilote aussi depuis un **panneau de bureau** (`apps/ziskbit-panel.py`
 | Configuration | `configuration_gui.py` | Réglages transverses : météo du panneau (code postal → commune), adresse MAC du réveil serveur (Wake-on-LAN), **bulles de notification activables/désactivables par service** (lanceur, gestion réseau, téléphone, photos, MIDI, C411, NFC — avec bulle de test), **surveillance caméra IP** (activation, flux, dossiers, sensibilité, conservation, démarrage auto) |
 | Surveillance caméra | `camera-surveillance.py` (service caché) | Enregistre des clips quand la caméra du portail voit une **personne**, un **animal** (dossier séparé `animaux`) ou un **véhicule arrêté** — une voiture qui passe ne déclenche rien ; tout est détaillé dans [Vidéosurveillance](#vidéosurveillance--la-caméra-du-portail) |
 | MIDI | `midi_gui.py` | Contrôleurs MIDI en lanceurs physiques — réplique photo-réaliste, actions, banques, couleurs : tout est détaillé dans [Le volet MIDI](#le-volet-midi--contrôleurs-en-lanceurs-physiques) |
-| Home Assistant | `home_assistant_gui.py` | États, scènes et scripts HA ; configuration locale et essais en parallèle décrits dans [les tests manuels](Ziskbit/docs/TESTS-MANUELS-HOME-ASSISTANT.md) |
+| Home Assistant | `home_assistant_gui.py` | Thème sombre, configuration locale masquée, états, scènes et scripts HA ; essais Phase 4 limités à la **pièce Bureau**, détaillés dans [les tests manuels](Ziskbit/docs/TESTS-MANUELS-HOME-ASSISTANT.md) |
 
 ### Le panneau de bureau (`apps/ziskbit-panel.py`)
 

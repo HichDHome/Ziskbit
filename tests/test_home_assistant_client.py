@@ -12,6 +12,8 @@ from Ziskbit.apps.home_assistant_client import (
     HomeAssistantClient,
     HomeAssistantUnavailable,
     client_depuis_config,
+    config_formulaire,
+    enregistrer_config,
 )
 
 
@@ -179,6 +181,58 @@ class HomeAssistantClientTests(unittest.TestCase):
             }), encoding="utf-8")
             with self.assertRaises(ValueError):
                 client_depuis_config(chemin)
+
+
+    def test_formulaire_et_enregistrement_preservent_les_reglages(self):
+        with tempfile.TemporaryDirectory() as temporaire:
+            chemin = Path(temporaire) / "home-assistant.json"
+            chemin.write_text(json.dumps({
+                "url": "http://ha.local:8123",
+                "token": "ANCIEN_JETON",
+                "timeout": 10,
+                "midi": {"mode": "legacy", "lampes": {"Salon": ["light.salon"]}},
+            }), encoding="utf-8")
+            publics = config_formulaire(chemin)
+            self.assertEqual(publics, {"url": "http://ha.local:8123", "timeout": "10"})
+            self.assertNotIn("token", publics)
+            self.assertNotIn("ANCIEN_JETON", str(publics))
+
+            enregistrer_config("http://ha.local:8123/", "", 4, chemin)
+            config = json.loads(chemin.read_text(encoding="utf-8"))
+            self.assertEqual(config["url"], "http://ha.local:8123")
+            self.assertEqual(config["token"], "ANCIEN_JETON")
+            self.assertEqual(config["timeout"], 4.0)
+            self.assertEqual(config["midi"]["mode"], "legacy")
+            self.assertEqual(config["midi"]["lampes"], {"Salon": ["light.salon"]})
+            sauvegardes = list(Path(temporaire).glob("home-assistant.json.bak-*"))
+            self.assertEqual(len(sauvegardes), 1)
+            self.assertEqual(
+                json.loads(sauvegardes[0].read_text(encoding="utf-8"))["token"],
+                "ANCIEN_JETON",
+            )
+
+    def test_reparation_avec_sauvegarde_et_erreurs_sans_jeton(self):
+        with tempfile.TemporaryDirectory() as temporaire:
+            chemin = Path(temporaire) / "home-assistant.json"
+            chemin.write_text("{configuration cassée", encoding="utf-8")
+            self.assertEqual(config_formulaire(chemin), {"url": "", "timeout": "10"})
+            enregistrer_config("http://ha.local:8123", "NOUVEAU_JETON", 3, chemin)
+            config = json.loads(chemin.read_text(encoding="utf-8"))
+            self.assertEqual(config["token"], "NOUVEAU_JETON")
+            sauvegardes = list(Path(temporaire).glob("home-assistant.json.bak-*"))
+            self.assertEqual(len(sauvegardes), 1)
+            self.assertEqual(sauvegardes[0].read_text(encoding="utf-8"), "{configuration cassée")
+            enregistrer_config("http://ha.local:8123", "", 4, chemin)
+            self.assertEqual(len(list(Path(temporaire).glob("home-assistant.json.bak-*"))), 2)
+            avant = chemin.read_bytes()
+            with self.assertRaises(ValueError) as contexte:
+                enregistrer_config("URL invalide", "NOUVEAU_JETON", 3, chemin)
+            self.assertNotIn("NOUVEAU_JETON", str(contexte.exception))
+            self.assertEqual(chemin.read_bytes(), avant)
+            nouveau = Path(temporaire) / "nouveau.json"
+            with self.assertRaises(ValueError):
+                enregistrer_config("http://ha.local:8123", "", 3, nouveau)
+            self.assertFalse(nouveau.exists())
 
 
 if __name__ == "__main__":

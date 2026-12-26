@@ -13,6 +13,7 @@ import argparse
 import json
 import os
 import re
+import shutil
 import sys
 import time
 import urllib.error
@@ -225,6 +226,91 @@ def _identifiant(valeur, label):
 def chemin_config_par_defaut():
     local = Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData" / "Local")))
     return local / "Ziskbit" / "home-assistant.json"
+
+
+def _config_pour_ecriture(chemin):
+    """Lit une configuration sans jamais exposer son contenu dans une erreur."""
+    try:
+        brut = chemin.read_text(encoding="utf-8-sig")
+    except FileNotFoundError:
+        return {}, False
+    except (UnicodeError, json.JSONDecodeError):
+        # Une configuration cassée peut être réparée depuis le formulaire ; la
+        # copie brute sera conservée avant toute écriture.
+        return {}, True
+    except OSError:
+        raise ValueError("Configuration Home Assistant inaccessible.") from None
+    try:
+        config = json.loads(brut)
+    except json.JSONDecodeError:
+        return {}, True
+    if not isinstance(config, dict):
+        return {}, True
+    return config, False
+
+
+def config_formulaire(chemin=None):
+    """Retourne uniquement les champs publics nécessaires au formulaire."""
+    chemin = Path(chemin) if chemin is not None else chemin_config_par_defaut()
+    config, _reparee = _config_pour_ecriture(chemin)
+    return {
+        "url": str(config.get("url") or ""),
+        "timeout": str(config.get("timeout", 10)),
+    }
+
+
+def _sauvegarder_config(chemin):
+    horodatage = time.strftime("%Y%m%d-%H%M%S")
+    base = chemin.with_name(chemin.name + ".bak-" + horodatage)
+    destination = base
+    compteur = 1
+    while destination.exists():
+        destination = chemin.with_name(base.name + "-" + str(compteur))
+        compteur += 1
+    try:
+        shutil.copy2(chemin, destination)
+    except OSError:
+        raise ValueError("Sauvegarde Home Assistant impossible.") from None
+    return destination
+
+
+def enregistrer_config(url, token=None, timeout=10, chemin=None):
+    """Enregistre la connexion après sauvegarde, sans effacer les réglages MIDI.
+
+    Un jeton vide conserve celui déjà présent. Une configuration JSON cassée
+    peut être réparée, mais son contenu est d'abord copié dans un fichier .bak.
+    """
+    chemin = Path(chemin) if chemin is not None else chemin_config_par_defaut()
+    config, _reparee = _config_pour_ecriture(chemin)
+    jeton = str(token or "").strip()
+    if not jeton:
+        jeton = str(config.get("token") or "").strip()
+    try:
+        client = HomeAssistantClient(str(url or "").strip(), jeton, timeout)
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError("Configuration Home Assistant invalide.") from None
+    if chemin.exists():
+        _sauvegarder_config(chemin)
+    config.update({
+        "url": client.base_url,
+        "token": client.token,
+        "timeout": client.timeout,
+    })
+    temporaire = chemin.with_name(chemin.name + ".tmp")
+    try:
+        chemin.parent.mkdir(parents=True, exist_ok=True)
+        temporaire.write_text(
+            json.dumps(config, ensure_ascii=False, indent=2) + "\r\n",
+            encoding="utf-8",
+        )
+        os.replace(temporaire, chemin)
+    except OSError:
+        try:
+            temporaire.unlink()
+        except OSError:
+            pass
+        raise ValueError("Écriture de la configuration Home Assistant impossible.") from None
+    return chemin
 
 
 def client_depuis_config(chemin=None):

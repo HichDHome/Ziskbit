@@ -124,12 +124,13 @@ Ne pas importer une fonction en prétendant qu’elle est équivalente si Home A
 **Acceptation :** jeux de mappings historiques inchangés passent les tests ; aucune réinitialisation de MIDI Learn ; les scènes HA fonctionnent indépendamment.
 
 ### Phase 4 — Essais en parallèle
-- Comparer les appareils et les fonctions dans l’ancienne interface et HA.
-- Tester chaque lampe, interrupteur, préréglage, fader, pad et contrôleur.
-- Ne pas faire de double écriture non maîtrisée.
-- Documenter les écarts et fonctions non prises en charge.
+- Pour cette passe, limiter strictement les essais à la **pièce Bureau** : une lampe Bureau et ses mappings associés.
+- Ne tester une scène ou un script que s’il est strictement réservé au Bureau ; sinon le marquer non applicable.
+- Ne pas tester les autres pièces, lampes, interrupteurs, préréglages ou mappings pendant cette passe.
+- Ne pas faire de double écriture non maîtrisée et documenter les écarts.
+- L’extension à d’autres pièces sera demandée séparément après validation.
 
-**Acceptation :** checklist de tests validée par l’utilisateur sur son installation réelle.
+**Acceptation :** checklist Bureau validée par l’utilisateur sur son installation réelle.
 
 ### Phase 5 — Basculement facultatif
 Uniquement après accord explicite de l’utilisateur :
@@ -157,7 +158,7 @@ Uniquement après accord explicite de l’utilisateur :
 
 ## Prochaine étape de développement
 
-Les **Phases 0, 1, 2 et 3** sont livrées, ainsi que le **panneau Home Assistant de la Phase 4**. La suite est la checklist d’essais en parallèle sur l’installation réelle, avec ta validation. Ne pas remplacer le moteur Tuya, modifier les mappings MIDI existants ou supprimer des interfaces avant validation.
+Les **Phases 0, 1, 2 et 3** sont livrées, ainsi que le **panneau Home Assistant de la Phase 4**. La suite est la checklist d’essais en parallèle limitée à la **pièce Bureau**, avec ta validation. Ne pas remplacer le moteur Tuya, modifier les mappings MIDI existants, tester une autre pièce ou supprimer des interfaces avant validation.
 
 
 ## Phase 0 — premier lot livré
@@ -202,9 +203,10 @@ Cette première livraison constitue un inventaire des chemins documentés, pas e
 
 ## Phase 4 — panneau Home Assistant et essais manuels
 
-- `Ziskbit/apps/home_assistant_gui.py` fournit le volet `Ziskbit · Home Assistant` avec les onglets **États**, **Scènes** et **Scripts**. Les lectures et commandes réseau sont exécutées hors du thread Tk et les erreurs restent courtes, sans exposition du jeton.
+- `Ziskbit/apps/home_assistant_gui.py` fournit le volet `Ziskbit · Home Assistant` dans un thème sombre responsive, avec les onglets **Connexion**, **États**, **Scènes** et **Scripts**. Les cartes arrondies et boutons pilules reprennent le style du panneau de bureau et de NFC.
+- L’onglet **Connexion** permet de saisir l’URL et le jeton localement, avec saisie masquée. **Enregistrer et tester** crée une sauvegarde `.bak` horodatée, conserve les réglages MIDI et réinitialise le client avant le test. Le jeton existant n’est jamais recopié dans le formulaire ou les logs.
 - La carte **Home Assistant** du panneau de bureau ouvre ce volet via `apps/launch.py`. Le picto animé `home_assistant` est dédié afin de ne pas réutiliser ni écraser le picto Éclairage.
-- Le volet permet de tester la connexion, de filtrer les états, d’activer une scène et d’exécuter un script avec des variables JSON. Il ne modifie pas le moteur Tuya, le volet Éclairage ou les mappings MIDI.
-- Les tests automatiques du panneau sont simulés. Les essais sur le vrai serveur HA, les lampes et les contrôleurs MIDI restent à faire manuellement.
-- La checklist de la Phase 4 est dans [`TESTS-MANUELS-HOME-ASSISTANT.md`](TESTS-MANUELS-HOME-ASSISTANT.md). Commencer en `legacy`, sans `mirror`, avec une lampe non critique et sans modifier les mappings ou le MIDI Learn.
-- La Phase 5 et toute suppression du volet Éclairage restent soumises à ta validation explicite.
+- Le volet permet de filtrer les états, d’activer une scène et d’exécuter un script avec des variables JSON. Il ne modifie pas le moteur Tuya, le volet Éclairage ou les mappings MIDI.
+- Les tests automatiques du panneau sont simulés. Les essais sur le vrai serveur HA restent limités à la **pièce Bureau** pour cette passe ; aucune autre pièce n’est testée.
+- La checklist Bureau est dans [`TESTS-MANUELS-HOME-ASSISTANT.md`](TESTS-MANUELS-HOME-ASSISTANT.md). Commencer en `legacy`, sans `mirror`, sans modifier les mappings ou le MIDI Learn.
+- La Phase 5, l’extension à d’autres pièces et toute suppression du volet Éclairage restent soumises à ta validation explicite.
