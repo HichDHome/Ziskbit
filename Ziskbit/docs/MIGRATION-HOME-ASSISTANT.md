@@ -157,7 +157,7 @@ Uniquement après accord explicite de l’utilisateur :
 
 ## Prochaine étape de développement
 
-Les **Phases 0, 1 et 2** sont livrées. La prochaine étape est la **Phase 3** : pont MIDI rétrocompatible. Ne pas remplacer le moteur Tuya, modifier les mappings MIDI ou supprimer des interfaces avant validation.
+Les **Phases 0, 1, 2 et 3** sont livrées. La prochaine étape est la **Phase 4** : essais en parallèle sur l’installation réelle, uniquement après validation. Ne pas remplacer le moteur Tuya, modifier les mappings MIDI existants ou supprimer des interfaces avant validation.
 
 
 ## Phase 0 — premier lot livré
@@ -188,3 +188,14 @@ Cette première livraison constitue un inventaire des chemins documentés, pas e
 - Les messages d’erreur ne contiennent ni jeton ni réponse brute. Les tests utilisent un transport simulé et ne contactent pas de serveur réel.
 - Exécution de contrôle : `python Ziskbit/apps/home_assistant_client.py --action check` ; listes avec `--action scenes` ou `--action scripts`.
 - Tests : `python -m unittest discover -s tests -p 'test_home_assistant_client.py'`. Aucun test sur un vrai Home Assistant n’est prétendu : seule la simulation est validée ici.
+
+## Phase 3 — pont MIDI rétrocompatible livré
+
+- `Ziskbit/apps/midi_ha_bridge.py` ajoute les types `home_assistant_scene`, `home_assistant_script` et `home_assistant_service` sans renommer ni convertir les anciens types.
+- Les modes sont `legacy`, `home_assistant` et `mirror`. Le mode par défaut en l’absence de configuration est `legacy`.
+- Les anciennes actions `lampe` ne sont traduites en HA que pour des commandes discrètes `onoff`/`luminosite`, avec sélection explicite, correspondances HA complètes et toggle limité à une entité. Les faders continus, sélections globales/partielles et autres paramètres restent en legacy.
+- En mode `home_assistant`, un repli legacy n’a lieu qu’avant l’envoi HA. Après l’envoi, aucune seconde commande legacy n’est faite pour éviter une double exécution ambiguë.
+- Le mode `mirror` exige `"mirror": true` en booléen sur l’action `lampe` ; sinon legacy seul. Il ne s’active jamais pour les faders continus et doit être validé séparément.
+- L’éditeur MIDI propose les trois nouvelles actions, le sélecteur de mode et la case mirror avancée. Les champs `cible` et `args` existants sont réutilisés : JSON pour les options, variables ou données de service.
+- La configuration `midi.mode` et `midi.lampes` est dans `%LOCALAPPDATA%\\Ziskbit\\home-assistant.json`, jamais dans Git. Les mappings et le MIDI Learn existant ne sont pas réinitialisés.
+- Tests : `python -m unittest discover -s tests -p 'test_*.py'`, dont les tests du pont et l’intégration du dispatcher avec configuration temporaire. Aucun test matériel MIDI ou serveur HA réel n’est prétendu.

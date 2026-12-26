@@ -1161,6 +1161,8 @@ def action_continue(entry) -> bool:
     if not entry_valide(entry):
         return False
     type_action = str(entry.get("type") or "").strip().lower()
+    if type_action.startswith("home_assistant_"):
+        return False  # Les nouvelles actions HA sont discrètes, jamais en continu.
     cible = str(entry.get("cible") or "").strip().lower()
     args = entry.get("args") or ""
     if isinstance(args, list):
@@ -1219,7 +1221,20 @@ def executer_action(entry, identifiant_appareil: str, control_id: str, dernier_b
     cle_action = "%s/%s" % (identifiant_appareil, control_id)
 
     try:
-        if type_action == "audio" and cible:
+        if type_action.startswith("home_assistant_"):
+            from midi_ha_bridge import executer_action_ha
+            if not executer_action_ha(
+                    entry, valeur=valeur, continu=continu, cle_action=cle_action,
+                    journaliser=journaliser):
+                return False
+        elif type_action == "lampe":
+            from midi_ha_bridge import executer_lampe_route
+            if not executer_lampe_route(
+                    entry, valeur=valeur, continu=continu, cle_action=cle_action,
+                    executer_legacy=lambda: piloter_lampe(entry, valeur),
+                    journaliser=journaliser):
+                return False
+        elif type_action == "audio" and cible:
             if lancer_audio(cible, cle_action=cle_action) is None:
                 return None       # anti-rebond : aucune pastille ni notification
         elif type_action == "launch_exe" and cible:
@@ -1237,8 +1252,6 @@ def executer_action(entry, identifiant_appareil: str, control_id: str, dernier_b
                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         elif type_action == "voicemeeter":
             piloter_voicemeeter(entry, valeur)
-        elif type_action == "lampe":
-            piloter_lampe(entry, valeur)
         elif type_action == "obs":
             piloter_obs(entry, valeur)
         else:

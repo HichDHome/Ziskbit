@@ -25,6 +25,7 @@ from tkinter import ttk
 
 import erreurs
 import interface
+import midi_ha_bridge
 import ui_commun
 from ui_commun import RoundedPanel, PillButton, _iconer, melange
 
@@ -60,6 +61,9 @@ TYPES_ACTIONS = [
     ("voicemeeter", "Régler le son (Voicemeter)"),
     ("obs", "Piloter OBS"),
     ("lampe", "Régler les lumières"),
+    ("home_assistant_scene", "Déclencher une scène Home Assistant"),
+    ("home_assistant_script", "Exécuter un script Home Assistant"),
+    ("home_assistant_service", "Appeler un service Home Assistant"),
 ]
 
 # Actions proposées à l'utilisateur : une ligne = une action complète
@@ -80,6 +84,9 @@ ACTIONS_VOLET = [
     ("Lumière — Température du blanc", "lampe", "temperature"),
     ("Lumière — Couleur", "lampe", "couleur"),
     ("Lumière — Saturation", "lampe", "saturation"),
+    ("Home Assistant — Scène", "home_assistant_scene", None),
+    ("Home Assistant — Script", "home_assistant_script", None),
+    ("Home Assistant — Service", "home_assistant_service", None),
     ("Ouvrir un programme", "launch_exe", None),
     ("Ouvrir une disquette Ziskbit (.cfg)", "disquette", None),
     ("Ouvrir un site web", "url", None),
@@ -1564,6 +1571,21 @@ class VoletMidi:
         ttk.Checkbutton(options, text="Action active (mappée)",
                         variable=self.var_mappe).grid(row=3, column=1, sticky="w", pady=(2, 0))
 
+        tk.Label(options, text="Mode MIDI / HA", bg=PANEL, fg=MUTED,
+                 font=("Segoe UI", 9)).grid(row=6, column=0, sticky="w", pady=2)
+        self.mode_ha_var = tk.StringVar(value=midi_ha_bridge.mode_courant())
+        self.combo_mode_ha = ttk.Combobox(
+            options, textvariable=self.mode_ha_var, state="readonly", width=12,
+            values=list(midi_ha_bridge.MODES))
+        self.combo_mode_ha.grid(row=6, column=1, sticky="we", padx=8, pady=2)
+        self.combo_mode_ha.bind("<<ComboboxSelected>>", self._changer_mode_ha)
+
+        self.var_mirror = tk.BooleanVar(value=False)
+        self.check_mirror = ttk.Checkbutton(
+            options, text="Mirror legacy + HA (avancé)",
+            variable=self.var_mirror)
+        self.check_mirror.grid(row=7, column=1, sticky="w", pady=(2, 0))
+
         tk.Label(options, text="Pastille", bg=PANEL, fg=MUTED,
                  font=("Segoe UI", 9)).grid(row=5, column=0, sticky="w", pady=2)
         ligne_pastille = tk.Frame(options, bg=PANEL)
@@ -2163,6 +2185,7 @@ class VoletMidi:
         if not entry.get("badge"):
             self._pose_placeholder(self.champ_badge, "(vide = même nom que le contrôle)")
         self.var_mappe.set(bool(entry.get("mapped", False)))
+        self.var_mirror.set(entry.get("mirror") is True)
         picto = str(entry.get("picto") or "")
         self.picto_var.set(next((lib for lib, e in CHOIX_PASTILLE if e == picto),
                                 CHOIX_PASTILLE[0][0]))
@@ -2252,6 +2275,9 @@ class VoletMidi:
             "url": ("Adresse", False, False, False, ""),
             "hotkey": ("Touches", False, False, False, ""),
             "commande": ("Commande", False, False, False, ""),
+            "home_assistant_scene": ("Entité scène", False, False, False, ""),
+            "home_assistant_script": ("Entité script", False, False, False, ""),
+            "home_assistant_service": ("Service domaine.service", False, False, False, ""),
         }
         precision_par_obs = {
             "scene": ("Scène", True, True, False, ""),
@@ -2290,6 +2316,7 @@ class VoletMidi:
         montrer(self.champ_lampes.master, est_lampe)
         if est_lampe:
             self._maj_resume_lampes()
+        montrer(self.check_mirror, est_lampe)
 
         # --- rangée « Détail » (options / comportement) --------------------
         detail = {
@@ -2297,6 +2324,9 @@ class VoletMidi:
             "commande": "Arguments",
             "voicemeeter": "Comportement",
             "lampe": "Comportement",
+            "home_assistant_scene": "Options JSON",
+            "home_assistant_script": "Variables JSON",
+            "home_assistant_service": "Données JSON",
         }.get(type_action)
         for widget in (self.label_detail, self.champ_args.master, self.bouton_suggestions):
             montrer(widget, bool(detail))
@@ -2312,12 +2342,18 @@ class VoletMidi:
             "hotkey": "ex : ctrl shift f1",
             "commande": "ex : notepad.exe C:\\notes.txt",
             "voicemeeter": "Clique « Choisir des faders… »",
+            "home_assistant_scene": "ex : scene.repos",
+            "home_assistant_script": "ex : script.fermer",
+            "home_assistant_service": "ex : light.turn_on",
         }
         placeholders_args = {
             "launch_exe": "vide = aucune option (le plus courant)",
             "commande": "vide = aucune option",
             "voicemeeter": "vide = volume au fader/knob · toggle = on/off à chaque appui · ou valeur fixe (ex : 1)",
             "lampe": "vide = réglage au knob/fader · toggle = on/off à chaque appui · ou valeur fixe (ex : 40)",
+            "home_assistant_scene": "vide = aucune option · JSON ex : {\"transition\": 2}",
+            "home_assistant_script": "variables JSON ex : {\"delai\": 2}",
+            "home_assistant_service": "données JSON ex : {\"entity_id\": \"light.salon\"}",
         }
         self._ph_cible = placeholders_cible.get(type_action, "")
         self._ph_args = placeholders_args.get(type_action, "")
@@ -2350,6 +2386,9 @@ class VoletMidi:
             "lampe": "Lampes : « Choisir… » permet de cibler une ou plusieurs lampes ; « Toutes » rétablit le comportement global. "
                      "Sans choix, tous les appareils du volet Éclairage sont commandés (compatibilité avec les anciens mappings). "
                      "Comportement : VIDE = réglage au knob/fader · « toggle » = on/off à chaque appui · ou une valeur fixe (ex : 40 = scène tamisée).",
+            "home_assistant_scene": "Cible : entity_id de la scène HA. Options JSON facultatives, ex : {\"transition\": 2}. Les actions HA sont discrètes.",
+            "home_assistant_script": "Cible : entity_id du script HA. Les arguments sont des variables JSON, ex : {\"delai\": 2}.",
+            "home_assistant_service": "Cible : service HA au format domaine.service. Les données JSON sont envoyées au service.",
             "none": "Contrôle libre : il ne déclenche rien mais reste visible et assignable plus tard.",
         }
         cle_aide = (f"obs_{cible_fixe}" if type_action == "obs" else type_action)
@@ -2612,6 +2651,12 @@ class VoletMidi:
                         "mute": "Mute", "volume": "Volume", "replay": "Replay"}
                 base = noms.get(cible.strip().lower(), "OBS")
                 return f"{base} {args}".strip() if args else base
+            if type_action == "home_assistant_scene":
+                return ("Scène HA " + cible).strip()
+            if type_action == "home_assistant_script":
+                return ("Script HA " + cible).strip()
+            if type_action == "home_assistant_service":
+                return ("Service HA " + cible).strip()
             if type_action == "lampe":
                 noms = {"onoff": "Lumière on/off", "luminosite": "Luminosité",
                         "temperature": "Température", "couleur": "Couleur",
@@ -2654,6 +2699,8 @@ class VoletMidi:
         }
         if type_action == "lampe":
             entry["lampes"] = list(self.lampes_selectionnees)
+            if self.var_mirror.get():
+                entry["mirror"] = True
         return entry
 
     def _obs_cfg_formulaire(self) -> dict:
@@ -2667,6 +2714,17 @@ class VoletMidi:
             )
         return {"hote": hote.strip() or "127.0.0.1", "port": port,
                 "mot_de_passe": self.champ_obs_mdp.get()}
+
+    def _changer_mode_ha(self, _event=None):
+        try:
+            mode = self.mode_ha_var.get()
+            midi_ha_bridge.definir_mode(mode)
+        except Exception as exc:
+            erreurs.afficher(self.root, "MIDI", exc, "le changement de mode Home Assistant")
+            self.statut.config(text="Mode Home Assistant non enregistré.", fg=DANGER)
+            return
+        self.statut.config(
+            text=f"Mode MIDI / HA : {mode} — appliqué sans modifier les mappings.", fg=TEAL)
 
     def _tester_obs(self):
         try:

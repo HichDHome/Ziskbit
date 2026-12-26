@@ -354,3 +354,39 @@ Le client `Ziskbit/apps/home_assistant_client.py` est indépendant des moteurs T
 4. Liste les IDs des scènes ou scripts avec `--action scenes` ou `--action scripts`.
 
 Le client fournit aussi `etats()`, `etat(entity_id)`, `services()`, `capacites(entity_id)`, `declencher_scene()` et `executer_script()`. Les erreurs 401/403 sont distinguées des indisponibilités réseau ; après trois échecs réseau, un circuit temporaire s’ouvre et `reconnect()` permet de le réinitialiser.
+
+## 18. Pont MIDI / Home Assistant (Phase 3)
+
+Le pont `Ziskbit/apps/midi_ha_bridge.py` ne réécrit pas le deck MIDI historique. Les anciennes actions restent disponibles et les nouvelles actions HA ont leurs propres types.
+
+La configuration locale `%LOCALAPPDATA%\Ziskbit\home-assistant.json` peut contenir :
+
+```json
+{
+  "url": "http://homeassistant.local:8123",
+  "token": "VOTRE_JETON_LONGUE_DUREE",
+  "timeout": 10,
+  "midi": {
+    "mode": "legacy",
+    "lampes": {
+      "Nom technique de la lampe": ["light.salon"]
+    }
+  }
+}
+```
+
+**Ne commit et ne partage jamais ce fichier.** Le mode peut être changé dans le volet MIDI → Paramètres → Plus d'options → Mode MIDI / HA.
+
+- `legacy` : fonctionnement historique ; les nouvelles actions HA sont ignorées.
+- `home_assistant` : les nouvelles actions HA sont actives. Une ancienne action `lampe` n'est traduite que si elle est discrète (pas un fader continu), si son paramètre est `onoff` ou `luminosite`, si toutes les lampes sélectionnées ont une correspondance HA explicite et si le toggle ne vise qu'une seule entité. Les sélections globales/partielles et les autres paramètres restent en legacy.
+- `mirror` : legacy + HA uniquement pour une action `lampe` portant explicitement `"mirror": true` en booléen. Sans cet accord, le mapping reste en legacy. Le mirror intentionnel double la commande et doit être validé séparément ; il n'est jamais activé pour un fader continu.
+
+Si HA est indisponible avant l'envoi d'une commande traduite, l'action historique replie en legacy. Après un envoi HA, aucun second envoi legacy n'est fait pour éviter une double commande ambiguë.
+
+Nouvelles actions dans l'éditeur MIDI :
+
+- **Scène HA** : `cible = scene.entity_id`, options JSON facultatives dans `args`, ex. `{"transition": 2}`.
+- **Script HA** : `cible = script.entity_id`, variables JSON dans `args`, ex. `{"delai": 2}`.
+- **Service HA** : `cible = domaine.service`, données JSON du service dans `args`, ex. `{"entity_id": "light.salon", "brightness_pct": 40}`.
+
+Les nouvelles actions HA sont discrètes : elles ne déclenchent pas une commande à chaque message CC. Les tests sont simulés ; aucun test matériel MIDI ou serveur HA réel n'est prétendu.
