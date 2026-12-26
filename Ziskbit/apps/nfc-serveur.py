@@ -26,6 +26,7 @@
 from __future__ import annotations
 
 import hmac
+import importlib.util
 import json
 import os
 import re
@@ -404,10 +405,11 @@ def assurer_jaquette(nom: str, action: dict) -> Path | None:
     if nom in _JAQUETTES_RATEES or not isinstance(action, dict):
         return None
     try:
-        if str(DOSSIER) not in sys.path:
-            sys.path.insert(0, str(DOSSIER))
-        import nfc_biblio
-        chemin = nfc_biblio.jaquette_action(nom, action)
+        spec = importlib.util.spec_from_file_location(
+            "nfc_biblio", DOSSIER / "nfc-biblio.py")
+        biblio = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(biblio)
+        chemin = biblio.jaquette_action(nom, action)
     except Exception as exc:
         log(f"Jaquette '{nom}' impossible : {exc}")
         chemin = None

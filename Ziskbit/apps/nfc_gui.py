@@ -57,6 +57,7 @@ VERT = "#3fbf8f"
 CHAMP = "#2a3145"
 OMBRE = "#12141d"
 DELAI_BARRE_JAQUETTE_MS = 4000
+DELAI_MAX_GENERATION_JAQUETTE_S = 180
 
 
 def titre_affichage(nom: str, action: dict | None = None) -> str:
@@ -251,7 +252,7 @@ class ChoixJaquettes(tk.Toplevel):
         self._annule = False
         self.title("Ziskbit · Choix de la jaquette")
         self.configure(bg=BG)
-        _iconer(self, "ziskbit-nfc.ico", "Ziskbit.Nfc")
+        _iconer(self, "ziskbit-nfc.ico", "Ziskbit.ChoixJaquette")
         largeur = min(1100, max(520, parent.winfo_screenwidth() - 180))
         hauteur = min(850, max(560, parent.winfo_screenheight() - 120))
         self.geometry(f"{largeur}x{hauteur}")
@@ -905,6 +906,8 @@ appuyez sur Ctrl+P.</p>
         menu = tk.Menu(self.root, tearoff=0, bg=PANEL, fg=TEXT,
                        activebackground=ACCENT, activeforeground="#10121c",
                        relief="flat", bd=0)
+        menu.add_command(label="Générer automatiquement",
+                         command=lambda: self.jaquette_automatique(nom, action))
         menu.add_command(label="Générer 6 maquettes…",
                          command=lambda: self.jaquette_generer(nom, action))
         menu.add_command(label="Choisir une image…",
@@ -918,6 +921,60 @@ appuyez sur Ctrl+P.</p>
         finally:
             menu.grab_release()
 
+    def jaquette_automatique(self, nom: str, action: dict):
+        """Conserve l'ancienne génération automatique, sans bloquer Tk."""
+        if getattr(self, "_generation_jaquette_active", False):
+            self._statut("La génération de maquettes est déjà en cours…")
+            return
+        self._arret_barre_chargement()
+        self._generation_jaquette_active = True
+        self._statut(f"Jaquette de « {nom} » : recherche en cours…")
+        self.root.update_idletasks()
+        resultat: dict = {}
+        echeance = time.monotonic() + DELAI_MAX_GENERATION_JAQUETTE_S
+
+        def travail():
+            try:
+                biblio = charger_biblio()
+                resultat["chemin"] = biblio.jaquette_action(nom, action)
+            except Exception as exc:
+                resultat["erreur"] = exc
+
+        def surveiller():
+            if "chemin" in resultat:
+                self._generation_jaquette_active = False
+                self._apres_jaquette(nom, resultat["chemin"])
+            elif "erreur" in resultat:
+                self._generation_jaquette_active = False
+                journaliser_volet(f"Generation '{nom}' : {resultat['erreur']}")
+                self._statut(erreurs.complet(resultat["erreur"],
+                                             f"Jaquette de « {nom} »"), erreur=True)
+            elif time.monotonic() >= echeance:
+                self._generation_jaquette_active = False
+                self._statut("La génération a expiré : l'ancienne image est conservée.",
+                             erreur=True)
+            else:
+                self.root.after(200, surveiller)
+
+        threading.Thread(target=travail, daemon=True, name=f"jaquette-{nom}").start()
+        self.root.after(200, surveiller)
+
+    def _apres_jaquette(self, nom: str, chemin):
+        if chemin is not None:
+            dossier = chemin.parent
+            for nom_fichier in ("jaquette.png", "jaquette.jpg"):
+                ancien = dossier / nom_fichier
+                if ancien != chemin:
+                    try:
+                        ancien.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+            self._statut(f"Jaquette de « {nom} » mise à jour (affichée aussi sur le téléphone).")
+        else:
+            self._statut(f"Pas de jaquette trouvée pour « {nom} » : essaie « Choisir une image… ».",
+                         erreur=True)
+        self.rafraichir()
+
     def jaquette_generer(self, nom: str, action: dict):
         """Propose six maquettes, puis n'enregistre que le choix validé."""
         if getattr(self, "_generation_jaquette_active", False):
@@ -930,6 +987,7 @@ appuyez sur Ctrl+P.</p>
         self._statut(f"Génération de 6 maquettes pour « {nom} »…")
         self.root.update_idletasks()
         resultat: dict = {}
+        echeance = time.monotonic() + DELAI_MAX_GENERATION_JAQUETTE_S
 
         def travail():
             try:
@@ -965,6 +1023,11 @@ appuyez sur Ctrl+P.</p>
                 journaliser_volet(f"Generation '{nom}' : {resultat['erreur']}")
                 self._statut(erreurs.complet(resultat["erreur"],
                                              f"Jaquette de « {nom} »"), erreur=True)
+            elif time.monotonic() >= echeance:
+                self._arret_barre_chargement()
+                self._generation_jaquette_active = False
+                self._statut("La génération a expiré : l'ancienne image est conservée.",
+                             erreur=True)
             else:
                 self.root.after(200, surveiller)
 

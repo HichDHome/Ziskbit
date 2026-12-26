@@ -819,10 +819,11 @@ _PHOTO_AUTO = object()
 
 def _photo_fond(nom_action: str, categorie: str | None = None,
                 variante: int | None = None, chemin=_PHOTO_AUTO):
-    """Ouvre le fond Pixabay choisi, ou renvoie None en repli."""
+    """Ouvre un fond déjà en cache, sans réseau sur le chemin NFC synchrone."""
     try:
         if chemin is _PHOTO_AUTO:
-            chemin = nfc_pixabay.chemin_fond(nom_action, categorie, variante)
+            chemin = nfc_pixabay.chemin_fond(
+                nom_action, categorie, variante, resau=False)
     except Exception as exc:
         log(f"recherche de fond Pixabay impossible : {exc}")
         return None

@@ -91,8 +91,12 @@ def _reponse_api(parametres: dict) -> dict:
     return donnees
 
 
-def _recherche() -> list[dict]:
-    """Renvoie une banque de résultats, en cache ou via l'API."""
+def _recherche(resau: bool = True) -> list[dict]:
+    """Renvoie les résultats en cache, ou via l'API si ``resau`` est vrai.
+
+    Les requêtes réseau sont volontairement faites hors de ``_VERROU`` :
+    un appel lent ne doit pas bloquer tous les autres services NFC.
+    """
     cache = _dossier_cache() / "recherche-abstract-colorful-v1.json"
     with _VERROU:
         try:
@@ -101,46 +105,49 @@ def _recherche() -> list[dict]:
                 if age <= _DUREE_RECHERCHE:
                     donnees = json.loads(cache.read_text(encoding="utf-8"))
                     if (isinstance(donnees, dict)
-                            and isinstance(donnees.get("hits"), list)):
+                            and isinstance(donnees.get("hits"), list)
+                            and donnees["hits"]):
                         return donnees["hits"]
         except (OSError, ValueError, json.JSONDecodeError):
             pass
-        if not _cle():
-            return []
-        try:
-            parametres = {
-                "q": _RECHERCHE,
-                "image_type": "photo",
-                "orientation": "vertical",
-                "category": "backgrounds",
-                "per_page": 12,
-                "safesearch": "true",
-            }
+    if not resau or not _cle():
+        return []
+    try:
+        parametres = {
+            "q": _RECHERCHE,
+            "image_type": "photo",
+            "orientation": "vertical",
+            "category": "backgrounds",
+            "per_page": 12,
+            "safesearch": "true",
+        }
+        donnees = _reponse_api(parametres)
+        if not donnees.get("hits"):
+            # Certains fonds verticaux sont rares : on élargit une fois
+            # la recherche, puis on recadre l'image en 600x900.
+            parametres.pop("orientation")
+            parametres["q"] = "abstract background"
             donnees = _reponse_api(parametres)
-            if not donnees.get("hits"):
-                # Certains fonds verticaux sont rares : on élargit une fois
-                # la recherche, puis on recadre l'image en 600x900.
-                parametres.pop("orientation")
-                parametres["q"] = "abstract background"
-                donnees = _reponse_api(parametres)
-            hits = []
-            for hit in donnees.get("hits") or []:
-                if not isinstance(hit, dict):
-                    continue
-                image = hit.get("largeImageURL") or hit.get("webformatURL")
-                if not image:
-                    continue
-                hits.append({
-                    "id": str(hit.get("id") or ""),
-                    "image": image,
-                    "page": hit.get("pageURL") or "",
-                    "auteur": hit.get("user") or "",
-                })
-            _ecrire_json(cache, {"hits": hits})
-            return hits
-        except Exception as exc:
-            _journal(f"recherche impossible : {exc}")
-            return []
+        hits = []
+        for hit in donnees.get("hits") or []:
+            if not isinstance(hit, dict):
+                continue
+            image = hit.get("largeImageURL") or hit.get("webformatURL")
+            if not image:
+                continue
+            hits.append({
+                "id": str(hit.get("id") or ""),
+                "image": image,
+                "page": hit.get("pageURL") or "",
+                "auteur": hit.get("user") or "",
+            })
+        if hits:
+            with _VERROU:
+                _ecrire_json(cache, {"hits": hits})
+        return hits
+    except Exception as exc:
+        _journal(f"recherche impossible : {exc}")
+        return []
 
 
 def _image_valide(donnees: bytes) -> bool:
@@ -155,7 +162,7 @@ def _image_valide(donnees: bytes) -> bool:
         return False
 
 
-def _telecharger(hit: dict) -> Path | None:
+def _telecharger(hit: dict, resau: bool = True) -> Path | None:
     identifiant = str(hit.get("id") or "")
     if not identifiant.isdigit():
         return None
@@ -173,24 +180,27 @@ def _telecharger(hit: dict) -> Path | None:
                     return destination
         except OSError:
             pass
-        try:
-            demande = urllib.request.Request(
-                url, headers={"User-Agent": "Ziskbit-NFC/1.0"})
-            with urllib.request.urlopen(demande, timeout=20) as reponse:
-                donnees = reponse.read(_MAX_IMAGE + 1)
-            if len(donnees) > _MAX_IMAGE or not _image_valide(donnees):
-                raise ValueError("image Pixabay invalide ou trop volumineuse")
+    if not resau:
+        return None
+    try:
+        demande = urllib.request.Request(
+            url, headers={"User-Agent": "Ziskbit-NFC/1.0"})
+        with urllib.request.urlopen(demande, timeout=20) as reponse:
+            donnees = reponse.read(_MAX_IMAGE + 1)
+        if len(donnees) > _MAX_IMAGE or not _image_valide(donnees):
+            raise ValueError("image Pixabay invalide ou trop volumineuse")
+        with _VERROU:
             _ecrire_bytes(destination, donnees)
-            return destination
-        except Exception as exc:
-            _journal(f"image {identifiant} impossible : {exc}")
-            return None
+        return destination
+    except Exception as exc:
+        _journal(f"image {identifiant} impossible : {exc}")
+        return None
 
 
 def _hits_tries(nom_action: str, categorie: str | None = None,
-                variante: int | None = None) -> list[dict]:
+                variante: int | None = None, resau: bool = True) -> list[dict]:
     """Ordonne les résultats de façon stable pour une action/variante."""
-    hits = _recherche()
+    hits = _recherche(resau=resau)
     hits = sorted((h for h in hits if isinstance(h, dict)
                    and str(h.get("id") or "").isdigit()),
                   key=lambda h: int(h["id"]))
@@ -204,10 +214,10 @@ def _hits_tries(nom_action: str, categorie: str | None = None,
 
 
 def chemin_fond(nom_action: str, categorie: str | None = None,
-                variante: int | None = None) -> Path | None:
-    """Choisit un fond stable pour une action, ou ``None`` en repli."""
-    for hit in _hits_tries(nom_action, categorie, variante)[:4]:
-        chemin = _telecharger(hit)
+                variante: int | None = None, resau: bool = True) -> Path | None:
+    """Choisit un fond stable, sans réseau si ``resau`` est faux."""
+    for hit in _hits_tries(nom_action, categorie, variante, resau=resau)[:4]:
+        chemin = _telecharger(hit, resau=resau)
         if chemin is not None:
             return chemin
     return None

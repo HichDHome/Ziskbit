@@ -175,7 +175,10 @@ les halos multicolores du panneau (violet, cyan, rose, turquoise) sur un
 degrade nuit, avec visibilite renforcee et canvas replacé au fond après
 chaque reconstruction ; calcul en basse resolution pour rester leger. Chaque bulle
 montre l'image de l'action EN GRAND (184x276 pixels) et un bouton
-"Jaquette" avec trois choix :
+"Jaquette" avec quatre choix :
+    - Generer automatiquement : conserve la generation automatique de la
+      jaquette Steam, de l'icone ou du favicon, sans attendre le choix d'une
+      variante ;
     - Generer 6 maquettes... : cree six variantes completes a partir de
       la jaquette Steam de l'appid (jeux), de l'icone du programme
       (fichier .exe) ou du favicon du site (lien web). Une fenetre
@@ -202,6 +205,8 @@ https://pixabay.com/api/docs/ puis definit la variable utilisateur
 PIXABAY_API_KEY (setx PIXABAY_API_KEY "ta_cle") et redemarre Ziskbit.
 Ne commit jamais cette cle. Les recherches sont mises en cache 24 h et
 les images sont telechargees dans %LOCALAPPDATA%\Ziskbit\nfc-pixabay-cache.
+La generation normale des couvertures NFC utilise uniquement ce cache local ;
+les téléchargements sont reserved aux six maquettes, dans leur thread.
 Une mention discrète "Fond : Pixabay" apparait sur les couvertures
 concernées. La variable ZISKBIT_PIXABAY_CACHE permet de choisir un autre
 dossier de cache. Sans clé, si la requête échoue ou si une image est
