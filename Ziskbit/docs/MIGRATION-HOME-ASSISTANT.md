@@ -11,7 +11,7 @@
 3. **Rétrocompatibilité MIDI** : les mappings historiques de type `lampe`, les banques, profils, contrôles continus, sélections de lampes et comportements existants doivent continuer à fonctionner.
 4. **Migration réversible** : un mode legacy permet de revenir au moteur d’éclairage actuel tant que Home Assistant n’a pas été validé.
 5. **Secrets hors Git** : aucun jeton Home Assistant, identifiant Tuya, mot de passe, adresse privée ou export personnel ne doit être commité.
-6. Les modifications sont développées sur une branche dédiée et soumises à revue avant fusion dans `main`.
+6. Les modifications sont commitées et poussées directement sur la branche dédiée `feat/home-assistant-migration` ; pas de pull request.
 
 ## Éléments existants identifiés dans le dépôt
 
