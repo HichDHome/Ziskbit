@@ -536,6 +536,8 @@ Les journaux (`%TEMP%\*.log`) contiennent le détail de chaque action et erreur.
 
 ## Structure du dépôt
 
+- `Ziskbit/apps/inventaire_eclairage.py` : inventaire et sauvegarde locale en lecture seule des configurations avant migration Home Assistant (aucun secret ni export personnel à commiter).
+
 ```
 Ziskbit/                                        # Le programme, à copier dans C:\Ziskbit
 ├── lanceur/                                   # Le lanceur résident
