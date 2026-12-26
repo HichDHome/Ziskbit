@@ -1,11 +1,14 @@
 import unittest
+from unittest.mock import Mock, patch
 
+from Ziskbit.apps import home_assistant_gui
 from Ziskbit.apps.home_assistant_gui import (
     filtrer_etats,
     intensite_etat,
     mode_disposition,
     parse_variables_texte,
     points_intensite,
+    repartition_etats,
     resume_etat,
 )
 
@@ -44,6 +47,24 @@ class HomeAssistantGuiTests(unittest.TestCase):
             with self.subTest(texte=texte), self.assertRaises(ValueError):
                 parse_variables_texte(texte)
 
+
+    def test_repartition_etats_utilise_uniquement_les_domaines(self):
+        self.assertEqual(
+            repartition_etats(self.etats),
+            [("light", 2), ("scene", 1), ("script", 1)],
+        )
+        self.assertEqual(repartition_etats(None), [])
+        self.assertNotIn("VALEUR_SENSIBLE", str(repartition_etats(self.etats)))
+
+    def test_panneau_simplifie_masque_scripts(self):
+        volet = Mock()
+        with patch.object(home_assistant_gui, "NavigationOnglets") as navigation:
+            home_assistant_gui.VoletHomeAssistant._construire_onglets(volet)
+        volet._construire_connexion.assert_called_once_with(navigation.return_value)
+        volet._construire_etats.assert_called_once_with()
+        volet._construire_bureau.assert_called_once_with()
+        volet._construire_scenes.assert_called_once_with()
+        volet._construire_scripts.assert_not_called()
 
     def test_dispositions_automatiques_et_manuelles(self):
         self.assertEqual(mode_disposition("Auto", 1080, 1920), "vertical")

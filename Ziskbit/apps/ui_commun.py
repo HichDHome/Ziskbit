@@ -327,6 +327,44 @@ class RoundedPanel(tk.Frame):
         self.canvas.tag_raise(self.window, panel_id)
 
 
+class GlassPanel(RoundedPanel):
+    """Carte arrondie avec relief de verre, sans dépendance graphique externe.
+
+    Tkinter ne gère pas la transparence des widgets ; les reflets sont donc
+    simulés avec des couleurs opaques douces, comme dans le lanceur.
+    """
+
+    def _draw(self, width=None, height=None):
+        width = width or self.canvas.winfo_width()
+        height = height or self.canvas.winfo_height()
+        if width < 3 or height < 3:
+            return
+        for item in self._background:
+            self.canvas.delete(item)
+        self._background.clear()
+        ombre = self.canvas.create_polygon(
+            *points_arrondi(4, 7, width - 3, height - 2, self.radius),
+            smooth=True, splinesteps=20, fill=self.ombre, outline="",
+        )
+        carte = self.canvas.create_polygon(
+            *points_arrondi(2, 1, width - 4, height - 6, self.radius),
+            smooth=True, splinesteps=20, fill=self.fill, outline=self.line, width=1,
+        )
+        reflet = melange(self.fill, "#ffffff", 0.16)
+        ligne_haut = self.canvas.create_line(
+            self.radius + 5, 4, width - self.radius - 5, 4,
+            fill=reflet, width=2,
+        )
+        ligne_bas = self.canvas.create_line(
+            self.radius + 5, height - 9, width - self.radius - 5, height - 9,
+            fill=melange(self.fill, "#000000", 0.16), width=1,
+        )
+        self._background.extend((ombre, carte, ligne_haut, ligne_bas))
+        self.canvas.tag_lower(ombre)
+        self.canvas.tag_raise(carte, ombre)
+        self.canvas.tag_raise(self.window, ligne_bas)
+
+
 class PillButton(tk.Canvas):
     """Bouton pilule (coins pleinement ronds), survol et variants.
 
@@ -401,6 +439,36 @@ class PillButton(tk.Canvas):
         self.button_width = max(72, len(texte) * 7 + 28)
         self.configure(width=self.button_width)
         self._paint(False)
+
+
+class GlassButton(PillButton):
+    """Bouton pilule avec reflet supérieur et ombre douce de type Glass HD."""
+
+    def _paint(self, hover):
+        bg, fg = self.PALETTES[self.variant]
+        if hover:
+            bg = self.SURVOLS.get(self.variant, bg)
+        self.delete("all")
+        w = max(1, self.button_width)
+        h = max(1, self.button_height)
+        rayon = h / 2
+        self.create_polygon(
+            *points_arrondi(2, 3, w - 1, h - 1, rayon),
+            smooth=True, splinesteps=16, fill=melange(bg, "#000000", 0.24), outline="",
+        )
+        self.create_polygon(
+            *points_arrondi(1, 1, w - 2, h - 3, rayon),
+            smooth=True, splinesteps=16, fill=bg,
+            outline=melange(bg, "#ffffff", 0.28),
+        )
+        self.create_line(
+            rayon + 3, 4, w - rayon - 3, 4,
+            fill=melange(bg, "#ffffff", 0.48), width=2,
+        )
+        self.create_text(
+            w / 2, h / 2 - 1, text=self.label, fill=fg,
+            font=(POLICE_TITRE, self.police),
+        )
 
 
 class Pastille(tk.Canvas):

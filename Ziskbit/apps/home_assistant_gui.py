@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Panneau Home Assistant Ziskbit — connexion, états, scènes et scripts.
+"""Panneau Home Assistant Ziskbit — connexion, états, Bureau et scènes.
 
 Fenêtre native responsive, indépendante des moteurs Tuya/MIDI. Dispositions
 maximisées Vertical iOS et WQHD, halos décoratifs lents, formulaire local
@@ -125,6 +125,18 @@ def filtrer_etats(etats, domaine=None, recherche=""):
             continue
         resultat.append(etat)
     return resultat
+
+
+def repartition_etats(etats):
+    """Compte les entités par domaine pour le graphique, sans exposer d'attributs."""
+    comptes = {}
+    for etat in etats or []:
+        if not isinstance(etat, dict):
+            continue
+        domaine = str(etat.get("entity_id", "")).split(".", 1)[0].strip()
+        if domaine:
+            comptes[domaine] = comptes.get(domaine, 0) + 1
+    return sorted(comptes.items(), key=lambda item: (-item[1], item[0]))
 
 
 def resume_etat(etat):
@@ -453,10 +465,10 @@ class VoletHomeAssistant:
             font=("Segoe UI Semibold", 22),
         ).pack(anchor="w")
         tk.Label(
-            titres, text="Centre de contrôle domotique", bg=FOND, fg=ATTENUE,
+            titres, text="Tableau de bord Glass HD", bg=FOND, fg=ATTENUE,
             font=("Segoe UI", 10),
         ).pack(anchor="w", pady=(2, 0))
-        self.resume_var = tk.StringVar(value="États, scènes et scripts au même endroit")
+        self.resume_var = tk.StringVar(value="États, Bureau et scènes au même endroit")
         tk.Label(
             titres, textvariable=self.resume_var, bg=FOND, fg=ATTENUE,
             font=("Segoe UI", 9),
@@ -485,6 +497,8 @@ class VoletHomeAssistant:
         )
         self.mode_menu.pack(side="right", padx=(8, 0))
 
+        self._construire_apercu()
+
         pied = tk.Label(
             self.root, bg=FOND, fg=ATTENUE, font=("Segoe UI", 8),
             text="Configuration locale : %LOCALAPPDATA%\\Ziskbit\\home-assistant.json — le jeton reste masqué et une sauvegarde est créée avant modification.",
@@ -492,6 +506,40 @@ class VoletHomeAssistant:
         pied.pack(side="bottom", fill="x", padx=22, pady=(0, 12))
         self._fluide(pied, marge=4)
         self._construire_onglets()
+
+    def _construire_apercu(self):
+        """Tuiles Glass HD alimentées uniquement par les données HA réelles."""
+        cadre = tk.Frame(self.root, bg=FOND)
+        cadre.pack(fill="x", padx=22, pady=(0, 12))
+        self.apercu_vars = {}
+        tuiles = (
+            ("connexion", "Connexion", "À configurer", ACCENT),
+            ("entites", "Entités lues", "—", VERT),
+            ("scenes", "Scènes", "—", "#f0798f"),
+            ("bureau", "Bureau", "—", "#f0c674"),
+        )
+        for cle, titre, defaut, couleur in tuiles:
+            carte = ui.GlassPanel(
+                cadre, fill=CARTE, pad=12, radius=18, line=FILET, ombre=OMBRE,
+            )
+            carte.pack(side="left", fill="x", expand=True, padx=(0, 8))
+            contenu = carte.content
+            entete = tk.Frame(contenu, bg=CARTE)
+            entete.pack(fill="x")
+            tk.Label(
+                entete, text="●", bg=CARTE, fg=couleur,
+                font=("Segoe UI", 12),
+            ).pack(side="left")
+            tk.Label(
+                entete, text=titre, bg=CARTE, fg=ATTENUE,
+                font=("Segoe UI", 9),
+            ).pack(side="left", padx=6)
+            variable = tk.StringVar(value=defaut)
+            self.apercu_vars[cle] = variable
+            tk.Label(
+                contenu, textvariable=variable, bg=CARTE, fg=TEXTE,
+                font=("Segoe UI Semibold", 16), anchor="w",
+            ).pack(anchor="w", pady=(3, 0))
 
     def _construire_connexion(self, parent):
         onglet = tk.Frame(parent, bg=FOND)
@@ -522,7 +570,7 @@ class VoletHomeAssistant:
         canvas.bind("<Configure>", adapter_largeur)
         canvas.bind("<MouseWheel>", molette)
         cadre.bind("<MouseWheel>", molette)
-        carte = ui.RoundedPanel(
+        carte = ui.GlassPanel(
             cadre, fill=CARTE, pad=18, radius=22, line=FILET, ombre=OMBRE,
         )
         carte.pack(fill="x", padx=18, pady=18)
@@ -573,14 +621,14 @@ class VoletHomeAssistant:
         self._entree(actions, self.timeout_var, width=7).pack(
             side="left", fill="x", padx=(6, 12),
         )
-        ui.PillButton(
+        ui.GlassButton(
             actions, "Enregistrer et tester", self._enregistrer_et_test,
             variant="nuit_accent", height=34,
         ).pack(side="left")
-        ui.PillButton(
+        ui.GlassButton(
             actions, "Actualiser", self.actualiser, variant="nuit", height=34,
         ).pack(side="left", padx=(8, 0))
-        ui.PillButton(
+        ui.GlassButton(
             contenu, "Importer mes lampes Ziskbit", self._importer_ziskbit,
             variant="nuit", height=34,
         ).pack(anchor="w", pady=(8, 0))
@@ -605,7 +653,6 @@ class VoletHomeAssistant:
         self._construire_etats()
         self._construire_bureau()
         self._construire_scenes()
-        self._construire_scripts()
 
     @staticmethod
     def _liste(parent):
@@ -635,6 +682,22 @@ class VoletHomeAssistant:
     def _construire_etats(self):
         onglet = tk.Frame(self.onglets, bg=FOND)
         self.onglets.add(onglet, text="États")
+        carte_graph = ui.GlassPanel(
+            onglet, fill=CARTE, pad=12, radius=18, line=FILET, ombre=OMBRE,
+        )
+        carte_graph.pack(fill="x", padx=8, pady=(8, 0))
+        contenu_graph = carte_graph.content
+        tk.Label(
+            contenu_graph, text="Répartition des entités", bg=CARTE, fg=TEXTE,
+            font=("Segoe UI Semibold", 11),
+        ).pack(anchor="w")
+        self.repartition_canvas = tk.Canvas(
+            contenu_graph, bg=CARTE, height=150, highlightthickness=0, bd=0,
+        )
+        self.repartition_canvas.pack(fill="x", pady=(4, 0))
+        self.repartition_canvas.bind(
+            "<Configure>", lambda _e: self._dessiner_repartition(),
+        )
         filtre = tk.Frame(onglet, bg=FOND)
         filtre.pack(fill="x", padx=8, pady=(8, 0))
         tk.Label(
@@ -646,7 +709,7 @@ class VoletHomeAssistant:
         entree.bind("<KeyRelease>", lambda _e: self._remplir_etats())
         self.liste_etats = self._liste(onglet)
         boutons = self._boutons(onglet)
-        ui.PillButton(
+        ui.GlassButton(
             boutons, "Actualiser les états", self.actualiser,
             variant="nuit_accent", height=34,
         ).pack(side="left")
@@ -678,10 +741,11 @@ class VoletHomeAssistant:
         )
         self.bureau_gauche = tk.Frame(self.bureau_colonnes, bg=FOND)
         self.bureau_droite = tk.Frame(self.bureau_colonnes, bg=FOND)
-        formulaire = tk.Frame(
-            self.bureau_gauche, bg=CARTE, highlightbackground=FILET, highlightthickness=1,
+        carte_formulaire = ui.GlassPanel(
+            self.bureau_gauche, fill=CARTE, pad=12, radius=18, line=FILET, ombre=OMBRE,
         )
-        formulaire.pack(fill="x", pady=(12, 8))
+        carte_formulaire.pack(fill="x", pady=(12, 8))
+        formulaire = carte_formulaire.content
         tk.Label(
             formulaire, text="Lampe du Bureau — lecture seule", bg=CARTE, fg=TEXTE,
             font=("Segoe UI Semibold", 11),
@@ -696,11 +760,11 @@ class VoletHomeAssistant:
         )
         actions = tk.Frame(formulaire, bg=CARTE)
         actions.pack(fill="x", padx=14, pady=(0, 12))
-        ui.PillButton(
+        ui.GlassButton(
             actions, "Charger l’historique", self._charger_bureau,
             variant="nuit_accent", height=34,
         ).pack(side="left")
-        ui.PillButton(
+        ui.GlassButton(
             actions, "Actualiser", self._charger_bureau, variant="nuit", height=34,
         ).pack(side="left", padx=(8, 0))
         tk.Label(
@@ -708,10 +772,11 @@ class VoletHomeAssistant:
             font=("Segoe UI", 8),
         ).pack(side="left", padx=10)
 
-        tableau = tk.Frame(
-            self.bureau_gauche, bg=CARTE, highlightbackground=FILET, highlightthickness=1,
+        carte_tableau = ui.GlassPanel(
+            self.bureau_gauche, fill=CARTE, pad=12, radius=18, line=FILET, ombre=OMBRE,
         )
-        tableau.pack(fill="x", pady=(0, 8))
+        carte_tableau.pack(fill="x", pady=(0, 8))
+        tableau = carte_tableau.content
         self._pourcentage_bureau = None
         self.gauge_canvas = tk.Canvas(
             tableau, bg=CARTE, width=150, height=150, highlightthickness=0, bd=0,
@@ -741,10 +806,11 @@ class VoletHomeAssistant:
         ).pack(anchor="w", pady=(4, 0))
         self._dessiner_jauge()
 
-        graphique = tk.Frame(
-            self.bureau_droite, bg=CARTE, highlightbackground=FILET, highlightthickness=1,
+        carte_graphique = ui.GlassPanel(
+            self.bureau_droite, fill=CARTE, pad=12, radius=18, line=FILET, ombre=OMBRE,
         )
-        graphique.pack(fill="both", expand=True, pady=(0, 12))
+        carte_graphique.pack(fill="both", expand=True, pady=(0, 12))
+        graphique = carte_graphique.content
         tk.Label(
             graphique, text="Intensité du Bureau · 24 dernières heures",
             bg=CARTE, fg=TEXTE, font=("Segoe UI Semibold", 11),
@@ -767,11 +833,11 @@ class VoletHomeAssistant:
         self.liste_scenes = self._liste(onglet)
         self.liste_scenes.bind("<Double-Button-1>", lambda _e: self._activer_scene())
         boutons = self._boutons(onglet)
-        ui.PillButton(
+        ui.GlassButton(
             boutons, "Activer la scène", self._activer_scene,
             variant="nuit_accent", height=34,
         ).pack(side="left")
-        ui.PillButton(
+        ui.GlassButton(
             boutons, "Actualiser", self.actualiser, variant="nuit", height=34,
         ).pack(side="left", padx=(8, 0))
 
@@ -791,11 +857,11 @@ class VoletHomeAssistant:
         self.liste_scripts = self._liste(onglet)
         self.liste_scripts.bind("<Double-Button-1>", lambda _e: self._executer_script())
         boutons = self._boutons(onglet)
-        ui.PillButton(
+        ui.GlassButton(
             boutons, "Exécuter le script", self._executer_script,
             variant="nuit_accent", height=34,
         ).pack(side="left")
-        ui.PillButton(
+        ui.GlassButton(
             boutons, "Actualiser", self.actualiser, variant="nuit", height=34,
         ).pack(side="left", padx=(8, 0))
 
@@ -875,6 +941,10 @@ class VoletHomeAssistant:
         self._pourcentage_bureau = (
             None if intensite is None else max(0, min(100, intensite * 100 / 255))
         )
+        if hasattr(self, "apercu_vars"):
+            self.apercu_vars["bureau"].set(
+                etat if texte == "—" else "{} · {} %".format(etat, round(intensite * 100 / 255)),
+            )
         self._dessiner_jauge()
         self._dessiner_graphique()
 
@@ -1027,20 +1097,63 @@ class VoletHomeAssistant:
 
         threading.Thread(target=travail, daemon=True).start()
 
+    def _dessiner_repartition(self):
+        """Dessine les domaines réellement présents, sans attribut sensible."""
+        if not hasattr(self, "repartition_canvas"):
+            return
+        canvas = self.repartition_canvas
+        canvas.delete("all")
+        largeur = canvas.winfo_width()
+        hauteur = canvas.winfo_height()
+        if largeur < 160 or hauteur < 60:
+            return
+        donnees = repartition_etats(self._etats)
+        if not donnees:
+            canvas.create_text(
+                largeur / 2, hauteur / 2, text="Aucune entité lue pour le moment.",
+                fill=ATTENUE, font=("Segoe UI", 10),
+            )
+            return
+        donnees = donnees[:5]
+        maximum = max(comptage for _domaine, comptage in donnees)
+        hauteur_ligne = min(28, (hauteur - 16) / len(donnees))
+        couleurs = (ACCENT, VERT, "#f0798f", "#f0c674", "#76c7f0")
+        for index, (domaine, comptage) in enumerate(donnees):
+            y = 10 + index * hauteur_ligne + hauteur_ligne / 2
+            canvas.create_text(
+                10, y, anchor="w", text=domaine[:14], fill=TEXTE,
+                font=("Segoe UI", 9),
+            )
+            debut = 105
+            fin = max(debut + 20, largeur - 38)
+            ui.arrondi(
+                canvas, debut, y - 6, fin, y + 6, 6, fill=CHAMP, outline="",
+            )
+            longueur = max(5, int((fin - debut) * comptage / maximum))
+            ui.arrondi(
+                canvas, debut, y - 6, debut + longueur, y + 6, 6,
+                fill=couleurs[index % len(couleurs)], outline="",
+            )
+            canvas.create_text(
+                largeur - 8, y, anchor="e", text=str(comptage), fill=TEXTE,
+                font=("Segoe UI Semibold", 9),
+            )
+
     def _remplir_etats(self):
         self.liste_etats.delete(0, "end")
         for etat in filtrer_etats(self._etats, recherche=self.filtre_var.get()):
             self.liste_etats.insert("end", resume_etat(etat))
         self._remplir_liste(self.liste_scenes, "scene")
-        self._remplir_liste(self.liste_scripts, "script")
         nombre_etats = len(filtrer_etats(self._etats))
         nombre_scenes = len(filtrer_etats(self._etats, "scene"))
-        nombre_scripts = len(filtrer_etats(self._etats, "script"))
         self.resume_var.set(
-            "{} entités · {} scènes · {} scripts".format(
-                nombre_etats, nombre_scenes, nombre_scripts,
-            )
+            "{} entités · {} scènes".format(nombre_etats, nombre_scenes)
         )
+        if hasattr(self, "apercu_vars"):
+            self.apercu_vars["connexion"].set("Connecté")
+            self.apercu_vars["entites"].set(str(nombre_etats))
+            self.apercu_vars["scenes"].set(str(nombre_scenes))
+        self._dessiner_repartition()
 
     def _remplir_liste(self, liste, domaine):
         liste.delete(0, "end")
